@@ -11,9 +11,8 @@ Dokumen wajib sesuai [06-Tech-Stack-Rust.md](06-Tech-Stack-Rust.md) §8.
   - `Mesh3d`, `MeshMaterial3d`, `Camera3d::default()`, `WindowPlugin` dengan `resolution: (1280, 720).into()` dan `focused: true`.
   - `FrameTimeDiagnosticsPlugin` (`bevy::diagnostic::FrameTimeDiagnosticsPlugin`) + `DiagnosticsStore` untuk HUD FPS.
 - **Catatan environment (terverifikasi 25 Des 2026)**:
-  - `cargo check` & `cargo clippy` berhasil di `x86_64-pc-windows-gnu` (semua crate Bevy 0.20.1 lolos typecheck).
-  - **`cargo build` (linking) GAGAL** karena **`dlltool.exe` tidak ditemukan** pada `x86_64-pc-windows-gnu` (dipanggil oleh `getrandom`, `windows-result`, `windows-strings`, `windows-sys`).
-  - **Solusi untuk menjalankan binary Bevy lokal** (pilih salah satu, belum dipasang otomatis):
-    1. Pasang **Visual Studio Build Tools (C++ workload)** lalu `rustup default stable-msvc` (paling direkomendasikan untuk Windows + Bevy).
-    2. Atau pasang **MinGW-w64 / WinLibs** (`dlltool.exe` masuk ke `PATH`) jika tetap ingin toolchain GNU.
+  - WinLibs MinGW-w64 (`BrechtSanders.WinLibs.POSIX.UCRT` `16.2.0-14.0.0-r3`) sudah terpasang via `winget` sehingga `dlltool.exe`/`gcc`/`ar`/`strip` tersedia untuk `x86_64-pc-windows-gnu`.
+  - **`osm-baker --features pbf`** (`osmpbf 0.3.8`) lolos `cargo check` bersih.
+  - **`apps/info_loker`** (`info_loker.exe`) **berhasil di-build, di-link, dan dijalankan** pada Windows 11 Pro (Intel Arc Graphics, backend **Vulkan**, GPU clustering & GPU preprocessing aktif, keluar bersih saat jendela ditutup).
+  - **Jebakan penting Windows GNU**: binary debug unstripped Bevy 0.20.1 membengkak hingga **2.238 MB** dan ditolak loader PE Windows (`%1 is not a valid Win32 application`). Setelah di-strip menjadi **122,9 MB**, aplikasi berjalan normal. Solusi permanen: `debug = false` dan `strip = "symbols"` di `[profile.dev]` & `[profile.release]`.
   - Target `wasm32-unknown-unknown`, `wasm-bindgen`, `trunk`, dan Android SDK/NDK belum terpasang (diperlukan untuk build web/mobile G0).

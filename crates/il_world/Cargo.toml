@@ -1,0 +1,12 @@
+[package]
+name = "il_world"
+description = "INFO LOKER: loader chunk peta hasil osm-baker, indeks slot interaksi & batas navigasi"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+osm-baker = { path = "../../tools/osm-baker" }
+serde.workspace = true
+serde_json.workspace = true

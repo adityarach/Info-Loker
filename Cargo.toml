@@ -3,6 +3,8 @@ resolver = "3"
 members = [
     "crates/il_core",
     "crates/il_content",
+    "crates/il_platform",
+    "crates/il_world",
     "tools/balance-sim",
     "tools/osm-baker",
 ]

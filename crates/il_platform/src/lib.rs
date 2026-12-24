@@ -1,0 +1,211 @@
+//! Abstraksi layanan platform (`Storage`, `Ads`, `Purchases`, `Achievements`)
+//! dan koleksi meta-progres `BukuNasib` (FR-071, FR-080, ADR R-6).
+
+use il_core::RunState;
+use il_core::save::{SaveError, load_from_json, save_to_json};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
+
+pub trait Storage: Send + Sync {
+    fn read_string(&self, key: &str) -> Result<Option<String>, String>;
+    fn write_string(&mut self, key: &str, value: &str) -> Result<(), String>;
+}
+
+pub trait AdsAdapter: Send + Sync {
+    /// Iklan *rewarded* selalu opsional atas pilihan pemain (tanpa popup/interstitial).
+    fn rewarded_available(&self) -> bool;
+    fn show_rewarded(&mut self, placement: &str) -> Result<bool, String>;
+}
+
+pub trait PurchasesAdapter: Send + Sync {
+    fn buy_item(&mut self, sku: &str) -> Result<bool, String>;
+    fn restore_purchases(&mut self) -> Result<Vec<String>, String>;
+}
+
+pub trait AchievementsAdapter: Send + Sync {
+    fn unlock(&mut self, id: &str);
+}
+
+/// Penyimpanan berbasis memori (dipakai unit test & mode demo tanpa disk).
+#[derive(Clone, Debug, Default)]
+pub struct MemoryStorage {
+    data: BTreeMap<String, String>,
+}
+
+impl Storage for MemoryStorage {
+    fn read_string(&self, key: &str) -> Result<Option<String>, String> {
+        Ok(self.data.get(key).cloned())
+    }
+
+    fn write_string(&mut self, key: &str, value: &str) -> Result<(), String> {
+        self.data.insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+}
+
+/// Penyimpanan file lokal JSON untuk Desktop (dan dev/smoke test).
+#[derive(Clone, Debug)]
+pub struct LocalFsStorage {
+    dir: PathBuf,
+}
+
+impl LocalFsStorage {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    pub fn default_game_dir() -> Self {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        Self::new(base.join("InfoLoker").join("saves"))
+    }
+
+    fn path_for(&self, key: &str) -> PathBuf {
+        let safe: String = key
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.dir.join(format!("{safe}.json"))
+    }
+}
+
+impl Storage for LocalFsStorage {
+    fn read_string(&self, key: &str) -> Result<Option<String>, String> {
+        let p = self.path_for(key);
+        if !p.exists() {
+            return Ok(None);
+        }
+        fs::read_to_string(&p)
+            .map(Some)
+            .map_err(|e| format!("gagal baca save {}: {e}", p.display()))
+    }
+
+    fn write_string(&mut self, key: &str, value: &str) -> Result<(), String> {
+        fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("gagal buat folder save {}: {e}", self.dir.display()))?;
+        let p = self.path_for(key);
+        fs::write(&p, value).map_err(|e| format!("gagal tulis save {}: {e}", p.display()))
+    }
+}
+
+/// Adapter stub untuk desktop/web MVP (iklan tidak aktif, tanpa popup).
+#[derive(Default)]
+pub struct NoopAds;
+impl AdsAdapter for NoopAds {
+    fn rewarded_available(&self) -> bool {
+        false
+    }
+    fn show_rewarded(&mut self, _placement: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+}
+
+#[derive(Default)]
+pub struct NoopPurchases;
+impl PurchasesAdapter for NoopPurchases {
+    fn buy_item(&mut self, _sku: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn restore_purchases(&mut self) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+}
+
+#[derive(Default)]
+pub struct NoopAchievements;
+impl AchievementsAdapter for NoopAchievements {
+    fn unlock(&mut self, _id: &str) {}
+}
+
+pub const SAVE_SLOT_PREFIX: &str = "slot_";
+pub const BUKU_NASIB_KEY: &str = "buku_nasib";
+
+pub fn save_run(storage: &mut dyn Storage, slot: u8, state: &RunState) -> Result<(), SaveError> {
+    let raw = save_to_json(state)?;
+    storage
+        .write_string(&format!("{SAVE_SLOT_PREFIX}{slot}"), &raw)
+        .map_err(SaveError::Serialization)
+}
+
+pub fn load_run(storage: &dyn Storage, slot: u8) -> Result<Option<RunState>, SaveError> {
+    let raw = storage
+        .read_string(&format!("{SAVE_SLOT_PREFIX}{slot}"))
+        .map_err(SaveError::Serialization)?;
+    match raw {
+        Some(s) => load_from_json(&s).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Koleksi ending yang pernah ditemukan pemain lintas run (FR-071).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BukuNasib {
+    pub unlocked_endings: BTreeSet<String>,
+    pub total_runs: u32,
+}
+
+impl BukuNasib {
+    pub fn record_ending(&mut self, ending_id: &str) {
+        self.total_runs = self.total_runs.saturating_add(1);
+        self.unlocked_endings.insert(ending_id.to_string());
+    }
+
+    pub fn load(storage: &dyn Storage) -> Self {
+        storage
+            .read_string(BUKU_NASIB_KEY)
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, storage: &mut dyn Storage) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        storage.write_string(BUKU_NASIB_KEY, &json)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use il_core::Background;
+
+    #[test]
+    fn memory_storage_save_load_and_buku_nasib() {
+        let mut store = MemoryStorage::default();
+        let bg = Background {
+            id: "bg".into(),
+            nama: "Perantau".into(),
+            uang: 300_000,
+            utang: 0,
+            skills: vec![],
+            ijazah: false,
+            nama_baik: 50,
+            relasi: 10,
+            nurani: 10,
+        };
+        let state = RunState::new(&bg, "tukang_parkir".into());
+        save_run(&mut store, 0, &state).unwrap();
+        let loaded = load_run(&store, 0).unwrap().unwrap();
+        assert_eq!(state, loaded);
+
+        let mut buku = BukuNasib::load(&store);
+        assert_eq!(buku.total_runs, 0);
+        buku.record_ending("pahlawan_ambulans");
+        buku.record_ending("terlilit_pinjol");
+        buku.save(&mut store).unwrap();
+
+        let reloaded = BukuNasib::load(&store);
+        assert_eq!(reloaded.total_runs, 2);
+        assert!(reloaded.unlocked_endings.contains("pahlawan_ambulans"));
+    }
+}

@@ -180,6 +180,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "il_platform"
+version = "0.1.0"
+dependencies = [
+ "il_core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "il_world"
+version = "0.1.0"
+dependencies = [
+ "osm-baker",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

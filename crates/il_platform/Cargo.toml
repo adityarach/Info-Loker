@@ -1,0 +1,12 @@
+[package]
+name = "il_platform"
+description = "INFO LOKER: adapter platform (storage, Buku Nasib, ads, purchases, achievements)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+il_core = { path = "../il_core" }
+serde.workspace = true
+serde_json.workspace = true

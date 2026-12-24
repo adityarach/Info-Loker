@@ -2,7 +2,30 @@
 
 > *Game simulasi karier 3rd-person bernuansa Indonesia: dari tukang parkir sampai bos tambang... atau bangkrut, terlilit pinjol, kena tipu "loker abal-abal".*
 
-Status: **Draft v0.2** (24 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
+Status: **Vertical Slice Playable (Windows Desktop, Bevy 0.20.1)** (25 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
+
+## Cara Main Sekarang (Windows)
+
+```powershell
+.\run-game.ps1
+```
+
+Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_loker.exe`.
+
+| Tombol | Fungsi |
+|---|---|
+| `WASD` / Panah | Jalan third-person di Kota Gemah Ripah |
+| `Q` / `E` atau Klik-Kanan + geser | Orbit kamera |
+| `E` (dekat papan/pos) | Interaksi dengan **Papan Info Loker** atau **Pos Kerja** |
+| `Tab` | Buka/tutup **HP In-Game** (Grup Info Loker, lamaran, Pinjol, cicilan) |
+| `1`–`4` | Pilih latar belakang / lamar loker / pilih opsi kejadian |
+| `Space` | Mulai **Shift Minigame** (di HP/Shift: eksekusi ronde) |
+| `L` | Lewati Shift (auto-resolve) |
+| `N` | Auto-jalankan 1 hari |
+| `P` / `T` | Ambil Pinjol darurat / Cicil utang |
+| `B` / `K` / `Esc` | Buku Nasib / Kredit & Lisensi OSM / Kembali ke Menu |
+
+Save otomatis & koleksi **Buku Nasib** tersimpan di `%LOCALAPPDATA%\InfoLoker\saves\`.
 
 ## Daftar Dokumen
 

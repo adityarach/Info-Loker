@@ -1,0 +1,32 @@
+# Game 3D playable INFO LOKER (vertical slice, Bevy 0.20.1).
+# Menggunakan [workspace] terpisah agar `cargo test --workspace` di root tetap cepat tanpa GPU/Bevy.
+[workspace]
+
+[package]
+name = "info_loker"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+bevy = "0.20.1"
+il_core = { path = "../../crates/il_core" }
+il_content = { path = "../../crates/il_content" }
+il_platform = { path = "../../crates/il_platform" }
+il_world = { path = "../../crates/il_world" }
+osm-baker = { path = "../../tools/osm-baker" }
+
+[profile.dev]
+opt-level = 1
+debug = false
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
