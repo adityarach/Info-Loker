@@ -1,15 +1,90 @@
 //! Loader dunia dari artefak `osm-baker` (`manifest.json` + `chunk_*.json`).
 //! Crate ini sengaja bebas dari Bevy agar mudah diuji dan bisa dipakai di web/desktop/mobile.
 
-use osm_baker::model::{BakedChunk, GameplaySlot, PackManifest, SlotKind};
+use osm_baker::model::{BakedChunk, BuildingBox, GameplaySlot, PackManifest, SlotKind};
 use std::fs;
 use std::path::Path;
+
+/// Collider 2D persegi panjang (AABB) dengan tinggi untuk tabrakan pemain & kamera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColliderBox {
+    pub min_x: f32,
+    pub min_z: f32,
+    pub max_x: f32,
+    pub max_z: f32,
+    pub max_y: f32,
+}
+
+impl ColliderBox {
+    pub fn from_building(b: &BuildingBox) -> Self {
+        Self {
+            min_x: b.min_x,
+            min_z: b.min_z,
+            max_x: b.max_x,
+            max_z: b.max_z,
+            max_y: b.height,
+        }
+    }
+
+    pub fn from_center(cx: f32, cz: f32, half_x: f32, half_z: f32, height: f32) -> Self {
+        Self {
+            min_x: cx - half_x,
+            min_z: cz - half_z,
+            max_x: cx + half_x,
+            max_z: cz + half_z,
+            max_y: height,
+        }
+    }
+
+    pub fn contains_point_xz(&self, x: f32, z: f32, pad: f32) -> bool {
+        x >= self.min_x - pad
+            && x <= self.max_x + pad
+            && z >= self.min_z - pad
+            && z <= self.max_z + pad
+    }
+
+    /// Dorong lingkaran (x, z, radius) keluar dari AABB lewat sumbu penetrasi terkecil.
+    pub fn push_circle_out(&self, x: &mut f32, z: &mut f32, radius: f32) {
+        let closest_x = x.clamp(self.min_x, self.max_x);
+        let closest_z = z.clamp(self.min_z, self.max_z);
+        let dx = *x - closest_x;
+        let dz = *z - closest_z;
+        let dist_sq = dx * dx + dz * dz;
+
+        if dist_sq > radius * radius {
+            return;
+        }
+        if dist_sq > 1e-6 {
+            let dist = dist_sq.sqrt();
+            let push = radius - dist;
+            *x += (dx / dist) * push;
+            *z += (dz / dist) * push;
+        } else {
+            // Titik berada persis di dalam kotak: keluarkan lewat sisi terdekat.
+            let left = (*x - self.min_x).abs();
+            let right = (self.max_x - *x).abs();
+            let top = (*z - self.min_z).abs();
+            let bottom = (self.max_z - *z).abs();
+            let m = left.min(right).min(top).min(bottom);
+            if (m - left).abs() < 1e-5 {
+                *x = self.min_x - radius;
+            } else if (m - right).abs() < 1e-5 {
+                *x = self.max_x + radius;
+            } else if (m - top).abs() < 1e-5 {
+                *z = self.min_z - radius;
+            } else {
+                *z = self.max_z + radius;
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct LoadedWorld {
     pub manifest: PackManifest,
     pub chunks: Vec<BakedChunk>,
     pub slots: Vec<GameplaySlot>,
+    pub colliders: Vec<ColliderBox>,
 }
 
 impl LoadedWorld {
@@ -23,6 +98,7 @@ impl LoadedWorld {
 
         let mut chunks = Vec::with_capacity(manifest.chunk_files.len());
         let mut slots = Vec::new();
+        let mut colliders = Vec::new();
         for fname in &manifest.chunk_files {
             let p = dir.join(fname);
             let raw = fs::read_to_string(&p)
@@ -30,6 +106,9 @@ impl LoadedWorld {
             let ch: BakedChunk =
                 serde_json::from_str(&raw).map_err(|e| format!("chunk JSON tidak valid: {e}"))?;
             slots.extend(ch.slots.iter().cloned());
+            for b in &ch.building_boxes {
+                colliders.push(ColliderBox::from_building(b));
+            }
             chunks.push(ch);
         }
 
@@ -37,6 +116,7 @@ impl LoadedWorld {
             manifest,
             chunks,
             slots,
+            colliders,
         })
     }
 
@@ -260,10 +340,15 @@ impl LoadedWorld {
             .iter()
             .flat_map(|c| c.slots.iter().cloned())
             .collect();
+        let colliders: Vec<ColliderBox> = chunks
+            .iter()
+            .flat_map(|c| c.building_boxes.iter().map(ColliderBox::from_building))
+            .collect();
         Self {
             manifest,
             chunks,
             slots,
+            colliders,
         }
     }
 }
@@ -273,14 +358,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_demo_world_has_slots_and_odbl_attribution() {
+    fn embedded_demo_world_has_slots_colliders_and_odbl_attribution() {
         let world = LoadedWorld::default_demo_in_memory();
         assert!(!world.chunks.is_empty());
+        assert!(!world.colliders.is_empty());
         assert!(world.manifest.attribution.contains("OpenStreetMap"));
         assert!(!world.slots_of_kind(SlotKind::InfoLokerBoard).is_empty());
         assert!(!world.slots_of_kind(SlotKind::Parking).is_empty());
         assert!(!world.slots_of_kind(SlotKind::Mine).is_empty());
         let near = world.nearest_slot(0.0, 0.0, 40.0);
         assert!(near.is_some());
+    }
+
+    #[test]
+    fn collider_pushes_circle_out_cleanly() {
+        let box_c = ColliderBox::from_center(0.0, 0.0, 5.0, 5.0, 8.0);
+        let mut x = 4.6;
+        let mut z = 0.0;
+        box_c.push_circle_out(&mut x, &mut z, 0.6);
+        assert!(x >= 5.59);
+        assert_eq!(z, 0.0);
     }
 }

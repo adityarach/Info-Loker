@@ -5,8 +5,8 @@
 //! - Pemetaan semantik tag OSM -> slot gameplay (`Parking`, `Terminal`, `Market`, dll.).
 
 use crate::model::{
-    BakedChunk, GameplaySlot, MeshData, PackConfig, RawBuilding, RawMap, RawPoi, RawRoad, SlotKind,
-    Vec2,
+    BakedChunk, BuildingBox, GameplaySlot, MeshData, PackConfig, RawBuilding, RawMap, RawPoi,
+    RawRoad, SlotKind, Vec2,
 };
 use crate::project::simplify_polyline;
 use std::collections::BTreeMap;
@@ -37,6 +37,27 @@ pub fn bake_chunks(map: &RawMap, cfg: &PackConfig) -> Vec<BakedChunk> {
         let chunk = get_chunk(&mut grid, key, chunk_size as f32);
         if extrude_building(&mut chunk.buildings, &simplified, &b.holes, h) {
             chunk.building_count += 1;
+            let (mut min_x, mut max_x, mut min_z, mut max_z) =
+                (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+            for p in &simplified {
+                min_x = min_x.min(p.x as f32);
+                max_x = max_x.max(p.x as f32);
+                min_z = min_z.min(p.y as f32);
+                max_z = max_z.max(p.y as f32);
+            }
+            let kind = b
+                .tags
+                .get("building")
+                .cloned()
+                .unwrap_or_else(|| "yes".into());
+            chunk.building_boxes.push(BuildingBox {
+                min_x,
+                min_z,
+                max_x,
+                max_z,
+                height: h,
+                kind,
+            });
         }
         if let Some(slot_kind) = map_tags_to_slot(&b.tags) {
             chunk.slots.push(GameplaySlot {
@@ -112,6 +133,7 @@ fn get_chunk(
         size_m: chunk_size_m,
         buildings: MeshData::new(),
         roads: MeshData::new(),
+        building_boxes: Vec::new(),
         slots: Vec::new(),
         road_labels: Vec::new(),
         building_count: 0,

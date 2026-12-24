@@ -14,16 +14,18 @@ Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_lo
 
 | Tombol | Fungsi |
 |---|---|
-| `WASD` / Panah | Jalan third-person di Kota Gemah Ripah |
-| `Q` / `E` atau Klik-Kanan + geser | Orbit kamera |
+| `WASD` / Panah | Jalan third-person di Kota Gemah Ripah (dengan tabrakan & animasi jalan) |
+| Gerak `Mouse` | Lihat atas / bawah / kanan / kiri bebas (cursor otomatis terkunci saat bermain) |
+| `Scroll Mouse` | Zoom kamera dekat / jauh |
+| `Q` / `E` | Cadangan putar kamera |
 | `E` (dekat papan/pos) | Interaksi dengan **Papan Info Loker** atau **Pos Kerja** |
 | `Tab` | Buka/tutup **HP In-Game** (Grup Info Loker, lamaran, Pinjol, cicilan) |
 | `1`–`4` | Pilih latar belakang / lamar loker / pilih opsi kejadian |
-| `Space` | Mulai **Shift Minigame** (di HP/Shift: eksekusi ronde) |
+| `Space` | Mulai **Shift Minigame** (di Shift: tekan pas jarum di zona hijau!) |
 | `L` | Lewati Shift (auto-resolve) |
 | `N` | Auto-jalankan 1 hari |
 | `P` / `T` | Ambil Pinjol darurat / Cicil utang |
-| `B` / `K` / `Esc` | Buku Nasib / Kredit & Lisensi OSM / Kembali ke Menu |
+| `B` / `K` / `Esc` | Buku Nasib / Kredit & Lisensi OSM / Kembali ke Menu (melepas mouse) |
 
 Save otomatis & koleksi **Buku Nasib** tersimpan di `%LOCALAPPDATA%\InfoLoker\saves\`.
 

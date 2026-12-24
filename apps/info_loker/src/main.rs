@@ -2,6 +2,7 @@
 
 mod mesh_gen;
 mod minigame;
+mod sfx;
 mod state;
 mod ui;
 mod world_view;
@@ -25,21 +26,30 @@ fn main() {
             }),
             FrameTimeDiagnosticsPlugin::default(),
         ))
+        // Langit sore tropis hangat
+        .insert_resource(ClearColor(Color::srgb(0.86, 0.72, 0.56)))
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(1.0, 0.95, 0.88),
-            brightness: 280.0,
+            color: Color::srgb(1.0, 0.94, 0.85),
+            brightness: 300.0,
             ..default()
         })
         .insert_resource(session)
-        .add_systems(Startup, (world_view::setup_world, ui::setup_ui))
+        .add_systems(
+            Startup,
+            (world_view::setup_world, ui::setup_ui, sfx::setup_sfx),
+        )
         .add_systems(
             Update,
             (
                 ui::handle_game_input,
+                world_view::sync_cursor_grab,
                 world_view::move_player_and_camera,
                 world_view::update_ambient_traffic,
                 world_view::sync_player_uniform_color,
-                ui::render_ui_text,
+                ui::update_hud,
+                ui::rebuild_modal_ui,
+                ui::animate_shift_gauge,
+                sfx::flush_sfx,
             )
                 .chain(),
         )

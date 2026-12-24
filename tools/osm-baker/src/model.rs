@@ -178,12 +178,24 @@ pub struct GameplaySlot {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BuildingBox {
+    pub min_x: f32,
+    pub min_z: f32,
+    pub max_x: f32,
+    pub max_z: f32,
+    pub height: f32,
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BakedChunk {
     pub cx: i32,
     pub cz: i32,
     pub size_m: f32,
     pub buildings: MeshData,
     pub roads: MeshData,
+    #[serde(default)]
+    pub building_boxes: Vec<BuildingBox>,
     pub slots: Vec<GameplaySlot>,
     pub road_labels: Vec<String>,
     pub building_count: usize,

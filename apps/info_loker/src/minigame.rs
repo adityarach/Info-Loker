@@ -105,24 +105,4 @@ impl ShiftMinigame {
         self.speed *= 1.12;
         None
     }
-
-    pub fn bar_ascii(&self) -> String {
-        const WIDTH: usize = 32;
-        let mut s = String::with_capacity(WIDTH + 2);
-        s.push('[');
-        let cur_idx = (self.cursor * (WIDTH - 1) as f32).round() as usize;
-        for i in 0..WIDTH {
-            let pos = i as f32 / (WIDTH - 1) as f32;
-            let in_zone = (pos - self.zone_center).abs() <= self.zone_half;
-            if i == cur_idx {
-                s.push('O');
-            } else if in_zone {
-                s.push('#');
-            } else {
-                s.push('-');
-            }
-        }
-        s.push(']');
-        s
-    }
 }
