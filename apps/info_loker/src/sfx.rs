@@ -65,7 +65,12 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
         scam,
         promo,
     });
-    commands.insert_resource(SfxQueue::default());
+    let mut initial = Vec::new();
+    if std::env::var_os("INFO_LOKER_SFX_TEST").is_some() {
+        initial.push(SfxKind::Click);
+        initial.push(SfxKind::Whistle);
+    }
+    commands.insert_resource(SfxQueue(initial));
 }
 
 pub fn flush_sfx(mut commands: Commands, bank: Option<Res<SfxBank>>, mut queue: ResMut<SfxQueue>) {

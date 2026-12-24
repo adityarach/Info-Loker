@@ -1,9 +1,9 @@
-//! Dunia 3D Kota Gemah Ripah (low-poly diorama hangat Indonesia):
-//! - Bangunan hasil `osm-baker` + atap genteng, jendela, dan terpal warna-warni.
-//! - Marka jalan kuning, zebra cross, trotoar, lampu jalan, pohon tropis, papan INFO LOKER.
-//! - Angkot & ambulans ambient dengan roda, kaca, dan lampu sirene berkedip.
-//! - Karakter third-person berartikulasi (animasi ayun kaki/tangan, seragam ikut berubah per karier).
-//! - Free mouse look (CursorGrabMode::Locked saat bermain) + scroll zoom + anti-nembus pemain & kamera!
+//! Dunia 3D Kota Gemah Ripah (low-poly halus, bulat & hidup):
+//! - Karakter berartikulasi halus: Sphere kepala, Capsule3d torso/lengan/kaki, topi/helm bundar,
+//!   animasi napas idle, ayun langkah + hip bobbing, serta belok halus (`Quat::slerp`).
+//! - Pohon tropis multi-kanopi bulat, atap genteng limasan (pitched), NPC warga di sekitar terminal/pasar.
+//! - Angkot & ambulans ambient dengan roda, kaca, lampu depan/belakang, sirene berkedip.
+//! - Free mouse look aman (`window.focused`), scroll zoom, dan anti-nembus pemain & kamera.
 
 use crate::mesh_gen::to_bevy_flat_mesh;
 use crate::state::{GamePhase, GameSession};
@@ -17,6 +17,9 @@ use osm_baker::model::SlotKind;
 pub struct Player;
 
 #[derive(Component)]
+pub struct PlayerRig;
+
+#[derive(Component)]
 pub struct PlayerTorso;
 
 #[derive(Component)]
@@ -25,6 +28,13 @@ pub struct PlayerHat;
 #[derive(Component)]
 pub struct PlayerLimb {
     pub phase_offset: f32,
+    pub is_leg: bool,
+}
+
+#[derive(Component)]
+pub struct NpcBody {
+    pub phase: f32,
+    pub base_y: f32,
 }
 
 #[derive(Component)]
@@ -66,23 +76,22 @@ pub fn setup_world(
     // Tanah tropis hangat
     let ground_mesh = meshes.add(Plane3d::default().mesh().size(360.0, 360.0));
     let ground_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.41, 0.49, 0.35),
+        base_color: Color::srgb(0.40, 0.50, 0.34),
         perceptual_roughness: 0.96,
         ..default()
     });
     commands.spawn((Mesh3d(ground_mesh), MeshMaterial3d(ground_mat)));
 
-    // Jalan utama dari osm-baker
+    // Jalan utama & marka
     let road_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.19, 0.20, 0.23),
+        base_color: Color::srgb(0.19, 0.20, 0.24),
         perceptual_roughness: 0.92,
         ..default()
     });
     let stripe_mat = materials.add(Color::srgb(0.95, 0.80, 0.22));
     let zebra_mat = materials.add(Color::srgb(0.92, 0.92, 0.90));
-    let curb_mat = materials.add(Color::srgb(0.72, 0.71, 0.67));
+    let curb_mat = materials.add(Color::srgb(0.73, 0.72, 0.68));
 
-    // Marka garis putus-putus kuning & zebra cross di simpang utama
     let dash_mesh = meshes.add(Cuboid::new(3.2, 0.03, 0.28));
     let zebra_mesh = meshes.add(Cuboid::new(0.85, 0.035, 3.4));
     for i in -12..=12 {
@@ -118,7 +127,6 @@ pub fn setup_world(
         ));
     }
 
-    // Trotoar tepi jalan utama
     let curb_mesh = meshes.add(Cuboid::new(110.0, 0.14, 2.2));
     for &(cx, cz) in &[
         (-62.0_f32, -7.4_f32),
@@ -133,7 +141,7 @@ pub fn setup_world(
         ));
     }
 
-    // Bangunan hasil osm-baker + atap genteng terakota & strip jendela
+    // Bangunan osm-baker + atap limasan genteng + kanopi + jendela
     let bldg_palette = [
         materials.add(StandardMaterial {
             base_color: Color::srgb(0.95, 0.87, 0.74),
@@ -152,19 +160,19 @@ pub fn setup_world(
         }),
     ];
     let roof_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.68, 0.30, 0.20),
-        perceptual_roughness: 0.85,
+        base_color: Color::srgb(0.70, 0.28, 0.18),
+        perceptual_roughness: 0.82,
         ..default()
     });
     let industrial_roof_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.32, 0.39, 0.44),
-        perceptual_roughness: 0.6,
+        base_color: Color::srgb(0.32, 0.39, 0.45),
+        perceptual_roughness: 0.58,
         ..default()
     });
     let window_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.20, 0.30, 0.40),
-        emissive: LinearRgba::new(0.18, 0.14, 0.06, 1.0),
-        perceptual_roughness: 0.25,
+        base_color: Color::srgb(0.20, 0.30, 0.42),
+        emissive: LinearRgba::new(0.22, 0.16, 0.07, 1.0),
+        perceptual_roughness: 0.22,
         ..default()
     });
 
@@ -184,26 +192,31 @@ pub fn setup_world(
             let w = (b.max_x - b.min_x).max(2.0);
             let d = (b.max_z - b.min_z).max(2.0);
             let is_ind = b.kind == "industrial" || b.kind == "warehouse";
+            // Atap limasan (pyramid 4 sisi) alih-alih kotak datar kaku
+            let roof_h = if is_ind { 1.8 } else { 3.2 };
+            let r_mesh = meshes.add(Cone::new(0.76, roof_h));
             commands.spawn((
-                Mesh3d(meshes.add(Cuboid::new(w + 0.9, 0.55, d + 0.9))),
+                Mesh3d(r_mesh),
                 MeshMaterial3d(if is_ind {
                     industrial_roof_mat.clone()
                 } else {
                     roof_mat.clone()
                 }),
-                Transform::from_xyz(cx, b.height + 0.28, cz),
+                Transform::from_xyz(cx, b.height + roof_h * 0.5, cz)
+                    .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4))
+                    .with_scale(Vec3::new(w + 1.4, 1.0, d + 1.4)),
             ));
             let floors = ((b.height / 3.0).floor() as i32).clamp(1, 5);
             for fl in 0..floors {
                 let wy = 1.9 + fl as f32 * 3.0;
                 if wy + 0.5 < b.height {
                     commands.spawn((
-                        Mesh3d(meshes.add(Cuboid::new(w + 0.14, 0.9, d * 0.72))),
+                        Mesh3d(meshes.add(Cuboid::new(w + 0.14, 0.85, d * 0.72))),
                         MeshMaterial3d(window_mat.clone()),
                         Transform::from_xyz(cx, wy, cz),
                     ));
                     commands.spawn((
-                        Mesh3d(meshes.add(Cuboid::new(w * 0.72, 0.9, d + 0.14))),
+                        Mesh3d(meshes.add(Cuboid::new(w * 0.72, 0.85, d + 0.14))),
                         MeshMaterial3d(window_mat.clone()),
                         Transform::from_xyz(cx, wy, cz),
                     ));
@@ -212,13 +225,13 @@ pub fn setup_world(
         }
     }
 
-    // Prop slot gameplay + collider fisik
-    let pole_mesh = meshes.add(Cylinder::new(0.12, 4.6));
+    // Prop slot gameplay + collider
+    let pole_mesh = meshes.add(Cylinder::new(0.11, 4.6));
     let pole_mat = materials.add(Color::srgb(0.28, 0.29, 0.32));
     let board_mesh = meshes.add(Cuboid::new(2.2, 1.4, 0.18));
     let flyer_mesh = meshes.add(Cuboid::new(0.45, 0.55, 0.04));
     let kiosk_mesh = meshes.add(Cuboid::new(3.6, 2.3, 2.8));
-    let tarp_mesh = meshes.add(Cuboid::new(4.2, 0.24, 3.4));
+    let tarp_mesh = meshes.add(Cuboid::new(4.2, 0.22, 3.4));
 
     let board_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.98, 0.84, 0.18),
@@ -318,12 +331,17 @@ pub fn setup_world(
         }
     }
 
-    // Pohon tropis + collider batang pohon
-    let trunk_mesh = meshes.add(Cylinder::new(0.22, 2.8));
-    let trunk_mat = materials.add(Color::srgb(0.42, 0.28, 0.16));
-    let canopy_mesh = meshes.add(Cuboid::new(2.6, 2.0, 2.6));
-    let canopy_mat = materials.add(Color::srgb(0.22, 0.54, 0.26));
-    for &(tx, tz) in &[
+    // Pohon tropis bulat multi-kanopi (halus, bukan kotak!)
+    let trunk_mesh = meshes.add(Cylinder::new(0.20, 2.9));
+    let trunk_mat = materials.add(Color::srgb(0.42, 0.27, 0.16));
+    let leaf_main = meshes.add(Sphere::new(1.35));
+    let leaf_side = meshes.add(Sphere::new(0.95));
+    let leaf_mats = [
+        materials.add(Color::srgb(0.22, 0.56, 0.26)),
+        materials.add(Color::srgb(0.28, 0.64, 0.30)),
+        materials.add(Color::srgb(0.18, 0.48, 0.22)),
+    ];
+    for (ti, &(tx, tz)) in [
         (-12.0_f32, -9.5_f32),
         (12.0, -9.5),
         (-28.0, 8.8),
@@ -332,18 +350,31 @@ pub fn setup_world(
         (28.0, 38.0),
         (46.0, -20.0),
         (-46.0, -18.0),
-    ] {
+    ]
+    .iter()
+    .enumerate()
+    {
         commands.spawn((
             Mesh3d(trunk_mesh.clone()),
             MeshMaterial3d(trunk_mat.clone()),
-            Transform::from_xyz(tx, 1.4, tz),
+            Transform::from_xyz(tx, 1.45, tz),
         ));
         commands.spawn((
-            Mesh3d(canopy_mesh.clone()),
-            MeshMaterial3d(canopy_mat.clone()),
-            Transform::from_xyz(tx, 3.6, tz).with_rotation(Quat::from_rotation_y(tx * 0.3)),
+            Mesh3d(leaf_main.clone()),
+            MeshMaterial3d(leaf_mats[ti % leaf_mats.len()].clone()),
+            Transform::from_xyz(tx, 3.6, tz),
         ));
-        colliders.push(ColliderBox::from_center(tx, tz, 0.45, 0.45, 3.0));
+        commands.spawn((
+            Mesh3d(leaf_side.clone()),
+            MeshMaterial3d(leaf_mats[(ti + 1) % leaf_mats.len()].clone()),
+            Transform::from_xyz(tx + 0.85, 3.25, tz + 0.4),
+        ));
+        commands.spawn((
+            Mesh3d(leaf_side.clone()),
+            MeshMaterial3d(leaf_mats[(ti + 2) % leaf_mats.len()].clone()),
+            Transform::from_xyz(tx - 0.8, 3.15, tz - 0.5),
+        ));
+        colliders.push(ColliderBox::from_center(tx, tz, 0.45, 0.45, 3.2));
     }
 
     // Lampu jalan hangat di tepi simpang
@@ -359,14 +390,35 @@ pub fn setup_world(
             Transform::from_xyz(lx, 2.3, lz),
         ));
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.55, 0.22, 0.55))),
+            Mesh3d(meshes.add(Sphere::new(0.28))),
             MeshMaterial3d(lamp_bulb_mat.clone()),
-            Transform::from_xyz(lx, 4.65, lz),
+            Transform::from_xyz(lx, 4.68, lz),
         ));
         colliders.push(ColliderBox::from_center(lx, lz, 0.3, 0.3, 4.6));
     }
 
-    // Angkot & Ambulans ambient berdetail
+    // NPC warga di sekitar Kota Gemah Ripah (animasi napas idle agar kota hidup!)
+    for (ni, &(nx, nz, col)) in [
+        (9.5_f32, 8.8_f32, Color::srgb(0.22, 0.66, 0.58)),
+        (-10.2, -10.5, Color::srgb(0.84, 0.38, 0.56)),
+        (22.0, -9.2, Color::srgb(0.36, 0.50, 0.86)),
+        (-22.5, 9.0, Color::srgb(0.82, 0.62, 0.24)),
+    ]
+    .iter()
+    .enumerate()
+    {
+        spawn_npc(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            nx,
+            nz,
+            col,
+            ni as f32 * 1.4,
+        );
+    }
+
+    // Angkot & Ambulans ambient berdetail (lampu depan/belakang + sirene)
     spawn_vehicle(
         &mut commands,
         &mut meshes,
@@ -388,12 +440,12 @@ pub fn setup_world(
         true,
     );
 
-    // Karakter pemain berartikulasi
-    let skin_mat = materials.add(Color::srgb(0.84, 0.64, 0.48));
+    // Karakter pemain halus (Sphere kepala + Capsule3d torso/lengan/kaki + topi bundar)
+    let skin_mat = materials.add(Color::srgb(0.86, 0.66, 0.50));
     let pants_mat = materials.add(Color::srgb(0.16, 0.20, 0.28));
     let torso_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.94, 0.44, 0.14),
-        perceptual_roughness: 0.65,
+        perceptual_roughness: 0.58,
         ..default()
     });
     let hat_mat = materials.add(Color::srgb(0.22, 0.22, 0.26));
@@ -405,43 +457,59 @@ pub fn setup_world(
             Transform::from_xyz(0.0, 0.0, 12.0),
             Visibility::Visible,
         ))
-        .with_children(|parent| {
-            parent.spawn((
-                PlayerTorso,
-                Mesh3d(meshes.add(Cuboid::new(0.68, 0.78, 0.36))),
-                MeshMaterial3d(torso_mat),
-                Transform::from_xyz(0.0, 1.05, 0.0),
-            ));
-            parent.spawn((
-                Mesh3d(meshes.add(Cuboid::new(0.46, 0.46, 0.44))),
-                MeshMaterial3d(skin_mat.clone()),
-                Transform::from_xyz(0.0, 1.72, 0.0),
-            ));
-            parent.spawn((
-                PlayerHat,
-                Mesh3d(meshes.add(Cuboid::new(0.54, 0.16, 0.56))),
-                MeshMaterial3d(hat_mat),
-                Transform::from_xyz(0.0, 1.98, 0.04),
-            ));
-            for (sx, ph) in [(-0.46_f32, 0.0_f32), (0.46, std::f32::consts::PI)] {
-                parent.spawn((
-                    PlayerLimb { phase_offset: ph },
-                    Mesh3d(meshes.add(Cuboid::new(0.20, 0.62, 0.20))),
-                    MeshMaterial3d(skin_mat.clone()),
-                    Transform::from_xyz(sx, 1.08, 0.0),
-                ));
-            }
-            for (sx, ph) in [(-0.18_f32, std::f32::consts::PI), (0.18, 0.0_f32)] {
-                parent.spawn((
-                    PlayerLimb { phase_offset: ph },
-                    Mesh3d(meshes.add(Cuboid::new(0.24, 0.66, 0.24))),
-                    MeshMaterial3d(pants_mat.clone()),
-                    Transform::from_xyz(sx, 0.34, 0.0),
-                ));
-            }
+        .with_children(|root| {
+            root.spawn((PlayerRig, Transform::default(), Visibility::Visible))
+                .with_children(|rig| {
+                    rig.spawn((
+                        PlayerTorso,
+                        Mesh3d(meshes.add(Capsule3d::new(0.28, 0.46))),
+                        MeshMaterial3d(torso_mat),
+                        Transform::from_xyz(0.0, 1.05, 0.0),
+                    ));
+                    rig.spawn((
+                        Mesh3d(meshes.add(Sphere::new(0.24))),
+                        MeshMaterial3d(skin_mat.clone()),
+                        Transform::from_xyz(0.0, 1.72, 0.0),
+                    ));
+                    // Topi/helm bundar dengan brim
+                    rig.spawn((
+                        PlayerHat,
+                        Mesh3d(meshes.add(Cylinder::new(0.27, 0.14))),
+                        MeshMaterial3d(hat_mat.clone()),
+                        Transform::from_xyz(0.0, 1.90, 0.0),
+                    ));
+                    rig.spawn((
+                        Mesh3d(meshes.add(Cylinder::new(0.32, 0.04))),
+                        MeshMaterial3d(hat_mat),
+                        Transform::from_xyz(0.0, 1.84, 0.04),
+                    ));
+                    // Lengan kapsul
+                    for (sx, ph) in [(-0.38_f32, 0.0_f32), (0.38, std::f32::consts::PI)] {
+                        rig.spawn((
+                            PlayerLimb {
+                                phase_offset: ph,
+                                is_leg: false,
+                            },
+                            Mesh3d(meshes.add(Capsule3d::new(0.095, 0.40))),
+                            MeshMaterial3d(skin_mat.clone()),
+                            Transform::from_xyz(sx, 1.08, 0.0),
+                        ));
+                    }
+                    // Kaki kapsul
+                    for (sx, ph) in [(-0.14_f32, std::f32::consts::PI), (0.14, 0.0_f32)] {
+                        rig.spawn((
+                            PlayerLimb {
+                                phase_offset: ph,
+                                is_leg: true,
+                            },
+                            Mesh3d(meshes.add(Capsule3d::new(0.11, 0.44))),
+                            MeshMaterial3d(pants_mat.clone()),
+                            Transform::from_xyz(sx, 0.36, 0.0),
+                        ));
+                    }
+                });
         });
 
-    // Cahaya matahari sore tropis hangat
     commands.spawn((
         DirectionalLight {
             illuminance: 17_000.0,
@@ -452,7 +520,6 @@ pub fn setup_world(
         Transform::from_xyz(35.0, 48.0, 28.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
-    // Kamera third-person + DistanceFog sore hangat
     commands.spawn((
         Camera3d::default(),
         DistanceFog {
@@ -474,6 +541,43 @@ pub fn setup_world(
     commands.insert_resource(WorldColliders { boxes: colliders });
 }
 
+fn spawn_npc(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    x: f32,
+    z: f32,
+    shirt: Color,
+    phase: f32,
+) {
+    let skin = materials.add(Color::srgb(0.84, 0.64, 0.48));
+    let body = materials.add(shirt);
+    let pants = materials.add(Color::srgb(0.20, 0.22, 0.28));
+    commands
+        .spawn((
+            NpcBody { phase, base_y: 0.0 },
+            Transform::from_xyz(x, 0.0, z),
+            Visibility::Visible,
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Mesh3d(meshes.add(Capsule3d::new(0.25, 0.44))),
+                MeshMaterial3d(body),
+                Transform::from_xyz(0.0, 1.0, 0.0),
+            ));
+            p.spawn((
+                Mesh3d(meshes.add(Sphere::new(0.22))),
+                MeshMaterial3d(skin),
+                Transform::from_xyz(0.0, 1.62, 0.0),
+            ));
+            p.spawn((
+                Mesh3d(meshes.add(Capsule3d::new(0.14, 0.42))),
+                MeshMaterial3d(pants),
+                Transform::from_xyz(0.0, 0.38, 0.0),
+            ));
+        });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_vehicle(
     commands: &mut Commands,
@@ -485,9 +589,25 @@ fn spawn_vehicle(
     body_color: Color,
     is_ambulance: bool,
 ) {
-    let body_mat = materials.add(body_color);
-    let glass_mat = materials.add(Color::srgb(0.16, 0.26, 0.36));
+    let body_mat = materials.add(StandardMaterial {
+        base_color: body_color,
+        perceptual_roughness: 0.40,
+        ..default()
+    });
+    let glass_mat = materials.add(Color::srgb(0.16, 0.26, 0.38));
     let wheel_mat = materials.add(Color::srgb(0.08, 0.08, 0.10));
+    let head_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.94, 0.65),
+        emissive: LinearRgba::new(2.5, 2.2, 1.0, 1.0),
+        ..default()
+    });
+    let tail_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.95, 0.15, 0.15),
+        emissive: LinearRgba::new(2.2, 0.2, 0.2, 1.0),
+        ..default()
+    });
+    let front_x = if speed >= 0.0 { 2.22 } else { -2.22 };
+    let back_x = -front_x;
 
     commands
         .spawn((
@@ -500,21 +620,44 @@ fn spawn_vehicle(
             Visibility::Visible,
         ))
         .with_children(|p| {
+            // Bodi bawah & atap membulat
             p.spawn((
-                Mesh3d(meshes.add(Cuboid::new(4.4, 1.45, 2.0))),
+                Mesh3d(meshes.add(Cuboid::new(4.4, 1.15, 2.0))),
+                MeshMaterial3d(body_mat.clone()),
+                Transform::from_xyz(0.0, 0.92, 0.0),
+            ));
+            p.spawn((
+                Mesh3d(meshes.add(Capsule3d::new(0.88, 2.4))),
                 MeshMaterial3d(body_mat),
-                Transform::from_xyz(0.0, 1.05, 0.0),
+                Transform::from_xyz(0.0, 1.48, 0.0)
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))
+                    .with_scale(Vec3::new(0.45, 1.0, 1.0)),
             ));
+            // Kaca depan/samping
             p.spawn((
-                Mesh3d(meshes.add(Cuboid::new(3.6, 0.52, 2.06))),
+                Mesh3d(meshes.add(Cuboid::new(3.5, 0.44, 2.04))),
                 MeshMaterial3d(glass_mat),
-                Transform::from_xyz(0.1, 1.38, 0.0),
+                Transform::from_xyz(0.05, 1.42, 0.0),
             ));
+            // Lampu depan & belakang
+            for wz in [-0.65_f32, 0.65] {
+                p.spawn((
+                    Mesh3d(meshes.add(Sphere::new(0.14))),
+                    MeshMaterial3d(head_mat.clone()),
+                    Transform::from_xyz(front_x, 0.85, wz),
+                ));
+                p.spawn((
+                    Mesh3d(meshes.add(Sphere::new(0.12))),
+                    MeshMaterial3d(tail_mat.clone()),
+                    Transform::from_xyz(back_x, 0.85, wz),
+                ));
+            }
+            // 4 roda
             for &(wx, wz) in &[
-                (-1.4_f32, -0.95_f32),
-                (1.4, -0.95),
-                (-1.4, 0.95),
-                (1.4, 0.95),
+                (-1.4_f32, -0.96_f32),
+                (1.4, -0.96),
+                (-1.4, 0.96),
+                (1.4, 0.96),
             ] {
                 p.spawn((
                     Mesh3d(meshes.add(Cylinder::new(0.36, 0.24))),
@@ -525,35 +668,52 @@ fn spawn_vehicle(
             }
             if is_ambulance {
                 p.spawn((
-                    Mesh3d(meshes.add(Cuboid::new(4.44, 0.26, 2.04))),
+                    Mesh3d(meshes.add(Cuboid::new(4.44, 0.24, 2.05))),
                     MeshMaterial3d(materials.add(Color::srgb(0.86, 0.16, 0.16))),
                     Transform::from_xyz(0.0, 0.88, 0.0),
                 ));
                 p.spawn((
                     SirenLight,
-                    Mesh3d(meshes.add(Cuboid::new(0.45, 0.20, 0.9))),
+                    Mesh3d(meshes.add(Capsule3d::new(0.10, 0.65))),
                     MeshMaterial3d(materials.add(StandardMaterial {
                         base_color: Color::srgb(1.0, 0.2, 0.2),
                         emissive: LinearRgba::new(4.0, 0.4, 0.2, 1.0),
                         ..default()
                     })),
-                    Transform::from_xyz(0.0, 1.88, 0.0),
+                    Transform::from_xyz(0.0, 1.94, 0.0)
+                        .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
                 ));
             }
         });
 }
 
-type CamFilter = (With<Camera3d>, Without<Player>);
-type LimbFilter = (Without<Player>, Without<Camera3d>);
+type CamFilter = (
+    With<Camera3d>,
+    Without<Player>,
+    Without<PlayerRig>,
+    Without<PlayerLimb>,
+);
+type RigFilter = (
+    With<PlayerRig>,
+    Without<Player>,
+    Without<Camera3d>,
+    Without<PlayerLimb>,
+);
+type LimbFilter = (
+    With<PlayerLimb>,
+    Without<Player>,
+    Without<Camera3d>,
+    Without<PlayerRig>,
+);
 
-/// Kunci kursor mouse otomatis saat bermain (free mouse look) & lepaskan di seluruh UI/menu.
+/// Kunci kursor mouse HANYA saat bermain & window sedang aktif; lepas di seluruh menu/UI.
 pub fn sync_cursor_grab(
     session: Res<GameSession>,
-    mouse_btn: Res<ButtonInput<MouseButton>>,
+    window: Single<&Window>,
     mut cursor: Single<&mut CursorOptions>,
 ) {
-    if session.phase == GamePhase::Playing {
-        if mouse_btn.just_pressed(MouseButton::Left) || cursor.grab_mode != CursorGrabMode::Locked {
+    if session.phase == GamePhase::Playing && window.focused {
+        if cursor.grab_mode != CursorGrabMode::Locked {
             cursor.grab_mode = CursorGrabMode::Locked;
             cursor.visible = false;
         }
@@ -566,12 +726,13 @@ pub fn sync_cursor_grab(
 #[allow(clippy::too_many_arguments)]
 pub fn move_player_and_camera(
     time: Res<Time>,
-    session: Res<GameSession>,
+    mut session: ResMut<GameSession>,
     colliders: Res<WorldColliders>,
     keys: Res<ButtonInput<KeyCode>>,
     mut mouse_motion: MessageReader<MouseMotion>,
     mut mouse_wheel: MessageReader<MouseWheel>,
     mut player_q: Query<(&mut Transform, &mut NearbySlot), With<Player>>,
+    mut rig_q: Query<&mut Transform, RigFilter>,
     mut cam_q: Query<(&mut Transform, &mut FollowCamera), CamFilter>,
     mut limbs_q: Query<(&mut Transform, &PlayerLimb), LimbFilter>,
 ) {
@@ -589,7 +750,6 @@ pub fn move_player_and_camera(
         for _ in mouse_motion.read() {}
         for _ in mouse_wheel.read() {}
     } else if session.phase == GamePhase::Playing {
-        // Free mouse look (atas/bawah/kanan/kiri langsung tanpa tahan klik kanan!)
         let mut delta = Vec2::ZERO;
         for ev in mouse_motion.read() {
             delta += ev.delta;
@@ -597,7 +757,6 @@ pub fn move_player_and_camera(
         cam.yaw -= delta.x * 0.0032;
         cam.pitch = (cam.pitch + delta.y * 0.0028).clamp(-0.08, 1.18);
 
-        // Scroll zoom kamera
         for ev in mouse_wheel.read() {
             let step = match ev.unit {
                 MouseScrollUnit::Line => ev.y * 0.85,
@@ -606,7 +765,6 @@ pub fn move_player_and_camera(
             cam.distance = (cam.distance - step).clamp(4.2, 22.0);
         }
 
-        // Cadangan keyboard Q / E untuk putar kamera
         if keys.pressed(KeyCode::KeyQ) {
             cam.yaw += 1.65 * dt;
         }
@@ -643,21 +801,40 @@ pub fn move_player_and_camera(
             }
             player_tf.translation.x = next_x.clamp(min_x + 4.0, max_x - 4.0);
             player_tf.translation.z = next_z.clamp(min_z + 4.0, max_z - 4.0);
-            player_tf.look_to(n, Vec3::Y);
+
+            // Belok halus (`Quat::slerp`) — tidak patah/kaku!
+            let target_yaw = (-n.x).atan2(-n.z);
+            let target_rot = Quat::from_rotation_y(target_yaw);
+            player_tf.rotation = player_tf.rotation.slerp(target_rot, (dt * 12.0).min(1.0));
+            session.player_yaw = target_yaw;
         }
     } else {
         for _ in mouse_motion.read() {}
         for _ in mouse_wheel.read() {}
     }
 
+    session.player_pos = Vec2::new(player_tf.translation.x, player_tf.translation.z);
+
+    // Animasi halus: napas idle + bobbing pinggul & condong ke depan saat jalan
     let t = time.elapsed_secs();
+    if let Ok(mut rig) = rig_q.single_mut() {
+        if is_moving {
+            rig.translation.y = (t * 21.0).sin().abs() * 0.09;
+            rig.rotation = Quat::from_rotation_x(-0.08);
+        } else {
+            rig.translation.y = (t * 2.4).sin() * 0.025;
+            rig.rotation = rig.rotation.slerp(Quat::IDENTITY, (dt * 10.0).min(1.0));
+        }
+    }
     for (mut ltf, limb) in &mut limbs_q {
-        let angle = if is_moving {
-            (t * 10.5 + limb.phase_offset).sin() * 0.52
+        let target_ang = if is_moving {
+            let amp = if limb.is_leg { 0.62 } else { 0.48 };
+            (t * 10.5 + limb.phase_offset).sin() * amp
         } else {
             0.0
         };
-        ltf.rotation = Quat::from_rotation_x(angle);
+        let target_q = Quat::from_rotation_x(target_ang);
+        ltf.rotation = ltf.rotation.slerp(target_q, (dt * 14.0).min(1.0));
     }
 
     nearby.0 = session
@@ -665,7 +842,6 @@ pub fn move_player_and_camera(
         .nearest_slot(player_tf.translation.x, player_tf.translation.z, 10.0)
         .map(|(s, _)| (s.kind, s.label.clone()));
 
-    // Spring-arm camera anti-nembus dinding bangunan
     let target = player_tf.translation + Vec3::new(0.0, 1.65, 0.0);
     let desired_offset = Vec3::new(
         cam.yaw.sin() * cam.pitch.cos() * cam.distance,
@@ -692,10 +868,12 @@ pub fn move_player_and_camera(
 pub fn update_ambient_traffic(
     time: Res<Time>,
     mut q: Query<(&mut Transform, &AmbientVehicle)>,
+    mut npcs: Query<(&mut Transform, &NpcBody), Without<AmbientVehicle>>,
     mut sirens: Query<&mut MeshMaterial3d<StandardMaterial>, With<SirenLight>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let dt = time.delta_secs();
+    let t = time.elapsed_secs();
     for (mut tf, a) in &mut q {
         tf.translation.x += a.speed * dt;
         tf.translation.z = a.lane_z;
@@ -705,7 +883,10 @@ pub fn update_ambient_traffic(
             tf.translation.x = a.bound_x;
         }
     }
-    let flash = (time.elapsed_secs() * 7.0).sin() > 0.0;
+    for (mut tf, npc) in &mut npcs {
+        tf.translation.y = npc.base_y + (t * 2.1 + npc.phase).sin().abs() * 0.04;
+    }
+    let flash = (t * 7.0).sin() > 0.0;
     for mh in &mut sirens {
         if let Some(mut mat) = materials.get_mut(&mh.0) {
             if flash {
@@ -719,7 +900,6 @@ pub fn update_ambient_traffic(
     }
 }
 
-/// Warna seragam & helm pemain berubah mengikuti karier aktif.
 pub fn sync_player_uniform_color(
     session: Res<GameSession>,
     torso_q: Query<&MeshMaterial3d<StandardMaterial>, With<PlayerTorso>>,

@@ -19,8 +19,9 @@ Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_lo
 | `Scroll Mouse` | Zoom kamera dekat / jauh |
 | `Q` / `E` | Cadangan putar kamera |
 | `E` (dekat papan/pos) | Interaksi dengan **Papan Info Loker** atau **Pos Kerja** |
-| `Tab` | Buka/tutup **HP In-Game** (Grup Info Loker, lamaran, Pinjol, cicilan) |
-| `1`–`4` | Pilih latar belakang / lamar loker / pilih opsi kejadian |
+| `Tab` | Buka/tutup **HP In-Game** (Grup Info Loker, lamaran, Pinjol, cicilan — bisa klik mouse!) |
+| `M` | Buka/tutup **Peta Kota penuh** (legend + titik posisi live) |
+| `1`–`4` / Klik | Pilih latar belakang / lamar loker / pilih opsi kejadian |
 | `Space` | Mulai **Shift Minigame** (di Shift: tekan pas jarum di zona hijau!) |
 | `L` | Lewati Shift (auto-resolve) |
 | `N` | Auto-jalankan 1 hari |

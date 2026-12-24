@@ -18,6 +18,7 @@ pub enum GamePhase {
     Menu,
     Playing,
     Phone,
+    Map,
     Shift,
     Event,
     BukuNasib,
@@ -40,6 +41,8 @@ pub struct GameSession {
     pub shift: Option<ShiftMinigame>,
     pub toast: String,
     pub has_saved_run: bool,
+    pub player_pos: Vec2,
+    pub player_yaw: f32,
 }
 
 impl GameSession {
@@ -69,6 +72,8 @@ impl GameSession {
             shift: None,
             toast: "Selamat datang di Kota Gemah Ripah! Pilih latar belakangmu.".into(),
             has_saved_run,
+            player_pos: Vec2::new(0.0, 12.0),
+            player_yaw: 0.0,
         }
     }
 
