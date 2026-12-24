@@ -1,0 +1,33 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Data mentah & hasil olahan peta (ukuran besar, lisensi terpisah) - lihat docs/05
+/data/
+*.osm.pbf
+*.pbf
+/packs/**/out/
+
+# Rahasia (jangan pernah di-commit)
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+*.pem
+secrets/
+client_secret*.json
+token.json
+
+# Build web/mobile
+/dist/
+/web/pkg/
+/mobile/**/build/
+/mobile/**/.gradle/
+node_modules/
+
+# OS/Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
