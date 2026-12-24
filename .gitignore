@@ -1,5 +1,5 @@
 # Rust
-/target/
+target/
 **/*.rs.bk
 
 # Data mentah & hasil olahan peta (ukuran besar, lisensi terpisah) - lihat docs/05

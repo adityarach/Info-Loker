@@ -1,0 +1,11 @@
+[package]
+name = "il_content"
+description = "INFO LOKER: konten data-driven (karier, event, loker) + loader tervalidasi"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+il_core = { path = "../il_core" }
+serde_json.workspace = true

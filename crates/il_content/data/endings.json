@@ -1,0 +1,80 @@
+[
+  {
+    "id": "bos_tambang_disegani",
+    "nama": "Bos Tambang Disegani",
+    "category": "puncak",
+    "deskripsi": "Dari peluit parkir ke kursi pemilik konsesi Bumi Rata. Semua orang tahu namamu, sebagian hormat, sebagian iri."
+  },
+  {
+    "id": "pemilik_rental_sukses",
+    "nama": "Juragan Armada Rental",
+    "category": "puncak",
+    "deskripsi": "Puluhan mobil sewaan mengitari Kota Gemah Ripah. Tidak perlu kotor-kotoran di tambang untuk hidup lega."
+  },
+  {
+    "id": "pahlawan_ambulans",
+    "nama": "Supir Ambulans Pahlawan Kampung",
+    "category": "mapan",
+    "deskripsi": "Gajimu tak pernah sebanding dengan jam terbangmu, tapi satu kampung selalu membukakan jalan saat sirene berbunyi."
+  },
+  {
+    "id": "bos_parkir_kota",
+    "nama": "Tetua Parkir Terminal Gemah",
+    "category": "mapan",
+    "deskripsi": "Kamu tidak pernah pergi jauh dari lahan pertamamu, tapi setiap sudut terminal mengenal setoran dan budi baikmu."
+  },
+  {
+    "id": "pensiun_mapan",
+    "nama": "Pensiun Tenang di Kontrakan Sendiri",
+    "category": "mapan",
+    "deskripsi": "Bukan konglomerat, tapi utang lunas dan kulkas tidak pernah kosong. Itu sudah menang banyak."
+  },
+  {
+    "id": "pensiun_biasa",
+    "nama": "Hidup Mengalir Sampai Tua",
+    "category": "biasa",
+    "deskripsi": "Pekerjaan datang dan pergi, selebaran loker silih berganti. Akhirnya kamu berhenti mengejar dan mulai menikmati sore."
+  },
+  {
+    "id": "terlilit_pinjol",
+    "nama": "Terlilit Pinjol Tanpa Ujung",
+    "category": "gagal",
+    "deskripsi": "Notifikasi penagih lebih rajin menyapa dibanding teman lama. Pelajaran mahal: gali lubang tak pernah menutup lubang."
+  },
+  {
+    "id": "bangkrut_total",
+    "nama": "Gaji Tertahan Selamanya",
+    "category": "gagal",
+    "deskripsi": "Buku tabungan tinggal angka merah dan janji bos yang selalu berbunyi 'minggu depan cair'."
+  },
+  {
+    "id": "bangkrut_tambang",
+    "nama": "Tambang Ditutup, Izin Dicabut",
+    "category": "gagal",
+    "deskripsi": "Demo warga dan harga batu yang jatuh serentak mengakhiri kerajaan debumu dalam satu malam."
+  },
+  {
+    "id": "sakit_parah",
+    "nama": "Tumbang di Tengah Shift",
+    "category": "gagal",
+    "deskripsi": "Tubuh menagih semua lembur yang tak pernah dibayar. Kesehatan ternyata tidak bisa dicicil."
+  },
+  {
+    "id": "burnout_berat",
+    "nama": "Kewarasan Habis di Jalanan",
+    "category": "gagal",
+    "deskripsi": "Suara klakson dan pesan tagihan terus terngiang bahkan saat lampu sudah dimatikan. Kamu memutuskan menghilang dari kota."
+  },
+  {
+    "id": "tertangkap_korupsi",
+    "nama": "Dijemput Komisi Pengawas Dana",
+    "category": "moral",
+    "deskripsi": "Amplop yang dulu terasa ringan akhirnya berujung rompi jingga. Jalan pintas selalu datang dengan tagihan terlambat."
+  },
+  {
+    "id": "korban_loker_palsu",
+    "nama": "Duta Edukasi Anti Loker Palsu",
+    "category": "absurd",
+    "deskripsi": "Saking seringnya tertipu lowongan abal-abal, kisahmu justru viral. Kini kamu diundang bicara di seminar literasi kerja."
+  }
+]

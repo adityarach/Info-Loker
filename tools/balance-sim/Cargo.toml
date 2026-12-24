@@ -1,0 +1,11 @@
+[package]
+name = "balance-sim"
+description = "INFO LOKER: simulator keseimbangan Monte-Carlo (ribuan kehidupan headless)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+il_core = { path = "../../crates/il_core" }
+il_content = { path = "../../crates/il_content" }

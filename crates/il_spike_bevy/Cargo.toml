@@ -1,0 +1,19 @@
+# Crate spike terpisah (docs/09-Spike-Plan-G0.md, Minggu 1).
+# Sengaja memiliki [workspace] sendiri agar `cargo test --workspace` di root tetap cepat tanpa GPU/Bevy.
+[workspace]
+
+[package]
+name = "il_spike_bevy"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+bevy = "0.20.1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

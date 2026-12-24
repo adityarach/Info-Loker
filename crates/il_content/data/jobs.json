@@ -1,0 +1,282 @@
+[
+  {
+    "id": "tukang_parkir",
+    "nama": "Tukang Parkir",
+    "track": "transport",
+    "tier": 0,
+    "wage": 75000,
+    "volatility": 0.25,
+    "energy": 30,
+    "stress": 1,
+    "main_skill": "fisik",
+    "public": true,
+    "layoff_monthly": 0.006,
+    "accident_daily": 0.002,
+    "entry": true,
+    "leads_to": [
+      {
+        "job": "juru_parkir_resmi",
+        "min_tenure_days": 90,
+        "requires": { "nama_baik": 45, "relasi": 15 },
+        "chance": 0.28
+      },
+      {
+        "job": "kenek_angkot",
+        "min_tenure_days": 60,
+        "requires": { "skills": [{ "skill": "fisik", "min": 18 }] },
+        "chance": 0.32
+      }
+    ]
+  },
+  {
+    "id": "juru_parkir_resmi",
+    "nama": "Juru Parkir Resmi",
+    "track": "transport",
+    "tier": 1,
+    "wage": 105000,
+    "volatility": 0.12,
+    "energy": 28,
+    "stress": 1,
+    "main_skill": "ngomong",
+    "public": true,
+    "layoff_monthly": 0.015,
+    "accident_daily": 0.001,
+    "requires": { "nama_baik": 40 },
+    "leads_to": [
+      {
+        "job": "supir_angkot",
+        "min_tenure_days": 180,
+        "requires": { "skills": [{ "skill": "nyetir", "min": 20 }], "relasi": 20 },
+        "chance": 0.22
+      }
+    ]
+  },
+  {
+    "id": "kenek_angkot",
+    "nama": "Kenek Angkot",
+    "track": "transport",
+    "tier": 1,
+    "wage": 95000,
+    "volatility": 0.2,
+    "energy": 34,
+    "stress": 2,
+    "main_skill": "ngomong",
+    "public": true,
+    "layoff_monthly": 0.008,
+    "accident_daily": 0.003,
+    "leads_to": [
+      {
+        "job": "supir_angkot",
+        "min_tenure_days": 120,
+        "requires": { "skills": [{ "skill": "nyetir", "min": 18 }] },
+        "chance": 0.30
+      }
+    ]
+  },
+  {
+    "id": "supir_angkot",
+    "nama": "Supir Angkot",
+    "track": "transport",
+    "tier": 1,
+    "wage": 135000,
+    "volatility": 0.22,
+    "energy": 34,
+    "stress": 2,
+    "main_skill": "nyetir",
+    "public": true,
+    "layoff_monthly": 0.006,
+    "accident_daily": 0.0035,
+    "requires": { "skills": [{ "skill": "nyetir", "min": 16 }] },
+    "leads_to": [
+      {
+        "job": "supir_ambulans",
+        "min_tenure_days": 180,
+        "requires": { "nama_baik": 50, "skills": [{ "skill": "nyetir", "min": 28 }] },
+        "chance": 0.22
+      },
+      {
+        "job": "supir_travel",
+        "min_tenure_days": 210,
+        "requires": { "skills": [{ "skill": "nyetir", "min": 26 }, { "skill": "ngomong", "min": 22 }] },
+        "chance": 0.24
+      },
+      {
+        "job": "supir_truk_tambang",
+        "min_tenure_days": 240,
+        "requires": { "skills": [{ "skill": "nyetir", "min": 32 }, { "skill": "fisik", "min": 25 }] },
+        "chance": 0.20
+      }
+    ]
+  },
+  {
+    "id": "supir_travel",
+    "nama": "Supir Travel Antar Kota",
+    "track": "transport",
+    "tier": 2,
+    "wage": 195000,
+    "volatility": 0.18,
+    "energy": 32,
+    "stress": 2,
+    "main_skill": "nyetir",
+    "public": true,
+    "layoff_monthly": 0.006,
+    "accident_daily": 0.003,
+    "requires": { "skills": [{ "skill": "nyetir", "min": 25 }] },
+    "leads_to": [
+      {
+        "job": "pemilik_rental",
+        "min_tenure_days": 360,
+        "requires": { "skills": [{ "skill": "dagang", "min": 25 }, { "skill": "ngomong", "min": 28 }], "relasi": 35 },
+        "chance": 0.16
+      },
+      {
+        "job": "supir_truk_tambang",
+        "min_tenure_days": 180,
+        "requires": { "skills": [{ "skill": "nyetir", "min": 34 }] },
+        "chance": 0.22
+      }
+    ]
+  },
+  {
+    "id": "supir_ambulans",
+    "nama": "Supir Ambulans",
+    "track": "transport",
+    "tier": 2,
+    "wage": 215000,
+    "volatility": 0.06,
+    "energy": 36,
+    "stress": 3,
+    "main_skill": "nyetir",
+    "public": true,
+    "layoff_monthly": 0.01,
+    "accident_daily": 0.0035,
+    "requires": { "skills": [{ "skill": "nyetir", "min": 24 }], "nama_baik": 45 },
+    "leads_to": [
+      {
+        "job": "supir_truk_tambang",
+        "min_tenure_days": 180,
+        "requires": { "skills": [{ "skill": "nyetir", "min": 34 }], "relasi": 25 },
+        "chance": 0.24
+      }
+    ]
+  },
+  {
+    "id": "supir_truk_tambang",
+    "nama": "Supir Truk Tambang",
+    "track": "tambang",
+    "tier": 2,
+    "wage": 320000,
+    "volatility": 0.1,
+    "energy": 38,
+    "stress": 3,
+    "main_skill": "nyetir",
+    "public": false,
+    "layoff_monthly": 0.012,
+    "accident_daily": 0.0045,
+    "requires": { "skills": [{ "skill": "nyetir", "min": 30 }] },
+    "leads_to": [
+      {
+        "job": "operator_alat_berat",
+        "min_tenure_days": 240,
+        "requires": { "skills": [{ "skill": "nyetir", "min": 42 }, { "skill": "teknis", "min": 22 }] },
+        "chance": 0.22
+      }
+    ]
+  },
+  {
+    "id": "operator_alat_berat",
+    "nama": "Operator Alat Berat",
+    "track": "tambang",
+    "tier": 2,
+    "wage": 430000,
+    "volatility": 0.08,
+    "energy": 34,
+    "stress": 3,
+    "main_skill": "teknis",
+    "public": false,
+    "layoff_monthly": 0.01,
+    "accident_daily": 0.0035,
+    "leads_to": [
+      {
+        "job": "mandor_tambang",
+        "min_tenure_days": 270,
+        "requires": { "skills": [{ "skill": "ngomong", "min": 28 }], "nama_baik": 45, "relasi": 30 },
+        "chance": 0.18
+      }
+    ]
+  },
+  {
+    "id": "mandor_tambang",
+    "nama": "Mandor Tambang",
+    "track": "tambang",
+    "tier": 3,
+    "wage": 620000,
+    "volatility": 0.1,
+    "energy": 30,
+    "stress": 4,
+    "main_skill": "ngomong",
+    "public": false,
+    "layoff_monthly": 0.008,
+    "accident_daily": 0.002,
+    "leads_to": [
+      {
+        "job": "manajer_tambang",
+        "min_tenure_days": 300,
+        "requires": { "skills": [{ "skill": "ngomong", "min": 36 }, { "skill": "ilmu", "min": 22 }], "relasi": 40 },
+        "chance": 0.16
+      }
+    ]
+  },
+  {
+    "id": "manajer_tambang",
+    "nama": "Manajer Operasional Tambang",
+    "track": "tambang",
+    "tier": 3,
+    "wage": 980000,
+    "volatility": 0.15,
+    "energy": 28,
+    "stress": 5,
+    "main_skill": "ngomong",
+    "public": false,
+    "layoff_monthly": 0.01,
+    "accident_daily": 0.001,
+    "leads_to": [
+      {
+        "job": "bos_tambang",
+        "min_tenure_days": 360,
+        "requires": { "skills": [{ "skill": "dagang", "min": 25 }, { "skill": "ngomong", "min": 42 }], "relasi": 50 },
+        "chance": 0.14
+      }
+    ]
+  },
+  {
+    "id": "bos_tambang",
+    "nama": "Bos Tambang Bumi Rata",
+    "track": "tambang",
+    "tier": 4,
+    "wage": 2200000,
+    "volatility": 0.45,
+    "energy": 24,
+    "stress": 6,
+    "main_skill": "dagang",
+    "public": false,
+    "layoff_monthly": 0.006,
+    "accident_daily": 0.0005,
+    "leads_to": []
+  },
+  {
+    "id": "pemilik_rental",
+    "nama": "Pemilik Armada Rental",
+    "track": "transport",
+    "tier": 3,
+    "wage": 680000,
+    "volatility": 0.3,
+    "energy": 26,
+    "stress": 3,
+    "main_skill": "dagang",
+    "public": false,
+    "layoff_monthly": 0.015,
+    "accident_daily": 0.0005,
+    "leads_to": []
+  }
+]

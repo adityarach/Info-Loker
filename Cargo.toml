@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/il_core",
+    "crates/il_content",
+    "tools/balance-sim",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 1

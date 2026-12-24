@@ -1,0 +1,546 @@
+[
+  {
+    "id": "evt_razia_parkir",
+    "text": "Satuan Tertib Kota mendadak menyisir area parkir liar. Warga berlarian mengamankan motor.",
+    "weight": 5,
+    "when": { "jobs": ["tukang_parkir"] },
+    "choices": [
+      {
+        "id": "kabur",
+        "text": "Lari menyelamatkan peluit dan buku karcis",
+        "effects": [{ "type": "stat", "stat": "energi", "delta": -18 }],
+        "chance": { "base": 0.55, "skill": "fisik", "scale": 0.005 },
+        "on_fail": [
+          { "type": "uang", "delta": -200000 },
+          { "type": "stat", "stat": "nama_baik", "delta": -6 },
+          { "type": "schedule", "event": "evt_denda_sidang", "in_days": 14, "prob": 0.6 }
+        ],
+        "schedule": []
+      },
+      {
+        "id": "damai",
+        "text": "Selipkan uang damai ke oknum di sudut pos",
+        "effects": [
+          { "type": "uang", "delta": -75000 },
+          { "type": "stat", "stat": "nurani", "delta": -6 },
+          { "type": "flag", "name": "skandal_korupsi", "delta": 1 }
+        ],
+        "schedule": [
+          { "event": "evt_oknum_tagih_lagi", "in_days": 30, "prob": 0.45 }
+        ]
+      },
+      {
+        "id": "pasrah",
+        "text": "Serahkan rompi dan daftar jadi juru parkir resmi",
+        "effects": [
+          { "type": "stat", "stat": "nama_baik", "delta": 8 },
+          { "type": "stat", "stat": "relasi", "delta": 5 },
+          { "type": "stat", "stat": "nurani", "delta": 6 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_denda_sidang",
+    "text": "Surat panggilan sidang tertib datang ke kos. Pemilik kos ikut melirik curiga.",
+    "random": false,
+    "choices": [
+      {
+        "id": "bayar_denda",
+        "text": "Bayar denda resmi di loket",
+        "effects": [
+          { "type": "uang", "delta": -300000 },
+          { "type": "stat", "stat": "nama_baik", "delta": -4 }
+        ]
+      },
+      {
+        "id": "minta_keringanan",
+        "text": "Lobi panitera agar dicicil",
+        "effects": [
+          { "type": "uang", "delta": -100000 },
+          { "type": "utang", "delta": 200000 },
+          { "type": "skill", "skill": "ngomong", "delta": 2 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_oknum_tagih_lagi",
+    "text": "Oknum lama muncul lagi di tikungan, meminta 'iuran keamanan bulanan' yang makin tebal.",
+    "random": false,
+    "choices": [
+      {
+        "id": "bayar_lagi",
+        "text": "Turuti biar hari tenang",
+        "effects": [
+          { "type": "uang", "delta": -250000 },
+          { "type": "stat", "stat": "waras", "delta": -8 },
+          { "type": "stat", "stat": "nurani", "delta": -8 },
+          { "type": "flag", "name": "skandal_korupsi", "delta": 1 }
+        ]
+      },
+      {
+        "id": "tolak_rekam",
+        "text": "Tolak tegas dan rekam diam-diam",
+        "effects": [{ "type": "stat", "stat": "nurani", "delta": 10 }],
+        "chance": { "base": 0.5, "skill": "jeli", "scale": 0.006 },
+        "on_fail": [
+          { "type": "stat", "stat": "kesehatan", "delta": -10 },
+          { "type": "fired" }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_setoran_bos_angkot",
+    "text": "Hujan deras seharian, penumpang sepi, tapi juragan tetap menagih setoran penuh.",
+    "weight": 4,
+    "when": { "jobs": ["supir_angkot", "kenek_angkot"] },
+    "choices": [
+      {
+        "id": "ngetem_ekstra",
+        "text": "Paksakan narik sampai tengah malam",
+        "effects": [
+          { "type": "uang", "delta": 80000 },
+          { "type": "stat", "stat": "kesehatan", "delta": -6 },
+          { "type": "stat", "stat": "waras", "delta": -5 }
+        ]
+      },
+      {
+        "id": "nego_juragan",
+        "text": "Negosiasi potong setoran pakai alasan banjir",
+        "effects": [{ "type": "skill", "skill": "ngomong", "delta": 2 }],
+        "chance": { "base": 0.55, "skill": "ngomong", "scale": 0.005 },
+        "on_fail": [
+          { "type": "uang", "delta": -150000 },
+          { "type": "stat", "stat": "relasi", "delta": -5 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_ambulans_macet",
+    "text": "Jalan menuju rumah sakit macet total. Seorang pengatur jalan liar menawarkan buka jalur cepat kalau dikasih rokok-kopi.",
+    "weight": 5,
+    "when": { "jobs": ["supir_ambulans"] },
+    "choices": [
+      {
+        "id": "klakson_sopan",
+        "text": "Hidupkan sirene dan pandu warga bergeser pelan",
+        "effects": [
+          { "type": "stat", "stat": "nama_baik", "delta": 8 },
+          { "type": "stat", "stat": "nurani", "delta": 6 },
+          { "type": "skill", "skill": "nyetir", "delta": 2 }
+        ]
+      },
+      {
+        "id": "tip_buka_jalur",
+        "text": "Kasih uang kecil supaya cepat lewat",
+        "effects": [
+          { "type": "uang", "delta": -50000 },
+          { "type": "stat", "stat": "relasi", "delta": 4 }
+        ]
+      },
+      {
+        "id": "nekat_trotoar",
+        "text": "Ambil bahu jalan berlubang demi kejar waktu",
+        "effects": [{ "type": "skill", "skill": "nyetir", "delta": 3 }],
+        "chance": { "base": 0.6, "skill": "nyetir", "scale": 0.004 },
+        "on_fail": [
+          { "type": "uang", "delta": -450000 },
+          { "type": "stat", "stat": "kesehatan", "delta": -8 },
+          { "type": "stat", "stat": "nama_baik", "delta": -6 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_pasien_kenalan_tambang",
+    "text": "Keluarga pasien yang kamu antar tepat waktu ternyata pengawas lapangan di Bumi Rata. Ia menawarkan rekomendasi kerja tambang.",
+    "weight": 3,
+    "when": { "jobs": ["supir_ambulans"] },
+    "choices": [
+      {
+        "id": "terima_rekomendasi",
+        "text": "Terima kartu namanya dan langsung pindah ke tambang",
+        "effects": [
+          { "type": "stat", "stat": "relasi", "delta": 10 },
+          { "type": "set_job", "job": "supir_truk_tambang" }
+        ]
+      },
+      {
+        "id": "tetap_ambulans",
+        "text": "Tolak halus, tetap mengabdi di jalanan kota",
+        "effects": [
+          { "type": "stat", "stat": "nama_baik", "delta": 10 },
+          { "type": "stat", "stat": "nurani", "delta": 10 },
+          { "type": "stat", "stat": "relasi", "delta": 6 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_bbm_tambang_gelap",
+    "text": "Rekan satu shift mengajak menyedot sebagian solar truk untuk dijual ke penadah pinggir hutan.",
+    "weight": 5,
+    "when": { "tracks": ["tambang"], "tier_max": 2 },
+    "choices": [
+      {
+        "id": "ikut_jual",
+        "text": "Ikut patungan bagi hasil solar",
+        "effects": [
+          { "type": "uang", "delta": 1500000 },
+          { "type": "stat", "stat": "nurani", "delta": -15 },
+          { "type": "flag", "name": "skandal_korupsi", "delta": 1 }
+        ],
+        "schedule": [
+          { "event": "evt_audit_solar", "in_days": 60, "prob": 0.4 }
+        ]
+      },
+      {
+        "id": "tolak_diam",
+        "text": "Tolak dan pura-pura tidak tahu",
+        "effects": [
+          { "type": "stat", "stat": "waras", "delta": -4 },
+          { "type": "stat", "stat": "relasi", "delta": -4 }
+        ]
+      },
+      {
+        "id": "lapor_mandor",
+        "text": "Laporkan ke pengawas logistik",
+        "effects": [
+          { "type": "stat", "stat": "nama_baik", "delta": 10 },
+          { "type": "stat", "stat": "nurani", "delta": 12 },
+          { "type": "stat", "stat": "relasi", "delta": -6 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_audit_solar",
+    "text": "Tim audit internal menemukan selisih bahan bakar pada shift bulan lalu.",
+    "random": false,
+    "choices": [
+      {
+        "id": "tutup_mulut_bayar",
+        "text": "Kembalikan kerugian + amplop diam",
+        "effects": [
+          { "type": "uang", "delta": -3000000 },
+          { "type": "stat", "stat": "nurani", "delta": -10 },
+          { "type": "flag", "name": "skandal_korupsi", "delta": 1 }
+        ]
+      },
+      {
+        "id": "terima_sanksi",
+        "text": "Mengaku dan siap diberhentikan",
+        "effects": [
+          { "type": "stat", "stat": "nama_baik", "delta": -10 },
+          { "type": "fired" }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_izin_tambang_kilat",
+    "text": "Perantara menawarkan 'jalur ekspres' perpanjangan izin galian tanpa cek dampak lingkungan.",
+    "weight": 5,
+    "when": { "jobs": ["manajer_tambang", "bos_tambang"] },
+    "choices": [
+      {
+        "id": "teken_amplop",
+        "text": "Transfer uang pelicin agar produksi tidak berhenti",
+        "effects": [
+          { "type": "uang", "delta": 8000000 },
+          { "type": "stat", "stat": "nurani", "delta": -20 },
+          { "type": "flag", "name": "skandal_korupsi", "delta": 1 },
+          { "type": "flag", "name": "demo_warga", "delta": 1 }
+        ],
+        "schedule": [
+          { "event": "evt_demo_warga_tambang", "in_days": 45, "prob": 0.55 },
+          { "event": "evt_sidak_pengawas_dana", "in_days": 90, "prob": 0.35 }
+        ]
+      },
+      {
+        "id": "ikuti_prosedur",
+        "text": "Tunda galian dan lengkapi kajian lingkungan",
+        "effects": [
+          { "type": "uang", "delta": -4000000 },
+          { "type": "stat", "stat": "nama_baik", "delta": 12 },
+          { "type": "stat", "stat": "nurani", "delta": 12 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_demo_warga_tambang",
+    "text": "Warga sekitar Bumi Rata memblokir jalan hauling karena sungai berubah kecokelatan.",
+    "random": false,
+    "choices": [
+      {
+        "id": "kompensasi_warga",
+        "text": "Bangun sumur bersih dan bayar kompensasi layak",
+        "effects": [
+          { "type": "uang", "delta": -10000000 },
+          { "type": "stat", "stat": "nama_baik", "delta": 16 },
+          { "type": "stat", "stat": "nurani", "delta": 14 }
+        ]
+      },
+      {
+        "id": "abaikan_sewa_pengaman",
+        "text": "Panggil jasa pengaman bayaran untuk membuka blokade",
+        "effects": [
+          { "type": "uang", "delta": -2500000 },
+          { "type": "stat", "stat": "nama_baik", "delta": -22 },
+          { "type": "stat", "stat": "nurani", "delta": -18 },
+          { "type": "flag", "name": "demo_warga", "delta": 1 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_sidak_pengawas_dana",
+    "text": "Penyidik Komisi Pengawas Dana membawa map tebal ke gerbang utama tambang.",
+    "random": false,
+    "choices": [
+      {
+        "id": "kooperatif",
+        "text": "Buka seluruh pembukuan dan terima proses hukum",
+        "effects": [
+          { "type": "stat", "stat": "nama_baik", "delta": -15 },
+          { "type": "ending", "id": "tertangkap_korupsi" }
+        ]
+      },
+      {
+        "id": "sewa_pengacara_mahal",
+        "text": "Kerahkan tim pengacara mahal untuk mengulur waktu",
+        "effects": [{ "type": "uang", "delta": -35000000 }],
+        "chance": { "base": 0.45, "skill": "ngomong", "scale": 0.004 },
+        "on_fail": [{ "type": "ending", "id": "tertangkap_korupsi" }]
+      }
+    ]
+  },
+  {
+    "id": "evt_iklan_pinjol_kilat",
+    "text": "Pesan berantai masuk: 'Dana cair 5 menit tanpa jaminan, cukup swafoto KTP!'",
+    "weight": 4,
+    "when": { "uang_lt": 500000 },
+    "choices": [
+      {
+        "id": "pinjam_tutup_kos",
+        "text": "Ambil pinjaman kecil untuk menutup uang kos",
+        "effects": [
+          { "type": "uang", "delta": 1500000 },
+          { "type": "utang", "delta": 2200000 },
+          { "type": "stat", "stat": "waras", "delta": -5 }
+        ]
+      },
+      {
+        "id": "blokir_nomor",
+        "text": "Hapus pesan dan makan hemat minggu ini",
+        "effects": [
+          { "type": "stat", "stat": "waras", "delta": -2 },
+          { "type": "skill", "skill": "jeli", "delta": 3 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_arisan_rt",
+    "text": "Tetangga Kampung Kos Mawar mengajak ikut arisan mingguan dan kerja bakti membersihkan saluran air.",
+    "weight": 3,
+    "when": {},
+    "choices": [
+      {
+        "id": "ikut_kerja_bakti",
+        "text": "Datang bawa gorengan dan ikut bersih-bersih",
+        "effects": [
+          { "type": "uang", "delta": -60000 },
+          { "type": "stat", "stat": "relasi", "delta": 6 },
+          { "type": "stat", "stat": "nama_baik", "delta": 5 },
+          { "type": "stat", "stat": "waras", "delta": 5 }
+        ]
+      },
+      {
+        "id": "tidur_saja",
+        "text": "Pulihkan tenaga di kamar kos",
+        "effects": [
+          { "type": "stat", "stat": "kesehatan", "delta": 4 },
+          { "type": "stat", "stat": "relasi", "delta": -2 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_investasi_bodong",
+    "text": "Kenalan lama pamer tangkapan layar profit 'Titip Modal Komoditas 30% per minggu'.",
+    "weight": 3,
+    "when": { "uang_gt": 2500000 },
+    "choices": [
+      {
+        "id": "ikut_titip",
+        "text": "Coba titip sebagian tabungan",
+        "effects": [{ "type": "uang", "delta": -2000000 }],
+        "chance": { "base": 0.15, "skill": "jeli", "scale": 0.002 },
+        "on_fail": [
+          { "type": "stat", "stat": "waras", "delta": -10 },
+          { "type": "flag", "name": "kena_scam", "delta": 1 }
+        ]
+      },
+      {
+        "id": "tolak_sadar",
+        "text": "Tolak sopan, kalau terlalu manis biasanya umpan",
+        "effects": [
+          { "type": "skill", "skill": "jeli", "delta": 4 },
+          { "type": "stat", "stat": "waras", "delta": 3 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_kursus_teknik",
+    "text": "Balai latihan kota membuka kelas malam perawatan alat berat dan keselamatan kerja.",
+    "weight": 3,
+    "when": { "uang_gt": 800000 },
+    "choices": [
+      {
+        "id": "daftar_kursus",
+        "text": "Bayar biaya modul dan ikut kelas malam",
+        "effects": [
+          { "type": "uang", "delta": -600000 },
+          { "type": "skill", "skill": "teknis", "delta": 8 },
+          { "type": "skill", "skill": "ilmu", "delta": 6 },
+          { "type": "stat", "stat": "waras", "delta": -2 }
+        ]
+      },
+      {
+        "id": "simpan_uang",
+        "text": "Simpan uang untuk jaga-jaga",
+        "effects": [{ "type": "stat", "stat": "waras", "delta": 2 }]
+      }
+    ]
+  },
+  {
+    "id": "evt_harga_batu_anjlok",
+    "text": "Harga komoditas dunia anjlok tiba-tiba. Perusahaan memangkas shift dan mengancam pengurangan pekerja.",
+    "weight": 4,
+    "when": { "tracks": ["tambang"] },
+    "choices": [
+      {
+        "id": "potong_gaji",
+        "text": "Terima pemotongan sementara agar tetap kerja",
+        "effects": [
+          { "type": "uang", "delta": -1200000 },
+          { "type": "stat", "stat": "waras", "delta": -6 }
+        ]
+      },
+      {
+        "id": "protes_serikat",
+        "text": "Ikut perundingan menuntut kejelasan kontrak",
+        "effects": [{ "type": "stat", "stat": "nama_baik", "delta": 4 }],
+        "chance": { "base": 0.45, "skill": "ngomong", "scale": 0.006 },
+        "on_fail": [{ "type": "fired" }]
+      }
+    ]
+  },
+  {
+    "id": "evt_penagih_pinjol",
+    "text": "Dua penagih datang ke depan kos dengan suara lantang. Seluruh penghuni lorong keluar melihat.",
+    "weight": 6,
+    "when": { "utang_gt": 10000000 },
+    "choices": [
+      {
+        "id": "minta_restrukturisasi",
+        "text": "Tahan emosi dan minta jadwal cicilan ulang",
+        "effects": [
+          { "type": "stat", "stat": "nama_baik", "delta": -8 },
+          { "type": "stat", "stat": "waras", "delta": -10 },
+          { "type": "skill", "skill": "ngomong", "delta": 3 }
+        ]
+      },
+      {
+        "id": "pinjam_koperasi_tutup",
+        "text": "Gali pinjaman lain buat bayar hari ini",
+        "effects": [
+          { "type": "utang", "delta": 3500000 },
+          { "type": "stat", "stat": "waras", "delta": -8 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_banjir_musiman",
+    "text": "Hujan tiga hari berturut-turut merendam jalur utama Terminal Gemah.",
+    "weight": 3,
+    "when": {},
+    "choices": [
+      {
+        "id": "bantu_evakuasi",
+        "text": "Bantu dorong motor warga yang mogok",
+        "effects": [
+          { "type": "stat", "stat": "kesehatan", "delta": -5 },
+          { "type": "stat", "stat": "nama_baik", "delta": 8 },
+          { "type": "stat", "stat": "relasi", "delta": 6 },
+          { "type": "stat", "stat": "nurani", "delta": 6 }
+        ]
+      },
+      {
+        "id": "libur_sehari",
+        "text": "Tunggu surut di kos sambil mi instan",
+        "effects": [
+          { "type": "uang", "delta": -40000 },
+          { "type": "stat", "stat": "waras", "delta": 4 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "evt_viral_loker_tiang",
+    "text": "Kamu memotret selebaran loker mencurigakan di tiang listrik lalu mengunggah peringatan di grup warga.",
+    "weight": 3,
+    "when": {},
+    "choices": [
+      {
+        "id": "bongkar_modus",
+        "text": "Tulis detail ciri penipuannya dengan tenang",
+        "effects": [
+          { "type": "skill", "skill": "jeli", "delta": 5 },
+          { "type": "stat", "stat": "nama_baik", "delta": 7 },
+          { "type": "stat", "stat": "relasi", "delta": 5 }
+        ]
+      },
+      {
+        "id": "abaikan",
+        "text": "Hapus foto, takut repot urusan orang",
+        "effects": [{ "type": "stat", "stat": "waras", "delta": 2 }]
+      }
+    ]
+  },
+  {
+    "id": "evt_tawaran_backing_tender",
+    "text": "Pengusaha lokal menawarkan 'uang terima kasih' agar truk tambang memakai vendor suku cadang miliknya yang lebih rapuh.",
+    "weight": 4,
+    "when": { "jobs": ["mandor_tambang", "manajer_tambang", "bos_tambang"] },
+    "choices": [
+      {
+        "id": "terima_fee",
+        "text": "Terima fee dan tanda tangani kontrak vendor",
+        "effects": [
+          { "type": "uang", "delta": 6000000 },
+          { "type": "stat", "stat": "nurani", "delta": -18 },
+          { "type": "flag", "name": "skandal_korupsi", "delta": 1 }
+        ],
+        "schedule": [
+          { "event": "evt_sidak_pengawas_dana", "in_days": 75, "prob": 0.45 }
+        ]
+      },
+      {
+        "id": "tolak_k3",
+        "text": "Tolak demi keselamatan supir di lapangan",
+        "effects": [
+          { "type": "stat", "stat": "nama_baik", "delta": 10 },
+          { "type": "stat", "stat": "nurani", "delta": 14 }
+        ]
+      }
+    ]
+  }
+]

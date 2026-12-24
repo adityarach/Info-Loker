@@ -1,0 +1,46 @@
+[
+  {
+    "id": "perantau_nekat",
+    "nama": "Perantau Modal Nekat",
+    "uang": 450000,
+    "utang": 0,
+    "skills": [
+      { "skill": "fisik", "min": 20 },
+      { "skill": "jeli", "min": 14 }
+    ],
+    "ijazah": false,
+    "nama_baik": 50,
+    "relasi": 8,
+    "nurani": 20
+  },
+  {
+    "id": "lulusan_smk",
+    "nama": "Lulusan SMK Teknik",
+    "uang": 600000,
+    "utang": 0,
+    "skills": [
+      { "skill": "nyetir", "min": 18 },
+      { "skill": "teknis", "min": 22 },
+      { "skill": "ilmu", "min": 20 }
+    ],
+    "ijazah": true,
+    "nama_baik": 55,
+    "relasi": 12,
+    "nurani": 15
+  },
+  {
+    "id": "korban_phk",
+    "nama": "Korban PHK Pabrik",
+    "uang": 900000,
+    "utang": 2500000,
+    "skills": [
+      { "skill": "ngomong", "min": 18 },
+      { "skill": "dagang", "min": 16 },
+      { "skill": "jeli", "min": 22 }
+    ],
+    "ijazah": true,
+    "nama_baik": 45,
+    "relasi": 22,
+    "nurani": 5
+  }
+]
