@@ -1,0 +1,30 @@
+{
+  "id": "p1_kota_padat",
+  "display_name": "Kota Gemah Ripah — Pusat Padat",
+  "bbox": {
+    "min_lat": -6.200,
+    "min_lon": 106.815,
+    "max_lat": -6.182,
+    "max_lon": 106.833
+  },
+  "seed": 20261225,
+  "chunk_size_m": 128.0,
+  "rotate_deg": 113.0,
+  "mirror_x": true,
+  "mirror_y": false,
+  "shift_x": 0.0,
+  "shift_y": 0.0,
+  "simplify_tolerance_m": 0.6,
+  "max_triangles_per_chunk": 50000,
+  "extra_forbidden_names": [
+    "jakarta",
+    "surabaya",
+    "bandung",
+    "kalimantan",
+    "sulawesi",
+    "sumatra",
+    "bali",
+    "jawa",
+    "papua"
+  ]
+}

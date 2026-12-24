@@ -4,6 +4,7 @@ members = [
     "crates/il_core",
     "crates/il_content",
     "tools/balance-sim",
+    "tools/osm-baker",
 ]
 
 [workspace.package]

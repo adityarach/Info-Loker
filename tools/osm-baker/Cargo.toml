@@ -1,0 +1,17 @@
+[package]
+name = "osm-baker"
+description = "INFO LOKER: pipeline CLI OpenStreetMap -> anonimisasi -> kolase -> chunk 3D low-poly"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+pbf = ["dep:osmpbf"]
+
+[dependencies]
+earcutr = "0.5.0"
+osmpbf = { version = "0.3.8", optional = true }
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+    branches: [main, development]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core-and-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy (default features)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --workspace
+      - name: Check osm-baker pbf feature
+        run: cargo check -p osm-baker --features pbf
+      - name: Run osm-baker demo-pack & anti-leak scan
+        run: |
+          cargo run -p osm-baker -- demo-pack --out /tmp/p1_demo
+          cargo run -p osm-baker -- scan --dir /tmp/p1_demo --forbidden "jakarta,surabaya,sudirman,bca,freeport"
+      - name: Run balance-sim smoke
+        run: cargo run --release -p balance-sim
