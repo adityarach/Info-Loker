@@ -31,4 +31,3 @@ def paint(name, title, desc, bg, accent):
 if __name__=="__main__":
     for board in BOARDS:
         paint(*board)
-
