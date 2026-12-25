@@ -840,7 +840,8 @@ pub fn handle_game_input(
                                 m.state = ParkState::Leaving;
                                 m.timer = 0.0;
                                 if m.skipped_attendant {
-                                    let q = session.random_park_quote(ParkQuoteKind::AngryExit);
+                                    let q = session
+                                        .random_park_quote(ParkQuoteKind::AngryExit, m.is_car);
                                     m.speech = q.to_string();
                                     m.speech_timer = 6.0;
                                     m.angry = true;

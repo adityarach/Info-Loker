@@ -120,6 +120,9 @@ pub fn ground_height(x: f32, z: f32) -> f32 {
     if z.abs() <= ROAD_HALF_W || x.abs() <= ROAD_HALF_W {
         return ROAD_Y;
     }
+    if (18.7..=25.3).contains(&x) && (27.0..=29.45).contains(&z) {
+        return 0.13;
+    }
     if (PARKING_MIN.x..=PARKING_MAX.x).contains(&x) && (PARKING_MIN.y..=PARKING_MAX.y).contains(&z)
     {
         return PARKING_Y;
@@ -162,7 +165,11 @@ pub fn build_district_colliders() -> Vec<ColliderBox> {
         // Kantor Tambang / Ruko Barat Daya
         ColliderBox::from_center(TAMBANG_POS.x, TAMBANG_POS.y, 3.0, 4.08, 8.3),
         // KOPDUS — Koperasi Dusun Merah Burgundi (belakang Lahan Parkir SE)
-        ColliderBox::from_center(KOPDUS_POS.x, KOPDUS_POS.y, 8.12, 4.11, 7.05),
+        ColliderBox::from_center(KOPDUS_POS.x, 32.48, 8.12, 3.03, 7.05),
+        ColliderBox::from_center(16.29, 28.37, 2.41, 1.08, 7.05),
+        ColliderBox::from_center(27.71, 28.37, 2.41, 1.08, 7.05),
+        ColliderBox::from_center(19.75, 27.45, 1.05, 0.16, 3.),
+        ColliderBox::from_center(24.25, 27.45, 1.05, 0.16, 3.),
         ColliderBox::from_center(KIOSK_POS.x, KIOSK_POS.y, 2.2, 1.69, 3.84),
         // Rumah/ruko tambahan NW & SW
         ColliderBox::from_center(-41.0, -14.0, 3.5, 3.58, 5.3),

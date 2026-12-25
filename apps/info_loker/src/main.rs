@@ -5,6 +5,7 @@ mod district;
 mod effects;
 mod motion;
 mod neighbourhood;
+mod parking;
 mod sfx;
 mod state;
 mod textures;
@@ -126,6 +127,9 @@ fn main() {
             world_view::sync_cursor_grab,
             world_view::move_player_angkot_and_camera,
             world_view::update_world_life,
+            parking::update,
+            parking::animate_doors,
+            parking::helmets,
             effects::update,
             anims::update_char_animations,
             world_view::update_daylight,

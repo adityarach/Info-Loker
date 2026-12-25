@@ -118,6 +118,8 @@ def bake(name):
                     f.material_index=colors.index(col)
         bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
         center = Vector((0,0,0))
+        if label == "DriverDoor":
+            center = Vector((.87, .98, 1.01))
         if label == "Stand":
             center = Vector((0,-.223,.32))
         if label.startswith("Wheel"):
@@ -526,7 +528,17 @@ for s in (-1,1):
 bake("kelapa")
 
 
+# A movable helmet, from head to handlebar and back. Origin at the shell base.
+oval((0,0,.18),(.168,.194,.18),"293745")
+oval((0,.088,.17),(.155,.137,.115),"19232a")
+oval((0,.10,.202),(.159,.132,.078),"486172")
+oval((0,.078,.273),(.158,.175,.022),black)
+for s in (-1,1):
+    tube((s*.155,.03,.18),(s*.17,.03,.18),.032,steel,20)
+bake("helm")
+
 def family_car(name, paint, taller):
+    global group
     # Compact MPV, 2.64 m wheelbase. Coordinates of the lenses, pipe and
     # hubs match the vehicle rig in effects.rs and motion.rs.
     for x in (-.78,.78):
@@ -554,15 +566,25 @@ def family_car(name, paint, taller):
         tube((s*.886,-1.967,.964),(s*.886,1.525,.914),.009,silver)
         tube((s*.88,-1.947,1.052),(s*.88,1.392,1.013),.024,black)
         for y in (-1.19,-.24):
+            if s==1 and y==-.24:
+                group="DriverDoor"
+                box((.877,.28,.713),(.044,1.30,.65),paint,.021)
+                box((.852,.28,.76),(.021,1.29,.556),black,.01)
             box((s*.895,y,.911),(.031,.17,.036),silver,.015)
+        group="body"
         for y in (-.382,.891):
             tube((s*.882,y,.405),(s*.897,y,1.021),.006,steel,8)
         # Glazing set back behind pillars
         bottom=[-1.992,-1.29,-.351,1.45]
         top=[rear,-1.193,-.32,front]
         for k in range(3):
+            if k==2 and s==1:
+                group="DriverDoor"
+                tube((.86,-.35,1.03),(.724,-.32,roof_z-.05),.021,black)
+                tube((.86,-.35,1.03),(.86,1.,1.03),.022,black)
             panel([(s*.863,bottom[k],1.03),(s*.863,bottom[k+1],1.03),
                    (s*.724,top[k+1],roof_z-.056),(s*.724,top[k],roof_z-.056)],glass)
+        group="body"
         for k,(a,b) in enumerate(zip(bottom,top)):
             tube((s*.863,a,1.03),(s*.724,b,roof_z-.046),
                  [.076,.033,.043,.046][k],paint if k in (0,3) else black,14)
@@ -607,26 +629,41 @@ family_car("mobil_city_burgundy","882534",False)
 
 
 def cooperative():
+    global group
     # Front step ends flush with the parking apron, facing local +Z in glTF.
     burgundy="772738"
     cream="f4d8a4"
-    box((0,0,2.43),(16,7.62,4.86),cream,.063)
-    box((0,0,.267),(16.12,7.70,.534),burgundy,.035)
-    box((0,-3.96,.065),(14.1,.88,.13),"b9b7ac",.028)
-    box((0,-3.89,1.59),(12.76,.192,2.944),black,.042)
+    # Recessed vestibule with a return on either side, clear until z=29.45.
+    box((0,.93,2.43),(16,5.76,4.86),cream,.063)
+    box((0,-2.91,3.92),(16,1.85,1.88),cream,.03)
+    box((0,-3.18,.065),(14.1,2.44,.13),"b9b7ac",.028)
+    box((0,-1.96,1.6),(6.62,.04,3.05),"544136")
+    for x in (-2.0,-1.2,-.4,.4,1.2,2.0):
+        for h in (.65,1.16,1.67,2.18):
+            box((x,-2.03,h),(.79,.19,.041),wood)
+            for k in range(4):
+                box((x-.3+.20*k,-2.03,h+.18),(.153,.15,.307),[cream,"954039","336157","dda332"][k],.015)
+    for s in (-1,1):
+        box((5.675*s,-2.88,1.55),(4.65,1.86,3.10),cream,.023)
+        box((5.695*s,-2.88,.267),(4.73,1.89,.534),burgundy,.015)
+        box((3.875*s,-3.87,1.57),(5.25,.192,2.93),black,.02)
+        box((1.25*s,-3.97,1.51),(.055,.09,2.82),black)
     for i in range(-5,5):
         x=(i+.5)*1.25
         door=i in (-1,0)
-        box((x,-4.,1.47),(1.194,.062,2.51),"304551" if door else "426474",.019)
-        box((x,-4.009,2.893),(1.187,.058,.221),glass,.011)
-        box((x,-4.047,.866),(1.21,.026,.107),burgundy)
-        box((x,-4.044,.957),(1.21,.026,.034),"e5b153")
         if door:
-            tube((x*.22,-4.084,1.04),(x*.22,-4.084,1.75),.019,silver)
+            group="ShopL" if x<0 else "ShopR"
+        box((x,-4.11 if door else -4.,1.47),(1.194,.062,2.51),"304551" if door else "426474",.019)
+        box((x,-4.157 if door else -4.047,.866),(1.21,.026,.107),burgundy)
+        box((x,-4.154 if door else -4.044,.957),(1.21,.026,.034),"e5b153")
+        if door:
+            tube((x*.22,-4.194,1.04),(x*.22,-4.194,1.75),.019,silver)
             for z in (1.04,1.75):
-                tube((x*.22,-4.015,z),(x*.22,-4.084,z),.016,silver)
+                tube((x*.22,-4.125,z),(x*.22,-4.194,z),.016,silver)
         else:
             box((x,-4.036,.367),(1.203,.056,.31),"b49a71")
+        group="body"
+        box((x,-4.009,2.893),(1.187,.058,.221),glass,.011)
     for side in (-1,1):
         for x in (3.75,6.51,7.78):
             box((x*side,-3.94,1.576),(.241,.336,3.15),white,.036)
@@ -671,4 +708,70 @@ for i in range(19):
     skin([[point(t/10,k) for k in (-1,0,1)] for t in range(11)],
          ["507734","4b893f","6b9a47","3a693c"][i%4],False)
 bake("pot")
+
+
+# Roadside gerobak with spoked wheels, stock pot, sauce bottles and a display.
+def cart(paint,trim,name):
+    for side in (-1,1):
+        y=.423*side
+        for r,w,col in ((.288,.023,tyre),(.263,.009,silver)):
+            skin([[(-.246+(r+w*cos(j*tau/8))*cos(a), y+w*sin(j*tau/8),
+                    .311+(r+w*cos(j*tau/8))*sin(a)) for j in range(8)]
+                  for a in (tau*i/40 for i in range(41))],col,False)
+        for i in range(16):
+            a=i*tau/16
+            tube((-.246,y,.31),(-.246+.26*cos(a),y,.31+.26*sin(a)),.004,silver,6)
+        tube((-.246,y-.05,.31),(-.246,y+.05,.31),.037,steel)
+        tube((.52,.298*side,.38),(.52,.298*side,0),.025,steel)
+        tube((.44,.294*side,.76),(1.015,.294*side,.85),.026,wood)
+        tube((.89,.294*side,.836),(1.035,.294*side,.854),.031,dark)
+    box((0,0,.598),(1.38,.75,.583),paint,.034)
+    box((0,0,.881),(1.49,.836,.068),silver,.016)
+    for z in (.352,.796):
+        box((0,0,z),(1.405,.763,.05),trim,.01)
+    for x in (-.647,.644):
+        for y in (-.34,.34):
+            box((x,y,1.316),(.042,.042,1.39),wood,.009)
+    # Striped awning with short scalloped edge.
+    for i in range(11):
+        x=(i-5)*.168
+        col=trim if i%2 else paint
+        for s in (-1,1):
+            box((x,s*.315,2.008),(.17,.656,.044),col,.01,(-s*.253,0,0))
+            box((x,s*.63,1.882),(.17,.026,.139),col)
+            oval((x,s*.63,1.814),(.084,.014,.054),col)
+    for z in (1.22,1.558):
+        box((-.257,0,z),(.813,.664,.034),wood,.009)
+    for y in (-.312,.312):
+        box((.132,y,1.24),(.033,.036,.644),wood)
+    for h in (.947,1.284):
+        for i in range(5):
+            for j in (-1,1):
+                oval((-.54+i*.129,j*.205,h+.023),(.066,.079,.059),["d68731","efb054","eab76d"][i%3])
+    tube((.432,.059,.916),(.432,.059,1.21),.209,silver,32)
+    tube((.432,.059,1.207),(.432,.059,1.255),.222,silver,32,.055)
+    tube((.432,.059,1.247),(.432,.059,1.293),.036,black)
+    for i,col in enumerate(["b5271e","52281e","df9226"]):
+        x=.259+.107*i
+        tube((x,-.265,.915),(x,-.265,1.096),.043,col)
+        tube((x,-.265,1.092),(x,-.265,1.175),.042,white,12,.009)
+    bake(name)
+
+
+cart("19545b","f6d88e","gerobak_bakso")
+cart("a43323","f9e9cb","gerobak_gorengan")
+
+# Flag cloth has a small sag and alternating folds across its width.
+tube((0,0,0),(0,0,3.86),.034,silver)
+tube((0,0,0),(0,0,.28),.151,steel,24,.122)
+oval((0,0,3.87),(.061,.061,.061),"eec05e")
+for stripe,col in enumerate(("db222d",white)):
+    row=[]
+    for i in range(29):
+        t=i/28
+        z=3.78-.156*t*t+.052*sin(t*8)*t-.328*stripe
+        y=.098*sin(11*t)
+        row.append([(.024+1.024*t,y+k*.007,z-h*.328) for k,h in ((-1,0),(1,0),(1,1),(-1,1))])
+    skin(row,col)
+bake("merah_putih")
 

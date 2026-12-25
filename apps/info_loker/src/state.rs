@@ -278,7 +278,7 @@ impl GameSession {
                 self.toast = "Warga Kota Gemah Ripah (peci, hijab, helm, wajah berbeda).".into();
                 self.phase = GamePhase::Playing;
             }
-            "parkir" | "parkir_malam" | "parkir_angry" => {
+            "parkir" | "parkir_malam" | "parkir_angry" | "kedatangan" => {
                 if mode == "parkir_malam" {
                     self.clock_h = 19.5;
                 }
@@ -372,7 +372,7 @@ impl GameSession {
         } else if self.is_parking_job() && self.parked_today < 3 {
             ObjectiveInfo {
                 title: format!(
-                    "Parkir motor {}/3{}",
+                    "Parkir kendaraan {}/3{}",
                     self.parked_today,
                     dist(PARKING_DUTY_POS)
                 ),
@@ -1006,11 +1006,14 @@ impl GameSession {
 
     pub fn record_parking_cash_vehicle(&mut self, action: Interact, is_car: bool) -> &'static str {
         let paid = self.parking_pay_vehicle(action, is_car);
-        let quote = self.random_park_quote(if action == Interact::ParkVehicle {
-            ParkQuoteKind::HappyArrive
-        } else {
-            ParkQuoteKind::HappyExit
-        });
+        let quote = self.random_park_quote(
+            if action == Interact::ParkVehicle {
+                ParkQuoteKind::HappyArrive
+            } else {
+                ParkQuoteKind::HappyExit
+            },
+            is_car,
+        );
         if paid == 0 {
             return quote;
         }
@@ -1037,7 +1040,7 @@ impl GameSession {
         quote
     }
 
-    pub fn random_park_quote(&mut self, kind: ParkQuoteKind) -> &'static str {
+    pub fn random_park_quote(&mut self, kind: ParkQuoteKind, is_car: bool) -> &'static str {
         const ANGRY_ARRIVE: &[&str] = &[
             "woi tukang parkir pea mana ini??",
             "ah bodo amat ga diparkirin, nanti pas balik saya mau langsung pergi",
@@ -1082,11 +1085,37 @@ impl GameSession {
             "Enak bener dibantuin keluar, makasih!",
             "Sukses terus Bang di KOPDUS!",
         ];
-        let bank = match kind {
-            ParkQuoteKind::AngryArrive => ANGRY_ARRIVE,
-            ParkQuoteKind::AngryExit => ANGRY_EXIT,
-            ParkQuoteKind::HappyArrive => HAPPY_ARRIVE,
-            ParkQuoteKind::HappyExit => HAPPY_EXIT,
+        let bank: &[&str] = if is_car {
+            match kind {
+                ParkQuoteKind::HappyArrive => &[
+                    "Pas di garis ini, Bang? Makasih!",
+                    "Spion kiri aman, ya? Terima kasih!",
+                    "Saya maju sedikit lagi ya, Bang.",
+                    "Makasih, Bang. Pintunya bisa dibuka lebar di sini.",
+                ],
+                ParkQuoteKind::HappyExit => &[
+                    "Belakang mobil aman? Sip, makasih!",
+                    "Tolong lihat sisi kiri ya, Bang. Saya mundur.",
+                    "Makasih sudah bantu keluar, Bang!",
+                ],
+                ParkQuoteKind::AngryArrive => &[
+                    "Dari tadi nunggu, saya parkir sendiri saja!",
+                    "Mobil segini besar, kok nggak ada yang pandu?",
+                    "Ya sudah, saya lihat spion sendiri.",
+                ],
+                ParkQuoteKind::AngryExit => &[
+                    "Susah mundur kalau nggak ada yang lihat belakang!",
+                    "Sudah klakson kok nggak dibantu keluar?",
+                    "Tadi parkir sendiri, sekarang keluar sendiri juga!",
+                ],
+            }
+        } else {
+            match kind {
+                ParkQuoteKind::AngryArrive => ANGRY_ARRIVE,
+                ParkQuoteKind::AngryExit => ANGRY_EXIT,
+                ParkQuoteKind::HappyArrive => HAPPY_ARRIVE,
+                ParkQuoteKind::HappyExit => HAPPY_EXIT,
+            }
         };
         let idx = (self.rng.next_u64() as usize) % bank.len();
         bank[idx]
@@ -1399,17 +1428,35 @@ mod tests {
     }
 
     #[test]
-    fn delayed_car_waits_for_pedestrians_and_resets_for_next_shift() {
+    fn cars_never_ask_for_a_helmet() {
+        let mut g = session();
+        for kind in [
+            ParkQuoteKind::HappyArrive,
+            ParkQuoteKind::HappyExit,
+            ParkQuoteKind::AngryArrive,
+            ParkQuoteKind::AngryExit,
+        ] {
+            for _ in 0..64 {
+                assert!(
+                    !g.random_park_quote(kind, true)
+                        .to_lowercase()
+                        .contains("helm")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn six_visitors_park_walk_to_shop_and_rejoin_traffic() {
+        use crate::anims::{AnimClip, CharAnimState};
         use crate::district::{PARKING_BAYS, build_district_colliders};
         use crate::motion::{Body, Contacts, collect_contacts};
-        use crate::world_view::{
-            ParkState, ParkableMotor, Player, WorldColliders, entry_z, update_world_life,
-        };
-
+        use crate::parking::{self, Customer, Trip};
+        use crate::world_view::{ParkState, ParkableMotor, Player, WorldColliders};
         let mut game = session();
         game.phase = GamePhase::Playing;
-        let (target_pos, target_yaw, is_car) = PARKING_BAYS[5];
-        let entry = Vec2::new(target_pos.x, entry_z(is_car));
+        game.rng = Rng::new(52);
+        let entry = Vec2::new(PARKING_BAYS[4].0.x, 8.9);
         game.player_pos = entry;
         let mut app = App::new();
         let mut clock = Time::<()>::default();
@@ -1420,53 +1467,109 @@ mod tests {
             .insert_resource(WorldColliders {
                 boxes: build_district_colliders(),
             })
-            .add_systems(Update, (collect_contacts, update_world_life).chain());
+            .add_systems(Update, (collect_contacts, parking::update).chain());
         app.world_mut().spawn(Player);
-        let car = app
-            .world_mut()
-            .spawn((
-                Body::Van,
-                Visibility::Inherited,
-                Transform::default(),
-                ParkableMotor {
-                    bay_idx: 5,
-                    is_car,
-                    state: ParkState::Leaving,
-                    timer: 0.,
-                    countdown: 0.,
-                    skipped_attendant: true,
-                    speech: "kemarin".into(),
-                    speech_timer: 3.,
-                    angry: true,
-                    target_pos,
-                    target_yaw,
-                },
-            ))
-            .id();
-        app.update();
-        let entity = app.world().entity(car);
-        let m = entity.get::<ParkableMotor>().unwrap();
-        assert!(m.pending() && m.speech.is_empty() && !m.skipped_attendant && !m.angry);
-        assert_eq!(m.countdown, 60.);
-        app.world_mut().get_mut::<ParkableMotor>(car).unwrap().timer = 0.01;
-        app.update();
-        assert_eq!(
-            app.world().get::<Visibility>(car),
-            Some(&Visibility::Hidden)
-        );
-        assert_eq!(app.world().resource::<GameSession>().player_pos, entry);
-        app.world_mut().resource_mut::<GameSession>().player_pos = entry + Vec2::X * 2.8;
-        for _ in 0..35 {
-            app.update();
+        let mut actors = vec![];
+        for (i, &(target_pos, _, is_car)) in PARKING_BAYS.iter().enumerate() {
+            let customer = app
+                .world_mut()
+                .spawn((
+                    Body::Person,
+                    Visibility::Hidden,
+                    Transform::default(),
+                    Customer::default(),
+                    CharAnimState::new("man_casual", AnimClip::Drive),
+                ))
+                .id();
+            let id = app
+                .world_mut()
+                .spawn((
+                    if is_car { Body::Van } else { Body::Bike },
+                    Visibility::Inherited,
+                    Transform::default(),
+                    ParkableMotor {
+                        bay_idx: i,
+                        trip: Trip::start(i, customer),
+                        is_car,
+                        state: ParkState::Leaving,
+                        timer: 0.,
+                        countdown: 0.,
+                        skipped_attendant: true,
+                        speech: "kemarin".into(),
+                        speech_timer: 3.,
+                        angry: true,
+                        target_pos,
+                    },
+                ))
+                .id();
+            actors.push((id, customer));
         }
-        assert_eq!(
-            app.world().get::<Visibility>(car),
-            Some(&Visibility::Inherited)
-        );
-        assert_eq!(
-            app.world().get::<ParkableMotor>(car).unwrap().state,
-            ParkState::WaitingToPark
-        );
+        let mut walked = [false; 6];
+        let mut returned = [false; 6];
+        let mut last = [None::<Vec2>; 6];
+        let mut done = [false; 6];
+        for frame in 0..4200 {
+            app.update();
+            if frame == 260 {
+                assert_eq!(app.world().resource::<GameSession>().player_pos, entry);
+                assert_eq!(
+                    app.world().get::<ParkableMotor>(actors[4].0).unwrap().state,
+                    ParkState::Arriving
+                );
+                app.world_mut().resource_mut::<GameSession>().player_pos = Vec2::new(11., 19.);
+            }
+            for (i, &(id, person)) in actors.iter().enumerate() {
+                if done[i] {
+                    continue;
+                }
+                let p = app.world().get::<Transform>(id).unwrap().translation.xz();
+                let q = app
+                    .world()
+                    .get::<Transform>(person)
+                    .unwrap()
+                    .translation
+                    .xz();
+                let visible = *app.world().get::<Visibility>(person).unwrap() != Visibility::Hidden;
+                let mut m = app.world_mut().get_mut::<ParkableMotor>(id).unwrap();
+                if frame == 0 {
+                    assert!(
+                        m.speech.is_empty()
+                            && !m.skipped_attendant
+                            && !m.angry
+                            && p.y == parking::LANE
+                    );
+                }
+                if m.pending() {
+                    assert!(returned[i] && last[i].unwrap().x < -200.);
+                    done[i] = true;
+                    continue;
+                }
+                if let Some(old) = last[i] {
+                    assert!(p.distance(old) < 0.42, "bay {i}, jump {old:?} -> {p:?}");
+                }
+                last[i] = Some(p);
+                match m.state {
+                    ParkState::WaitingToPark => m.state = ParkState::MovingIn,
+                    ParkState::Parked if q.y > 27.6 && visible => walked[i] = true,
+                    ParkState::WaitingToExit => {
+                        assert!(visible && walked[i]);
+                        returned[i] = true;
+                        m.state = ParkState::Leaving;
+                    }
+                    _ => {}
+                }
+                if frame == 4199 {
+                    panic!(
+                        "stuck {i} {:?} {p:?} {q:?} {walked:?} {returned:?}",
+                        m.state
+                    );
+                }
+            }
+            if done.iter().all(|d| *d) {
+                return;
+            }
+        }
+        panic!("unfinished {done:?}");
     }
 
     #[test]

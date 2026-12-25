@@ -78,6 +78,7 @@ pub enum ParkState {
 #[derive(Component)]
 pub struct ParkableMotor {
     pub bay_idx: usize,
+    pub trip: crate::parking::Trip,
     pub is_car: bool,
     pub state: ParkState,
     pub timer: f32,
@@ -87,9 +88,9 @@ pub struct ParkableMotor {
     pub speech_timer: f32,
     pub angry: bool,
     pub target_pos: Vec2,
-    pub target_yaw: f32,
 }
 
+#[cfg(test)]
 pub(crate) fn entry_z(car: bool) -> f32 {
     if car { 10.02 } else { 8.94 }
 }
@@ -102,11 +103,8 @@ impl ParkableMotor {
     pub fn reset(&mut self) -> Transform {
         let (state, tf) = initial_motor_pose(self.bay_idx, self.target_pos.x);
         self.state = state;
-        self.timer = if state == ParkState::Arriving {
-            4. + ((self.bay_idx * 7 + 3) % 19) as f32
-        } else {
-            0.
-        };
+        self.timer = 0.;
+        self.trip = crate::parking::Trip::start(self.bay_idx, self.trip.customer);
         self.countdown = 60.;
         self.skipped_attendant = false;
         self.angry = false;
@@ -117,14 +115,10 @@ impl ParkableMotor {
 }
 
 fn initial_motor_pose(idx: usize, x: f32) -> (ParkState, Transform) {
-    let (_, yaw, car) = PARKING_BAYS[idx];
+    let (_, _, car) = PARKING_BAYS[idx];
     let body = if car { Body::Van } else { Body::Bike };
-    let (state, z) = if idx == 0 || idx == 4 {
-        (ParkState::WaitingToPark, 11.4)
-    } else {
-        (ParkState::Arriving, entry_z(car))
-    };
-    (state, body.pose(Vec2::new(x, z), yaw))
+    let (p, yaw) = crate::parking::arrival(x, crate::parking::start_distance(idx));
+    (ParkState::Arriving, body.pose(p, yaw))
 }
 
 #[derive(Component)]
@@ -283,7 +277,7 @@ pub fn setup_world(
         ));
     }
 
-    for (x, lane, speed) in [(-32., -1.34, 7.5_f32), (56., 1.65, -6.4)] {
+    for (x, lane, speed) in [(-32., -1.34, 7.5_f32), (56., crate::parking::LANE, -6.4)] {
         commands
             .spawn((
                 Body::Van,
@@ -292,8 +286,8 @@ pub fn setup_world(
                     z_lane: lane,
                     velocity: speed,
                     speed,
-                    min_x: -95.0,
-                    max_x: 95.0,
+                    min_x: -204.0,
+                    max_x: 204.0,
                 },
                 WorldAssetRoot(angkot_scene.clone()),
                 Body::Van.pose(
@@ -390,11 +384,34 @@ pub fn setup_world(
             }
         } else {
             state = initial;
-            if state == ParkState::Arriving {
-                timer = 4. + ((i * 7 + 3) % 19) as f32;
-            }
         }
         let body = if is_car { Body::Van } else { Body::Bike };
+        if state == ParkState::WaitingToPark {
+            transform = body.pose(Vec2::new(bay_pos.x, 11.4), bay_yaw);
+        }
+        let (key, path) = CHAR_MODELS[[0, 1, 3, 0, 4, 1][i]];
+        let customer = commands
+            .spawn((
+                Body::Person,
+                crate::parking::Customer::default(),
+                CharAnimState::new(
+                    key,
+                    if is_car {
+                        AnimClip::Drive
+                    } else {
+                        AnimClip::Ride
+                    },
+                ),
+                Transform::default(),
+                Visibility::Hidden,
+            ))
+            .with_children(|root| {
+                root.spawn((
+                    WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(path))),
+                    Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                ));
+            })
+            .id();
         let machine = if is_car {
             Machine::van()
         } else {
@@ -407,11 +424,12 @@ pub fn setup_world(
         } else {
             motor_variants[i % motor_variants.len()].clone()
         };
-        let mut ent = commands.spawn((
+        let ent = commands.spawn((
             body,
             machine,
             ParkableMotor {
                 bay_idx: i,
+                trip: crate::parking::Trip::new(i, customer, state),
                 is_car,
                 state,
                 timer,
@@ -421,24 +439,21 @@ pub fn setup_world(
                 speech_timer,
                 angry,
                 target_pos: bay_pos,
-                target_yaw: bay_yaw,
             },
             WorldAssetRoot(scene),
             Visibility::Inherited,
             transform,
         ));
         if !is_car {
-            ent.with_children(|root| {
-                root.spawn((
-                    crate::effects::Rider,
+            let parent = ent.id();
+            commands.entity(parent).with_children(|r| {
+                r.spawn((
+                    crate::parking::Helmet,
                     WorldAssetRoot(
-                        asset_server.load(
-                            GltfAssetLabel::Scene(0)
-                                .from_asset(format!("models/kota/rider{}.glb", i % 3)),
-                        ),
+                        asset_server
+                            .load(GltfAssetLabel::Scene(0).from_asset("models/kota/helm.glb")),
                     ),
                     Transform::default(),
-                    Visibility::Inherited,
                 ));
             });
         }
@@ -1512,7 +1527,6 @@ type MotorReadFilter = (
     Without<PlayerAngkot>,
     Without<PlayerAmbulans>,
 );
-type MotorLifeFilter = (Without<AmbientTraffic>, Without<SidewalkNpc>);
 type BeaconLifeFilter = (
     With<ObjectiveBeacon>,
     Without<AmbientTraffic>,
@@ -1840,6 +1854,9 @@ pub fn move_player_angkot_and_camera(
     } else if dbg_cam == "faces" {
         cam_tf.translation = Vec3::new(-12.8, 1.72, -5.8);
         cam_tf.look_at(Vec3::new(-14.6, 1.44, -8.8), Vec3::Y);
+    } else if dbg_cam == "kedatangan" {
+        cam_tf.translation = Vec3::new(35., 6.6, 16.);
+        cam_tf.look_at(Vec3::new(21., 1., 6.), Vec3::Y);
     } else if dbg_cam == "parkir_malam" {
         cam_tf.translation = Vec3::new(31.5, 4.1, 21.0);
         cam_tf.look_at(Vec3::new(23., 1.05, 11.8), Vec3::Y);
@@ -2012,17 +2029,13 @@ fn find_nearest_interact(
 #[allow(clippy::too_many_arguments)]
 pub fn update_world_life(
     time: Res<Time>,
-    mut session: ResMut<GameSession>,
+    session: Res<GameSession>,
     mut contacts: ResMut<Contacts>,
     colliders: Res<WorldColliders>,
     mut traffic_q: Query<(Entity, &mut Transform, &mut AmbientTraffic), Without<SidewalkNpc>>,
     mut npcs_q: Query<
         (Entity, &mut CharAnimState, &mut Transform, &mut SidewalkNpc),
         Without<AmbientTraffic>,
-    >,
-    mut motors_q: Query<
-        (Entity, &mut Transform, &mut ParkableMotor, &mut Visibility),
-        MotorLifeFilter,
     >,
     mut beacon_q: Query<&mut Transform, BeaconLifeFilter>,
     mut siren_q: Query<(&mut PointLight, &SirenLight)>,
@@ -2135,118 +2148,6 @@ pub fn update_world_life(
         anim.stride(dist / dt.max(0.0001));
         tf.translation = Vec3::new(q.x, ground_height(q.x, q.y), q.y);
         contacts.place(id, Body::Person, q, 0.);
-    }
-
-    for (id, mut tf, mut m, mut visibility) in &mut motors_q {
-        if m.speech_timer > 0.0 {
-            m.speech_timer = (m.speech_timer - dt).max(0.0);
-        }
-        let body = if m.is_car { Body::Van } else { Body::Bike };
-        let (goal, speed) = match m.state {
-            ParkState::Arriving => {
-                if m.timer > 0.0 {
-                    if m.timer > dt {
-                        m.timer -= dt;
-                        continue;
-                    }
-                    if !contacts.clear(id, body, tf.translation.xz(), m.target_yaw, boxes) {
-                        continue;
-                    }
-                    m.timer = 0.;
-                    *visibility = Visibility::Inherited;
-                    contacts.place(id, body, tf.translation.xz(), m.target_yaw);
-                }
-                (11.4, if m.is_car { 2.4 } else { 2.0 })
-            }
-            ParkState::MovingIn => (m.target_pos.y, if m.is_car { 1.8 } else { 1.6 }),
-            ParkState::Leaving => (entry_z(m.is_car), if m.is_car { 1.7 } else { 1.45 }),
-            ParkState::WaitingToPark => {
-                m.countdown = (m.countdown - dt).max(0.0);
-                if m.countdown <= 0.0 {
-                    let q = session.random_park_quote(crate::state::ParkQuoteKind::AngryArrive);
-                    m.speech = q.to_string();
-                    m.speech_timer = 7.5;
-                    m.angry = true;
-                    m.skipped_attendant = true;
-                    m.state = ParkState::MovingIn;
-                    session.toast = format!("\"{q}\" (tidak dibayar nanti)");
-                }
-                continue;
-            }
-            ParkState::WaitingToExit => {
-                if m.skipped_attendant {
-                    m.timer += dt;
-                    if m.timer > 2.2 {
-                        let q = session.random_park_quote(crate::state::ParkQuoteKind::AngryExit);
-                        m.speech = q.to_string();
-                        m.speech_timer = 6.0;
-                        m.angry = true;
-                        m.timer = 0.0;
-                        m.state = ParkState::Leaving;
-                    }
-                    continue;
-                }
-                m.countdown = (m.countdown - dt).max(0.0);
-                if m.countdown <= 0.0 {
-                    let q = session.random_park_quote(crate::state::ParkQuoteKind::AngryExit);
-                    m.speech = q.to_string();
-                    m.speech_timer = 7.5;
-                    m.angry = true;
-                    m.timer = 0.0;
-                    m.state = ParkState::Leaving;
-                    if session.is_parking_job() {
-                        session.record_parking_complaint_quote(q, m.is_car);
-                    }
-                }
-                continue;
-            }
-            ParkState::Parked => {
-                m.timer -= dt;
-                if m.timer <= 0. {
-                    m.state = ParkState::WaitingToExit;
-                    m.countdown = 60.0;
-                    m.timer = 0.;
-                }
-                continue;
-            }
-        };
-        let cur = tf.translation.xz();
-        let delta = goal - cur.y;
-        let dz = delta
-            .abs()
-            .min(speed * f32::min(dt, 0.08))
-            .min((0.25 + delta.abs() * 3.) * dt);
-        let next = cur + Vec2::Y * dz * delta.signum();
-        if contacts.clear(id, body, next, m.target_yaw, boxes) {
-            *tf = body.pose(next, m.target_yaw);
-            contacts.place(id, body, next, m.target_yaw);
-            if (next.y - goal).abs() < 0.005 {
-                m.state = match m.state {
-                    ParkState::Arriving => {
-                        m.countdown = 60.0;
-                        m.skipped_attendant = false;
-                        m.angry = false;
-                        ParkState::WaitingToPark
-                    }
-                    ParkState::MovingIn => {
-                        let rand_stay =
-                            12.0 + ((session.rng.next_u64() % 22) as f32) + m.bay_idx as f32;
-                        m.timer = rand_stay;
-                        ParkState::Parked
-                    }
-                    _ => {
-                        contacts.remove(id);
-                        *visibility = Visibility::Hidden;
-                        m.speech_timer = 0.;
-                        // Jeda kedatangan acak 5..25 detik setelah keluar!
-                        m.timer = 5.0 + ((session.rng.next_u64() % 20) as f32);
-                        m.skipped_attendant = false;
-                        m.angry = false;
-                        ParkState::Arriving
-                    }
-                };
-            }
-        }
     }
 }
 

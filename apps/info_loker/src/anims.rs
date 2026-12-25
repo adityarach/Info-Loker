@@ -2,7 +2,7 @@
 //! pemain dan seluruh NPC manusia hasil retarget `UAL1.glb` di Blender 5.3 headless.
 //!
 //! Urutan klip di setiap `*_anim.glb`:
-//! 0 Idle, 1 IdleTalk, 2 Walk, 3 Jog, 4 Sprint, 5 Interact, 6 Give, 7 Wave, 8 Drive, 9 Sit.
+//! 0 Idle, 1 IdleTalk, 2 Walk, 3 Jog, 4 Sprint, 5 Interact, 6 Give, 7 Wave, 8 Drive, 9 Sit, 10 Ride.
 
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
@@ -21,10 +21,11 @@ pub enum AnimClip {
     Wave,
     Drive,
     Sit,
+    Ride,
 }
 
 impl AnimClip {
-    pub const ALL: [AnimClip; 10] = [
+    pub const ALL: [AnimClip; 11] = [
         AnimClip::Idle,
         AnimClip::IdleTalk,
         AnimClip::Walk,
@@ -35,6 +36,7 @@ impl AnimClip {
         AnimClip::Wave,
         AnimClip::Drive,
         AnimClip::Sit,
+        AnimClip::Ride,
     ];
 
     pub fn index(self) -> usize {
@@ -45,7 +47,7 @@ impl AnimClip {
 #[derive(Clone)]
 pub struct CharAnimSet {
     pub graph: Handle<AnimationGraph>,
-    pub nodes: [AnimationNodeIndex; 10],
+    pub nodes: [AnimationNodeIndex; 11],
 }
 
 #[derive(Resource, Default)]
@@ -138,8 +140,8 @@ pub fn load_char_anim_bank(
             .collect();
         let (graph, nodes) = AnimationGraph::from_clips(clips);
         let handle = graphs.add(graph);
-        let mut arr = [nodes[0]; 10];
-        for (i, n) in nodes.into_iter().enumerate().take(10) {
+        let mut arr = [nodes[0]; 11];
+        for (i, n) in nodes.into_iter().enumerate().take(11) {
             arr[i] = n;
         }
         sets.insert(
@@ -235,7 +237,15 @@ pub fn update_char_animations(
             }
             continue;
         }
-        let blend = Duration::from_millis(if st.loop_clip { 180 } else { 110 });
+        let seated = |clip| matches!(clip, AnimClip::Ride | AnimClip::Drive | AnimClip::Sit);
+        let blend =
+            Duration::from_millis(if seated(st.desired) || st.current.is_some_and(seated) {
+                440
+            } else if st.loop_clip {
+                245
+            } else {
+                140
+            });
         let active = transitions.play(&mut player, node, blend);
         if st.loop_clip {
             active.repeat().set_speed(st.pace);

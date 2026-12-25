@@ -154,7 +154,7 @@ def convert(path, output, finish=False, verify=False):
     assert soles, path
     used = {}
     for anim in gltf['animations']:
-        if anim['name']=='Drive':
+        if anim['name'] in ('Drive','Ride'):
             continue
         samples = {}
         for ch in anim['channels']:

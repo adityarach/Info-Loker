@@ -69,8 +69,7 @@ impl Machine {
 
 #[derive(Component)]
 pub struct Hub(Entity, bool);
-#[derive(Component)]
-pub struct Rider;
+
 #[derive(Component)]
 pub struct Beam(Entity);
 #[derive(Component)]
@@ -99,7 +98,6 @@ pub fn update(
     mut particles: Query<(Entity, &mut Transform, &mut Vapour), (Without<Machine>, Without<Hub>)>,
     mut smoke: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
     mut manual: Local<bool>,
-    mut riders: Query<(&ChildOf, &mut Visibility), With<Rider>>,
 ) {
     for (id, name) in &names {
         if (name.starts_with("Wheel_") || name.as_str() == "Stand")
@@ -260,15 +258,6 @@ pub fn update(
                         0.
                     };
             }
-        }
-    }
-    for (parent, mut vis) in &mut riders {
-        if let Ok((_, _, _, _, Some(b))) = vehicles.get(parent.parent()) {
-            *vis = if b.state == ParkState::Parked {
-                Visibility::Hidden
-            } else {
-                Visibility::Inherited
-            };
         }
     }
     for (hub, mut tf) in &mut wheels {

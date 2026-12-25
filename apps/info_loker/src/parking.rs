@@ -1,0 +1,575 @@
+//! One continuous trip per bay. Distances on the road are in metres.
+//! The customer stays linked to the same vehicle throughout a visit.
+use crate::{
+    anims::{AnimClip, CharAnimState},
+    district::{PARKING_BAYS, ground_height},
+    motion::{Body, Contacts, angle},
+    state::{GamePhase, GameSession, ParkQuoteKind},
+    world_view::{ParkState, ParkableMotor, WorldColliders},
+};
+use bevy::prelude::*;
+use std::f32::consts::{FRAC_PI_2, PI};
+
+pub const LANE: f32 = 2.25;
+const R: f32 = 4.65;
+const STOP: f32 = 11.4;
+const TURN: f32 = R * FRAC_PI_2;
+const WAIT: f32 = TURN + STOP - LANE - R;
+const REVERSE: f32 = 3.25;
+const BACK_Z: f32 = 9.;
+const MERGE_Z: f32 = BACK_Z - REVERSE;
+const EXIT_TURN: f32 = REVERSE * FRAC_PI_2;
+const FAR: f32 = 205.;
+
+pub fn start_distance(i: usize) -> f32 {
+    PARKING_BAYS[i].0.x + R - [40., 107., 138., 178., 78., 201.][i]
+}
+
+pub fn arrival(x: f32, s: f32) -> (Vec2, f32) {
+    if s < 0. {
+        return (Vec2::new(x + R - s, LANE), FRAC_PI_2);
+    }
+    let a = (s / R).min(FRAC_PI_2);
+    (
+        Vec2::new(
+            x + R * (1. - a.sin()),
+            LANE + R * (1. - a.cos()) + (s - TURN).max(0.),
+        ),
+        FRAC_PI_2 + a,
+    )
+}
+
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+fn departure(bay: Vec2, s: f32) -> (Vec2, f32) {
+    let d = s - (bay.y - BACK_Z);
+    if d < 0. {
+        return (bay - Vec2::Y * s, PI);
+    }
+    if d < EXIT_TURN {
+        let a = d / REVERSE;
+        return (
+            Vec2::new(bay.x + REVERSE * (1. - a.cos()), BACK_Z - REVERSE * a.sin()),
+            PI - a,
+        );
+    }
+    // After reversing, change gear and merge in the direction of traffic.
+    let forward = d - EXIT_TURN;
+    let t = (forward / 11.).min(1.);
+    let slope = (MERGE_Z - LANE) * 6. * t * (1. - t) / 11.;
+    (
+        Vec2::new(
+            bay.x + REVERSE - forward,
+            MERGE_Z + (LANE - MERGE_Z) * ease(t),
+        ),
+        FRAC_PI_2 - slope.atan(),
+    )
+}
+
+#[derive(Component, Default)]
+pub struct Customer {
+    pub on_foot: bool,
+    velocity: Vec2,
+}
+
+#[derive(Component)]
+pub struct Helmet;
+
+#[derive(PartialEq, Debug, Clone, Copy)]
+enum Visit {
+    Riding,
+    Dismount,
+    WalkingIn,
+    Shopping,
+    WalkingOut,
+    Boarding,
+}
+
+pub struct Trip {
+    pub customer: Entity,
+    distance: f32,
+    speed: f32,
+    change_gear: f32,
+    visit: Visit,
+    progress: f32,
+    waypoint: usize,
+}
+
+impl Trip {
+    pub fn start(i: usize, customer: Entity) -> Self {
+        Self {
+            customer,
+            distance: start_distance(i),
+            speed: 7.4,
+            change_gear: 0.,
+            visit: Visit::Riding,
+            progress: 0.,
+            waypoint: 0,
+        }
+    }
+    pub fn new(i: usize, customer: Entity, state: ParkState) -> Self {
+        let mut trip = Self::start(i, customer);
+        if state != ParkState::Arriving {
+            trip.distance = if state == ParkState::WaitingToPark {
+                WAIT
+            } else {
+                0.
+            };
+            trip.speed = 0.;
+        }
+        if state == ParkState::Parked {
+            trip.visit = Visit::Shopping;
+            trip.progress = 1.;
+        }
+        trip
+    }
+    fn door(&self) -> f32 {
+        ease(self.progress * 4.) * ease((1. - self.progress) * 4.)
+    }
+}
+
+fn wait(m: &mut ParkableMotor, game: &mut GameSession, dt: f32) {
+    let entering = m.state == ParkState::WaitingToPark;
+    if m.skipped_attendant {
+        m.timer += dt;
+        if m.timer < 2.2 {
+            return;
+        }
+    } else {
+        m.countdown = (m.countdown - dt).max(0.);
+        if m.countdown > 0. {
+            return;
+        }
+    }
+    let q = game.random_park_quote(
+        if entering {
+            ParkQuoteKind::AngryArrive
+        } else {
+            ParkQuoteKind::AngryExit
+        },
+        m.is_car,
+    );
+    m.speech = q.into();
+    m.speech_timer = 7.5;
+    m.angry = true;
+    m.timer = 0.;
+    if entering {
+        m.skipped_attendant = true;
+        m.state = ParkState::MovingIn;
+        if game.is_parking_job() {
+            game.toast = format!("“{q}” (tidak dibayar nanti)");
+        }
+    } else {
+        m.state = ParkState::Leaving;
+        if !m.skipped_attendant && game.is_parking_job() {
+            game.record_parking_complaint_quote(q, m.is_car);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive(
+    id: Entity,
+    tf: &mut Transform,
+    m: &mut ParkableMotor,
+    vis: &mut Visibility,
+    dt: f32,
+    game: &mut GameSession,
+    contacts: &mut Contacts,
+    world: &WorldColliders,
+) {
+    let body = if m.is_car { Body::Van } else { Body::Bike };
+    let bay = m.target_pos;
+    let leaving = m.state == ParkState::Leaving;
+    let route = |d| {
+        if leaving {
+            departure(bay, d)
+        } else {
+            arrival(bay.x, d)
+        }
+    };
+    let trip = &mut m.trip;
+    if m.timer > 0. {
+        m.timer = (m.timer - dt).max(0.);
+        if m.timer > 0. {
+            return;
+        }
+        let (p, yaw) = route(trip.distance);
+        if !contacts.clear(id, body, p, yaw, &world.boxes) {
+            m.timer = 0.2;
+            return;
+        }
+        *tf = body.pose(p, yaw);
+        *vis = Visibility::Inherited;
+        contacts.place(id, body, p, yaw);
+    }
+    if trip.change_gear > 0. {
+        trip.change_gear -= dt;
+        return;
+    }
+    let shift = bay.y - BACK_Z + EXIT_TURN;
+    let s = trip.distance;
+    let (goal, limit) = match m.state {
+        ParkState::Arriving => (WAIT, (2.75 + (-s).max(0.) * 0.42).min(7.4)),
+        ParkState::MovingIn => (WAIT + bay.y - STOP, 1.65),
+        _ if s < shift => (shift, 1.65),
+        _ => (
+            shift + bay.x + REVERSE + FAR,
+            (2.9 + (s - shift) * 0.32).min(7.8),
+        ),
+    };
+    let clear = |d: f32| {
+        let (p, yaw) = route(d);
+        contacts.clear(id, body, p, yaw, &world.boxes)
+    };
+    let mut safe = limit.min((3.8 * (goal - s)).max(0.).sqrt());
+    for look in [0.22, 0.65, 1.35, 2.35, 3.6, 5., 7.] {
+        if !clear((s + look).min(goal)) {
+            safe = safe.min(((look - 0.22) * 1.26).max(0.));
+            break;
+        }
+    }
+    trip.speed += (safe - trip.speed).clamp(-5.5 * dt, 2.35 * dt);
+    let travel = (trip.speed * dt).min(goal - s);
+    let steps = (travel / 0.12).ceil().max(1.) as usize;
+    for i in 1..=steps {
+        let d = if i == steps && travel >= goal - s {
+            goal
+        } else {
+            s + travel * i as f32 / steps as f32
+        };
+        if !clear(d) {
+            trip.speed = 0.;
+            break;
+        }
+        trip.distance = d;
+    }
+    let (p, yaw) = route(trip.distance);
+    *tf = body.pose(p, yaw);
+    contacts.place(id, body, p, yaw);
+    if trip.distance < goal {
+        return;
+    }
+    trip.speed = 0.;
+    match m.state {
+        ParkState::Arriving => {
+            m.countdown = 60.;
+            m.state = ParkState::WaitingToPark;
+        }
+        ParkState::MovingIn => {
+            trip.visit = Visit::Dismount;
+            trip.distance = 0.;
+            m.state = ParkState::Parked;
+        }
+        _ if goal == shift => trip.change_gear = 0.52,
+        _ => {
+            contacts.remove(id);
+            *vis = Visibility::Hidden;
+            *tf = m.reset();
+            m.trip.distance = bay.x + R - FAR;
+            m.timer = 4. + (game.rng.next_u64() % 15) as f32;
+        }
+    }
+}
+
+fn footpath(bay: Vec2, car: bool, entering: bool) -> [Vec2; 6] {
+    let side = bay
+        + if car {
+            Vec2::new(-1.64, 0.04)
+        } else {
+            Vec2::new(-0.99, -0.18)
+        };
+    let lane = if entering { 21.51 } else { 22.49 };
+    let mut path = [
+        side,
+        Vec2::new(side.x, 17.65),
+        Vec2::new(lane, 24.38),
+        Vec2::new(lane, 26.44),
+        Vec2::new(lane, 28.57),
+        Vec2::new(if entering { 19.65 } else { 24.35 }, 28.57),
+    ];
+    if !entering {
+        path.reverse();
+    }
+    path
+}
+
+#[allow(clippy::too_many_arguments)]
+fn visit(
+    m: &mut ParkableMotor,
+    vehicle: &Transform,
+    driver: &mut Transform,
+    vis: &mut Visibility,
+    c: &mut Customer,
+    anim: &mut CharAnimState,
+    game: &mut GameSession,
+    dt: f32,
+    contacts: &mut Contacts,
+    world: &WorldColliders,
+) {
+    let pending = m.pending();
+    let car = m.is_car;
+    let trip = &mut m.trip;
+    let id = trip.customer;
+    let boxes = &world.boxes;
+    let side = footpath(m.target_pos, car, true)[0];
+    if trip.visit == Visit::Shopping {
+        *vis = Visibility::Hidden;
+        c.on_foot = false;
+        m.timer = (m.timer - dt).max(0.);
+        let start = footpath(m.target_pos, car, false)[0];
+        if m.timer > 0. || !contacts.clear(id, Body::Person, start, 0., boxes) {
+            return;
+        }
+        driver.translation = Vec3::new(start.x, 0.13, start.y);
+        driver.rotation = Quat::from_rotation_y(FRAC_PI_2);
+        trip.visit = Visit::WalkingOut;
+        trip.waypoint = 1;
+    }
+    *vis = if pending {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    if matches!(trip.visit, Visit::WalkingIn | Visit::WalkingOut) {
+        let entering = trip.visit == Visit::WalkingIn;
+        let path = footpath(m.target_pos, car, entering);
+        let p = driver.translation.xz();
+        let goal = path[trip.waypoint];
+        let dist = p.distance(goal);
+        let last = trip.waypoint + 1 == path.len();
+        let speed = 1.21 + (m.bay_idx % 4) as f32 * 0.085;
+        let desired = (goal - p).normalize_or_zero();
+        let mut heading = desired;
+        // Prefer a small sidestep before stopping behind another customer.
+        if dist > 0.65 && !contacts.clear(id, Body::Person, p + desired * 0.6, 0., boxes) {
+            for a in [0.68, -0.68, 1.23, -1.23, 1.56, -1.56] {
+                let d = Vec2::from_angle(a).rotate(desired);
+                if contacts.clear(id, Body::Person, p + d * 0.55, 0., boxes) {
+                    heading = d;
+                    break;
+                }
+            }
+        }
+        let pace = if last {
+            speed.min(0.16 + dist * 3.)
+        } else {
+            speed
+        };
+        c.velocity = c.velocity.lerp(heading * pace, 1. - (-8. * dt).exp());
+        let q = contacts.walk(id, p, (c.velocity * dt).clamp_length_max(dist), boxes);
+        if q.distance_squared(p) > 1e-8 {
+            driver.rotation = driver
+                .rotation
+                .slerp(Quat::from_rotation_y(angle(q - p)), 1. - (-9. * dt).exp());
+        }
+        driver.translation = Vec3::new(q.x, ground_height(q.x, q.y), q.y);
+        anim.stride(q.distance(p) / dt.max(0.0001));
+        c.on_foot = true;
+        contacts.place(id, Body::Person, q, 0.);
+        if q.distance(goal) < if last { 0.055 } else { 0.25 } {
+            if last {
+                c.velocity = Vec2::ZERO;
+                if entering {
+                    trip.visit = Visit::Shopping;
+                    c.on_foot = false;
+                    contacts.remove(id);
+                    m.timer = 12. + (game.rng.next_u64() % 22) as f32;
+                    *vis = Visibility::Hidden;
+                } else {
+                    trip.visit = Visit::Boarding;
+                }
+            } else {
+                trip.waypoint += 1;
+            }
+        }
+        return;
+    }
+    let dismount = trip.visit == Visit::Dismount;
+    if dismount || trip.visit == Visit::Boarding {
+        if contacts.clear(id, Body::Person, side, 0., boxes) {
+            let step = dt / if car { 2.15 } else { 1.65 };
+            trip.progress = (trip.progress + if dismount { step } else { -step }).clamp(0., 1.);
+            c.on_foot = true;
+            contacts.place(id, Body::Person, side, 0.);
+        }
+        if trip.progress >= 1. && dismount {
+            trip.visit = Visit::WalkingIn;
+            trip.waypoint = 1;
+        } else if trip.progress <= 0. && !dismount {
+            trip.visit = Visit::Riding;
+            m.state = ParkState::WaitingToExit;
+            m.countdown = 60.;
+            m.timer = 0.;
+        }
+    }
+    if trip.visit == Visit::Riding {
+        c.on_foot = false;
+        contacts.remove(id);
+    }
+    let t = trip.progress;
+    let walk = ease((t - 0.22) / 0.55);
+    let rise = ease((t - 0.35) / 0.30);
+    let seat = if car {
+        Vec3::new(0.42, 0.035, -0.23)
+    } else {
+        Vec3::new(0., 0.324, 0.205)
+    };
+    let seated = vehicle.transform_point(seat);
+    driver.translation = seated.lerp(
+        Vec3::new(side.x, ground_height(side.x, side.y), side.y),
+        walk,
+    );
+    driver.translation.y = seated.y + (ground_height(side.x, side.y) - seated.y) * rise;
+    let turn = if dismount {
+        1.28 * (PI * walk).sin()
+    } else {
+        PI * ease((t - 0.15) / 0.85)
+    };
+    driver.rotation = vehicle.rotation * Quat::from_rotation_y(-turn);
+    anim.set_locomotion(if t > 0.50 {
+        AnimClip::Idle
+    } else if car {
+        AnimClip::Drive
+    } else {
+        AnimClip::Ride
+    });
+    anim.pace = 1.;
+}
+
+#[allow(clippy::type_complexity)]
+pub fn update(
+    time: Res<Time>,
+    mut game: ResMut<GameSession>,
+    mut contacts: ResMut<Contacts>,
+    world: Res<WorldColliders>,
+    mut motors: Query<(Entity, &mut Transform, &mut ParkableMotor, &mut Visibility)>,
+    mut customers: Query<
+        (
+            &mut Customer,
+            &mut Transform,
+            &mut Visibility,
+            &mut CharAnimState,
+        ),
+        Without<ParkableMotor>,
+    >,
+) {
+    if game.phase != GamePhase::Playing {
+        return;
+    }
+    let dt = time.delta_secs().min(0.08);
+    // A reversing vehicle sweeps across adjacent exits. Reserve the apron
+    // through the gear change and release it once the vehicle reaches its lane.
+    let mut merging = motors.iter().find_map(|(id, tf, m, _)| {
+        (m.state == ParkState::Leaving && m.trip.distance > 0. && tf.translation.z > LANE + 0.05)
+            .then_some(id)
+    });
+    let turning = motors
+        .iter()
+        .any(|(_, _, m, _)| m.state == ParkState::Arriving && m.trip.distance > -5.);
+    for (id, mut tf, mut m, mut visibility) in &mut motors {
+        m.speech_timer = (m.speech_timer - dt).max(0.);
+        if m.state == ParkState::Leaving && m.trip.distance == 0. && merging.is_none() && !turning {
+            merging = Some(id);
+        }
+        match m.state {
+            ParkState::Leaving if m.trip.distance == 0. && merging != Some(id) => {}
+            ParkState::Arriving
+                if merging.is_some() && m.trip.distance >= -6. && m.trip.distance < -5. =>
+            {
+                m.trip.speed = 0.;
+            }
+            ParkState::WaitingToPark | ParkState::WaitingToExit => wait(&mut m, &mut game, dt),
+            ParkState::Parked => {}
+            _ => drive(
+                id,
+                &mut tf,
+                &mut m,
+                &mut visibility,
+                dt,
+                &mut game,
+                &mut contacts,
+                &world,
+            ),
+        }
+        if let Ok((mut c, mut driver, mut vis, mut anim)) = customers.get_mut(m.trip.customer) {
+            visit(
+                &mut m,
+                &tf,
+                &mut driver,
+                &mut vis,
+                &mut c,
+                &mut anim,
+                &mut game,
+                dt,
+                &mut contacts,
+                &world,
+            );
+        }
+    }
+}
+
+#[derive(Component)]
+pub enum Door {
+    Vehicle(Entity),
+    Shop(f32),
+}
+
+type HelmetFilter = (With<Helmet>, Without<Customer>, Without<Door>);
+
+pub fn animate_doors(
+    mut commands: Commands,
+    time: Res<Time>,
+    parents: Query<&ChildOf>,
+    motors: Query<&ParkableMotor>,
+    names: Query<(Entity, &Name), Added<Name>>,
+    walkers: Query<(&Customer, &Transform)>,
+    mut doors: Query<(&Door, &mut Transform), Without<Customer>>,
+) {
+    for (id, name) in &names {
+        let door = match name.as_str() {
+            "ShopL" => Door::Shop(-1.),
+            "ShopR" => Door::Shop(1.),
+            "DriverDoor" => {
+                let Some(root) = parents.iter_ancestors(id).find(|p| motors.contains(*p)) else {
+                    continue;
+                };
+                Door::Vehicle(root)
+            }
+            _ => continue,
+        };
+        commands.entity(id).insert(door);
+    }
+    let open = walkers.iter().any(|(c, tf)| {
+        c.on_foot && tf.translation.xz().distance_squared(Vec2::new(22., 27.4)) < 2.1 * 2.1
+    });
+    for (door, mut tf) in &mut doors {
+        match door {
+            Door::Shop(sign) => {
+                let x = if open { sign * 1.24 } else { 0. };
+                tf.translation.x += (x - tf.translation.x) * (1. - (-6. * time.delta_secs()).exp());
+            }
+            Door::Vehicle(id) => {
+                if let Ok(m) = motors.get(*id) {
+                    tf.rotation = Quat::from_rotation_y(1.02 * m.trip.door());
+                }
+            }
+        }
+    }
+}
+pub fn helmets(
+    motors: Query<&ParkableMotor>,
+    mut helmets: Query<(&ChildOf, &mut Transform), HelmetFilter>,
+) {
+    for (parent, mut tf) in &mut helmets {
+        if let Ok(m) = motors.get(parent.parent()) {
+            let t = ease(m.trip.progress / 0.45);
+            tf.translation = Vec3::new(0., 1.426, 0.015).lerp(Vec3::new(-0.245, 1.039, -0.32), t)
+                + Vec3::Y * (PI * t).sin() * 0.24;
+            tf.rotation = Quat::from_rotation_z(t * 0.55);
+        }
+    }
+}
