@@ -6,7 +6,7 @@
 
 use crate::model::{
     BakedChunk, BuildingBox, GameplaySlot, MeshData, PackConfig, RawBuilding, RawMap, RawPoi,
-    RawRoad, SlotKind, Vec2,
+    RawRoad, RoadPath, SlotKind, Vec2,
 };
 use crate::project::simplify_polyline;
 use std::collections::BTreeMap;
@@ -76,6 +76,16 @@ pub fn bake_chunks(map: &RawMap, cfg: &PackConfig) -> Vec<BakedChunk> {
         }
         let width = estimate_road_width(r);
         let elevation = road_elevation(r);
+        if pts.len() >= 2 {
+            let mid_pt = pts[pts.len() / 2];
+            let key = chunk_key(mid_pt);
+            let chunk = get_chunk(&mut grid, key, chunk_size as f32);
+            chunk.road_paths.push(RoadPath {
+                points: pts.iter().map(|p| [p.x as f32, p.y as f32]).collect(),
+                width,
+                class: r.tags.get("highway").cloned().unwrap_or_default(),
+            });
+        }
         for seg in pts.windows(2) {
             let mid = Vec2 {
                 x: (seg[0].x + seg[1].x) * 0.5,
@@ -134,6 +144,7 @@ fn get_chunk(
         buildings: MeshData::new(),
         roads: MeshData::new(),
         building_boxes: Vec::new(),
+        road_paths: Vec::new(),
         slots: Vec::new(),
         road_labels: Vec::new(),
         building_count: 0,

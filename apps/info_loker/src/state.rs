@@ -1,4 +1,9 @@
 //! State permainan utama (`GamePhase` & `GameSession`) yang menghubungkan Bevy dengan `il_core`.
+//!
+//! Alur satu hari (dibuat masuk akal seperti kehidupan asli):
+//! pagi 06:00 di kos -> baca Papan Info Loker (opsional, cari kerja lebih baik) ->
+//! jalan ke tempat kerja sesuai profesi -> tekan [E] di sana untuk shift (6 jam) ->
+//! pulang ke kos -> tidur (upah dibayar, biaya hidup dipotong, kejadian muncul) -> hari berikutnya.
 
 use crate::minigame::ShiftMinigame;
 use bevy::prelude::*;
@@ -13,6 +18,13 @@ use il_world::LoadedWorld;
 use osm_baker::model::SlotKind;
 use std::path::Path;
 
+pub const WORK_START_H: f32 = 6.0;
+pub const SHIFT_HOURS: f32 = 6.0;
+pub const WORK_CLOSE_H: f32 = 19.0;
+/// Detik nyata untuk satu jam di dalam game (24 jam = 10 menit).
+pub const REAL_SECONDS_PER_GAME_HOUR: f32 = 25.0;
+pub const INTERACT_RADIUS: f32 = 7.5;
+
 pub struct ObjectiveInfo {
     pub title: String,
     pub hint: String,
@@ -24,13 +36,22 @@ pub enum GamePhase {
     #[default]
     Menu,
     Playing,
+    Help,
     Phone,
+    Board,
     Map,
     Shift,
     Event,
     BukuNasib,
     Credits,
     Ending,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interact {
+    Board,
+    Work,
+    Home,
 }
 
 #[derive(Resource)]
@@ -44,31 +65,39 @@ pub struct GameSession {
     pub run: RunState,
     pub rng: Rng,
     pub listings: Vec<Listing>,
+    pub board_selected: usize,
+    pub board_seen: bool,
     pub active_event: Option<Event>,
     pub shift: Option<ShiftMinigame>,
     pub toast: String,
     pub has_saved_run: bool,
     pub player_pos: Vec2,
     pub player_yaw: f32,
-    pub spawn_pos: Vec2,
-    pub tried_apply_listing: bool,
+    pub home_pos: Vec2,
+    pub player_spawn: Vec2,
+    pub clock_h: f32,
+    pub worked_today: bool,
+    pub shift_mult: f32,
+    pub help_seen: bool,
+    pub day_summary: String,
 }
 
 impl GameSession {
     pub fn init() -> Self {
         let content = load_vertical_slice().expect("konten vertical slice valid");
-        let real_pack = Path::new("packs/p1_real_ri/out");
-        let p1_pack = Path::new("packs/p1_kota_padat/out");
-        let world = LoadedWorld::load_from_dir(real_pack)
-            .or_else(|_| LoadedWorld::load_from_dir(p1_pack))
-            .unwrap_or_else(|_| LoadedWorld::default_demo_in_memory());
+        let world = load_pack_any(&["packs/p1_real_ri/out", "../../packs/p1_real_ri/out"])
+            .or_else(|| {
+                load_pack_any(&["packs/p1_kota_padat/out", "../../packs/p1_kota_padat/out"])
+            })
+            .unwrap_or_else(LoadedWorld::default_demo_in_memory);
         let storage = LocalFsStorage::default_game_dir();
         let buku_nasib = BukuNasib::load(&storage);
         let has_saved_run = load_run(&storage, 0).ok().flatten().is_some();
         let seed = current_seed();
         let sim = Sim::new(&content, seed);
         let run = sim.start_run(&content.backgrounds()[0].id);
-        let spawn_pos = pick_safe_spawn(&world);
+        let home_pos = pick_home(&world);
+        let player_spawn = free_point_near(&world, home_pos, &[3.0, 4.5, 6.0, 8.0]);
 
         Self {
             phase: GamePhase::Menu,
@@ -80,88 +109,147 @@ impl GameSession {
             run,
             rng: Rng::new(seed ^ 0x55AA_1234),
             listings: Vec::new(),
+            board_selected: 0,
+            board_seen: false,
             active_event: None,
             shift: None,
             toast: "Selamat datang di Kota Gemah Ripah! Pilih latar belakangmu.".into(),
             has_saved_run,
-            player_pos: spawn_pos,
+            player_pos: player_spawn,
             player_yaw: 0.0,
-            spawn_pos,
-            tried_apply_listing: false,
+            home_pos,
+            player_spawn,
+            clock_h: WORK_START_H,
+            worked_today: false,
+            shift_mult: 1.0,
+            help_seen: false,
+            day_summary: String::new(),
         }
     }
 
-    pub fn current_objective(&self) -> ObjectiveInfo {
-        let find_slot = |kinds: &[SlotKind]| -> Option<Vec2> {
+    /// Untuk uji visual otomatis: `INFO_LOKER_DEBUG=playing|board|phone|map|help|shift`.
+    pub fn apply_debug_env(&mut self) {
+        let Ok(mode) = std::env::var("INFO_LOKER_DEBUG") else {
+            return;
+        };
+        self.start_new_run();
+        self.help_seen = true;
+        match mode.as_str() {
+            "board" => self.open_board(),
+            "phone" => self.phase = GamePhase::Phone,
+            "map" => self.phase = GamePhase::Map,
+            "help" => self.phase = GamePhase::Help,
+            "shift" => self.begin_shift(),
+            _ => self.phase = GamePhase::Playing,
+        }
+    }
+
+    // ---------------------------------------------------------------- lokasi & interaksi
+
+    pub fn board_positions(&self) -> Vec<Vec2> {
+        self.world
+            .slots
+            .iter()
+            .filter(|s| s.kind == SlotKind::InfoLokerBoard)
+            .map(|s| Vec2::new(s.pos[0], s.pos[2]))
+            .collect()
+    }
+
+    /// Papan Info Loker terdekat dari kos (target misi).
+    pub fn main_board_pos(&self) -> Vec2 {
+        let boards = self.board_positions();
+        let nearest = boards.iter().copied().min_by(|a, b| {
+            a.distance(self.home_pos)
+                .partial_cmp(&b.distance(self.home_pos))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        match nearest {
+            Some(p) => free_point_near(&self.world, p, &[2.5, 4.0, 6.0]),
+            None => free_point_near(&self.world, self.home_pos, &[18.0, 24.0]),
+        }
+    }
+
+    /// Posisi & nama tempat kerja untuk sebuah pekerjaan.
+    pub fn workplace_for(&self, job_id: &str) -> (Vec2, String) {
+        let (kinds, label, bearing_deg) = workplace_spec(job_id);
+        for kind in kinds {
             let mut best: Option<(Vec2, f32)> = None;
             for s in &self.world.slots {
-                if kinds.contains(&s.kind) {
+                if s.kind == *kind {
                     let p = Vec2::new(s.pos[0], s.pos[2]);
-                    let d = p.distance(self.player_pos);
-                    if best.is_none_or(|(_, bd)| d < bd) {
+                    let d = p.distance(self.home_pos);
+                    if (30.0..=260.0).contains(&d) && best.is_none_or(|(_, bd)| d < bd) {
                         best = Some((p, d));
                     }
                 }
             }
-            best.map(|(p, _)| p)
-        };
+            if let Some((p, _)) = best {
+                return (
+                    free_point_near(&self.world, p, &[2.5, 4.0, 6.0, 9.0]),
+                    label.to_string(),
+                );
+            }
+        }
+        let ang = bearing_deg.to_radians();
+        let anchor = self.home_pos + Vec2::new(ang.cos(), ang.sin()) * 55.0;
+        (
+            free_point_near(&self.world, anchor, &[0.0, 3.0, 6.0, 10.0, 15.0]),
+            label.to_string(),
+        )
+    }
 
-        let tier = self.job_tier();
-        if self.run.day == 0 && !self.tried_apply_listing {
-            let target = find_slot(&[SlotKind::InfoLokerBoard, SlotKind::Terminal]);
-            let dist = target
-                .map(|t| format!(" ({:.0} m)", t.distance(self.player_pos)))
-                .unwrap_or_default();
-            ObjectiveInfo {
-                title: format!("1/5  Cari Papan Info Loker{dist}"),
-                hint: "Ikuti panah emas di layar · tekan [E] di papan kuning atau [Tab] buka HP"
-                    .into(),
-                target_pos: target,
+    pub fn current_workplace(&self) -> (Vec2, String) {
+        self.workplace_for(&self.run.job_id)
+    }
+
+    pub fn interaction_near(&self, pos: Vec2) -> Option<(Interact, String, f32)> {
+        let mut best: Option<(Interact, String, f32)> = None;
+        let mut consider = |kind: Interact, label: String, p: Vec2| {
+            let d = p.distance(pos);
+            if d <= INTERACT_RADIUS && best.as_ref().is_none_or(|(_, _, bd)| d < *bd) {
+                best = Some((kind, label, d));
             }
-        } else if self.run.day == 0 {
-            let target = find_slot(&[SlotKind::Parking, SlotKind::Terminal, SlotKind::Market]);
-            let dist = target
-                .map(|t| format!(" ({:.0} m)", t.distance(self.player_pos)))
-                .unwrap_or_default();
+        };
+        for b in self.board_positions() {
+            consider(Interact::Board, "Papan Info Loker".into(), b);
+        }
+        consider(Interact::Home, "Kos Mawar (rumahmu)".into(), self.home_pos);
+        let (wp, wl) = self.current_workplace();
+        consider(Interact::Work, wl, wp);
+        best
+    }
+
+    // ---------------------------------------------------------------- misi
+
+    pub fn current_objective(&self) -> ObjectiveInfo {
+        let dist_to = |p: Vec2| format!(" ({:.0} m)", p.distance(self.player_pos));
+        if !self.board_seen && self.run.day == 0 {
+            let p = self.main_board_pos();
             ObjectiveInfo {
-                title: format!("2/5  Selesaikan Shift Pertama{dist}"),
-                hint: "Tekan [Space] di mana saja atau [E] dekat Pos Kerja untuk mulai cari nafkah"
-                    .into(),
-                target_pos: target,
+                title: format!("LANGKAH 1 · Baca Papan Info Loker{}", dist_to(p)),
+                hint: "Ikuti panah emas ke papan pengumuman. Tekan [E] di depannya untuk membaca lowongan & melamar kerja.".into(),
+                target_pos: Some(p),
             }
-        } else if tier == 0 {
-            let target = find_slot(&[SlotKind::InfoLokerBoard, SlotKind::Parking]);
+        } else if !self.worked_today && self.clock_h < WORK_CLOSE_H {
+            let (p, label) = self.current_workplace();
             ObjectiveInfo {
-                title: "3/5  Naik dari Serabutan -> Tier 1".into(),
-                hint: "Raih Juru Parkir Resmi / Kenek Angkot · waspadai loker palsu di [Tab] HP!"
-                    .into(),
-                target_pos: target,
-            }
-        } else if tier == 1 {
-            let target = find_slot(&[SlotKind::Hospital, SlotKind::Terminal]);
-            ObjectiveInfo {
-                title: "4/5  Tembus Supir Ambulans / Travel".into(),
-                hint: "Jaga Nama Baik & asah Nyetir · hati-hati jerat Pinjol [P]!".into(),
-                target_pos: target,
-            }
-        } else if tier < 4 {
-            let target = find_slot(&[SlotKind::Mine, SlotKind::Industrial]);
-            ObjectiveInfo {
-                title: "5/5  Menuju Bos Tambang Bumi Rata".into(),
-                hint: "Bertahan dari PHK & godaan suap — kejar kursi T4 (atau pensiun mapan)"
-                    .into(),
-                target_pos: target,
+                title: format!("Pergi kerja · {label}{}", dist_to(p)),
+                hint: format!(
+                    "Kamu {}. Tekan [E] di tempat kerja untuk mulai shift. Upah dihitung saat kamu tidur.",
+                    self.job_name()
+                ),
+                target_pos: Some(p),
             }
         } else {
-            let target = find_slot(&[SlotKind::Mine]);
             ObjectiveInfo {
-                title: "TAHTA BOS TAMBANG  ·  Bertahan 1 Tahun".into(),
-                hint: "Kumpulkan Rp 200 jt & hindari demo warga / audit Komisi Pengawas Dana!"
-                    .into(),
-                target_pos: target,
+                title: format!("Pulang ke kos & tidur{}", dist_to(self.home_pos)),
+                hint: "Tekan [E] di gerbang kos. Upah masuk, biaya hidup dipotong, lalu hari berganti.".into(),
+                target_pos: Some(self.home_pos),
             }
         }
     }
+
+    // ---------------------------------------------------------------- siklus run
 
     pub fn start_new_run(&mut self) {
         let seed = current_seed();
@@ -171,11 +259,23 @@ impl GameSession {
         self.run = sim.start_run(&bg.id);
         self.rng = Rng::new(seed.wrapping_add(17));
         self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
+        self.board_selected = 0;
+        self.board_seen = false;
         self.active_event = None;
         self.shift = None;
-        self.phase = GamePhase::Playing;
+        self.clock_h = WORK_START_H;
+        self.worked_today = false;
+        self.shift_mult = 1.0;
+        self.day_summary.clear();
+        self.player_pos = self.player_spawn;
+        self.phase = if self.help_seen {
+            GamePhase::Playing
+        } else {
+            GamePhase::Help
+        };
+        self.help_seen = true;
         self.toast = format!(
-            "Hari 1 dimulai sebagai {} ({})! Cari papan kuning atau tekan [Tab] untuk HP Info Loker.",
+            "Hari 1 · {} ({}). Ikuti panah emas & kartu MISI di kiri atas.",
             self.job_name(),
             bg.nama
         );
@@ -187,8 +287,13 @@ impl GameSession {
             Ok(Some(loaded)) => {
                 self.run = loaded;
                 self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
+                self.board_selected = 0;
+                self.board_seen = true;
                 self.active_event = None;
                 self.shift = None;
+                self.clock_h = WORK_START_H;
+                self.worked_today = false;
+                self.player_pos = self.player_spawn;
                 self.phase = if self.run.is_finished() {
                     GamePhase::Ending
                 } else {
@@ -221,15 +326,46 @@ impl GameSession {
             .unwrap_or(0)
     }
 
+    pub fn clock_text(&self) -> String {
+        let h = self.clock_h.rem_euclid(24.0);
+        let hh = h.floor() as u32;
+        let mm = ((h - h.floor()) * 60.0) as u32;
+        format!("{hh:02}:{mm:02}")
+    }
+
+    /// Dipanggil tiap frame saat bermain bebas; jam berjalan & memaksa tidur lewat tengah malam.
+    pub fn tick_clock(&mut self, dt: f32) {
+        if self.phase != GamePhase::Playing {
+            return;
+        }
+        self.clock_h += dt / REAL_SECONDS_PER_GAME_HOUR;
+        if self.clock_h >= 24.0 {
+            self.run.stats.add(StatKey::Kesehatan, -8);
+            self.run.stats.add(StatKey::Waras, -4);
+            self.sleep_at_home("Ketiduran di pinggir jalan");
+        }
+    }
+
     pub fn refresh_listings(&mut self) {
         self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
+        self.board_selected = 0;
+    }
+
+    pub fn open_board(&mut self) {
+        if self.listings.is_empty() {
+            self.refresh_listings();
+        }
+        self.board_seen = true;
+        self.board_selected = self
+            .board_selected
+            .min(self.listings.len().saturating_sub(1));
+        self.phase = GamePhase::Board;
     }
 
     pub fn apply_to_listing(&mut self, idx: usize) {
         let Some(listing) = self.listings.get(idx).cloned() else {
             return;
         };
-        self.tried_apply_listing = true;
         let outcome = apply_listing(&mut self.run, &listing, &self.content, &mut self.rng);
         self.toast = match outcome {
             ApplyOutcome::Accepted { job_id } => {
@@ -238,10 +374,13 @@ impl GameSession {
                     .job(&job_id)
                     .map(|j| j.nama.as_str())
                     .unwrap_or(&job_id);
-                format!("DITERIMA! Sekarang kamu bekerja sebagai {nama}!")
+                self.worked_today = false;
+                format!(
+                    "DITERIMA! Mulai besok kamu bekerja sebagai {nama}. Cek lokasi kerja baru di peta [M]."
+                )
             }
             ApplyOutcome::Rejected { reason, chance } => {
-                format!("Ditolak ({:.0}%): {reason}", chance * 100.0)
+                format!("Ditolak ({:.0}% peluang): {reason}", chance * 100.0)
             }
             ApplyOutcome::Scammed {
                 uang_hilang,
@@ -263,8 +402,23 @@ impl GameSession {
             }
         };
         self.listings.remove(idx);
+        self.board_selected = self
+            .board_selected
+            .min(self.listings.len().saturating_sub(1));
         self.check_ending();
         self.persist_save();
+    }
+
+    pub fn try_start_shift(&mut self) {
+        if self.worked_today {
+            self.toast = "Kamu sudah kerja hari ini. Pulang ke kos & istirahat dulu.".into();
+            return;
+        }
+        if self.clock_h >= WORK_CLOSE_H {
+            self.toast = "Sudah malam, tempat kerja tutup. Pulang & tidur dulu.".into();
+            return;
+        }
+        self.begin_shift();
     }
 
     pub fn begin_shift(&mut self) {
@@ -274,14 +428,59 @@ impl GameSession {
         self.phase = GamePhase::Shift;
     }
 
-    /// Selesaikan hari (setelah minigame selesai atau auto-resolve) dan munculkan event bila ada.
+    /// Shift selesai: jam maju 6 jam, upah dicatat. Uang dibayar saat tidur.
+    pub fn complete_shift(&mut self, performance_mult: f32) {
+        self.shift = None;
+        self.shift_mult = performance_mult;
+        self.worked_today = true;
+        self.clock_h = (self.clock_h + SHIFT_HOURS).min(23.5);
+        let verdict = match performance_mult {
+            m if m >= 1.4 => "luar biasa, bonus besar!",
+            m if m >= 1.15 => "bagus, ada bonus.",
+            m if m >= 0.9 => "cukup standar.",
+            _ => "kurang rapi, upah dipotong.",
+        };
+        self.toast = format!(
+            "Shift selesai ({}) — {verdict} Sekarang pulang ke kos & tidur agar upah dibayar.",
+            self.clock_text()
+        );
+        self.phase = GamePhase::Playing;
+    }
+
+    pub fn sleep_at_home(&mut self, how: &str) {
+        let mult = if self.worked_today {
+            self.shift_mult
+        } else {
+            0.0
+        };
+        let label = if self.worked_today {
+            how.to_string()
+        } else {
+            format!("{how}, tanpa kerja = tanpa upah")
+        };
+        self.finish_shift_and_advance_day(mult, &label);
+        self.worked_today = false;
+        self.shift_mult = 1.0;
+        self.clock_h = WORK_START_H;
+        self.player_pos = self.player_spawn;
+    }
+
+    pub fn try_sleep(&mut self) {
+        if !self.worked_today && self.clock_h < 12.0 {
+            self.toast =
+                "Masih pagi, belum waktunya tidur. Pergi kerja dulu supaya ada upah!".into();
+            return;
+        }
+        self.sleep_at_home("Tidur di kos");
+    }
+
+    /// Pindah hari: upah, biaya hidup, utang, promosi/PHK, lalu kejadian.
     pub fn finish_shift_and_advance_day(&mut self, performance_mult: f32, source_label: &str) {
         let seed = self.rng.next_u64();
         let mut sim = Sim::new(&self.content, seed);
         let before_uang = self.run.uang;
         let report = sim.step_day(&mut self.run, Strategy::Moral);
 
-        // Terapkan bonus/penalti performa minigame ke gaji hari ini
         let delta_bonus = ((report.wage_earned as f32) * (performance_mult - 1.0)).round() as i64;
         self.run.uang = self.run.uang.saturating_add(delta_bonus);
         if performance_mult >= 1.2 {
@@ -289,35 +488,33 @@ impl GameSession {
             self.run.stats.add(StatKey::Relasi, 1);
         }
 
+        let wage_final = (report.wage_earned + delta_bonus).max(0);
         let net = self.run.uang - before_uang;
         let mut msg = format!(
-            "Hari {} ({source_label}): bersih {}Rp {}",
+            "Hari {} ({source_label}): upah Rp {} − biaya hidup Rp {} = {}Rp {}",
             self.run.day,
-            if net >= 0 { "+" } else { "-" },
+            fmt_rp(wage_final),
+            fmt_rp(report.living_cost),
+            if net >= 0 { "+" } else { "−" },
             fmt_rp(net.abs())
         );
         if let Some(ref p) = report.promoted_to {
             let nama = self.content.job(p).map(|j| j.nama.as_str()).unwrap_or(p);
-            msg.push_str(&format!(" | NAIK JABATAN -> {nama}!"));
+            msg.push_str(&format!(" · NAIK JABATAN → {nama}!"));
         }
         if report.laid_off {
-            msg.push_str(" | KENA PHK! Kembali serabutan.");
+            msg.push_str(" · KENA PHK! Kembali serabutan.");
         }
+        self.day_summary = msg.clone();
         self.toast = msg;
         self.shift = None;
+        self.refresh_listings();
 
-        // Perbarui papan info loker setiap 2 hari
-        if self.run.day.is_multiple_of(2) || self.listings.is_empty() {
-            self.refresh_listings();
-        }
-
-        // Cek apakah ada event interaktif hari ini (event tertunda atau acak)
         if !self.run.is_finished() && self.maybe_trigger_interactive_event() {
             self.phase = GamePhase::Event;
         } else {
             self.phase = GamePhase::Playing;
         }
-
         self.check_ending();
         self.persist_save();
     }
@@ -430,6 +627,44 @@ impl GameSession {
     }
 }
 
+/// Spesifikasi tempat kerja per profesi: jenis slot OSM (berurutan), nama, dan arah cadangan (derajat).
+fn workplace_spec(job_id: &str) -> (&'static [SlotKind], &'static str, f32) {
+    match job_id {
+        "tukang_parkir" | "juru_parkir_resmi" => (
+            &[SlotKind::Parking, SlotKind::Market],
+            "Lahan Parkir Pasar",
+            20.0,
+        ),
+        "kenek_angkot" | "supir_angkot" | "supir_travel" | "pemilik_rental" => (
+            &[SlotKind::Terminal, SlotKind::Market],
+            "Pangkalan Angkot",
+            110.0,
+        ),
+        "supir_ambulans" => (
+            &[SlotKind::Hospital, SlotKind::Terminal],
+            "Klinik / Pos Ambulans",
+            200.0,
+        ),
+        _ => (
+            &[SlotKind::Mine, SlotKind::Industrial, SlotKind::Market],
+            "Kantor Tambang Bumi Rata",
+            290.0,
+        ),
+    }
+}
+
+fn load_pack_any(candidates: &[&str]) -> Option<LoadedWorld> {
+    for c in candidates {
+        let p = Path::new(c);
+        if p.exists()
+            && let Ok(w) = LoadedWorld::load_from_dir(p)
+        {
+            return Some(w);
+        }
+    }
+    None
+}
+
 pub fn fmt_rp(val: i64) -> String {
     let s = val.abs().to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
@@ -455,8 +690,29 @@ fn current_seed() -> u64 {
         .unwrap_or(20261225)
 }
 
-/// Pilih titik spawn di dekat Papan Info Loker / Terminal yang dijamin bebas dari gedung OSM.
-fn pick_safe_spawn(world: &LoadedWorld) -> Vec2 {
+fn is_blocked(world: &LoadedWorld, p: Vec2, pad: f32) -> bool {
+    world
+        .colliders
+        .iter()
+        .any(|b| b.contains_point_xz(p.x, p.y, pad))
+}
+
+/// Titik bebas gedung terdekat dari `anchor` (mencoba radius bertahap, 16 arah).
+pub fn free_point_near(world: &LoadedWorld, anchor: Vec2, radii: &[f32]) -> Vec2 {
+    for &radius in radii {
+        for i in 0..16 {
+            let ang = i as f32 * std::f32::consts::TAU / 16.0;
+            let cand = anchor + Vec2::new(ang.cos(), ang.sin()) * radius;
+            if !is_blocked(world, cand, 1.4) {
+                return cand;
+            }
+        }
+    }
+    anchor
+}
+
+/// Kos berada di dekat papan loker pertama, di titik bebas gedung.
+fn pick_home(world: &LoadedWorld) -> Vec2 {
     let anchor = world
         .slots
         .iter()
@@ -464,19 +720,5 @@ fn pick_safe_spawn(world: &LoadedWorld) -> Vec2 {
         .or_else(|| world.slots.first())
         .map(|s| Vec2::new(s.pos[0], s.pos[2]))
         .unwrap_or(Vec2::new(0.0, 12.0));
-
-    for radius in [4.0_f32, 7.0, 10.0, 14.0, 20.0] {
-        for angle_i in 0..12 {
-            let ang = angle_i as f32 * std::f32::consts::TAU / 12.0;
-            let cand = anchor + Vec2::new(ang.cos() * radius, ang.sin() * radius);
-            let blocked = world
-                .colliders
-                .iter()
-                .any(|b| b.contains_point_xz(cand.x, cand.y, 1.2));
-            if !blocked {
-                return cand;
-            }
-        }
-    }
-    anchor
+    free_point_near(world, anchor, &[22.0, 28.0, 36.0, 46.0, 14.0])
 }

@@ -23,4 +23,9 @@ if (-not (Test-Path $exe)) {
 }
 
 Write-Host "Launching INFO LOKER..."
-& $exe
+Push-Location $root
+try {
+    & $exe
+} finally {
+    Pop-Location
+}

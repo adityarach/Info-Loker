@@ -188,6 +188,13 @@ pub struct BuildingBox {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RoadPath {
+    pub points: Vec<[f32; 2]>,
+    pub width: f32,
+    pub class: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BakedChunk {
     pub cx: i32,
     pub cz: i32,
@@ -196,6 +203,8 @@ pub struct BakedChunk {
     pub roads: MeshData,
     #[serde(default)]
     pub building_boxes: Vec<BuildingBox>,
+    #[serde(default)]
+    pub road_paths: Vec<RoadPath>,
     pub slots: Vec<GameplaySlot>,
     pub road_labels: Vec<String>,
     pub building_count: usize,

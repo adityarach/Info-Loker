@@ -1,7 +1,7 @@
 //! Loader dunia dari artefak `osm-baker` (`manifest.json` + `chunk_*.json`).
 //! Crate ini sengaja bebas dari Bevy agar mudah diuji dan bisa dipakai di web/desktop/mobile.
 
-use osm_baker::model::{BakedChunk, BuildingBox, GameplaySlot, PackManifest, SlotKind};
+use osm_baker::model::{BakedChunk, BuildingBox, GameplaySlot, PackManifest, RoadPath, SlotKind};
 use std::fs;
 use std::path::Path;
 
@@ -85,6 +85,7 @@ pub struct LoadedWorld {
     pub chunks: Vec<BakedChunk>,
     pub slots: Vec<GameplaySlot>,
     pub colliders: Vec<ColliderBox>,
+    pub road_paths: Vec<RoadPath>,
 }
 
 impl LoadedWorld {
@@ -99,6 +100,7 @@ impl LoadedWorld {
         let mut chunks = Vec::with_capacity(manifest.chunk_files.len());
         let mut slots = Vec::new();
         let mut colliders = Vec::new();
+        let mut road_paths = Vec::new();
         for fname in &manifest.chunk_files {
             let p = dir.join(fname);
             let raw = fs::read_to_string(&p)
@@ -109,6 +111,7 @@ impl LoadedWorld {
             for b in &ch.building_boxes {
                 colliders.push(ColliderBox::from_building(b));
             }
+            road_paths.extend(ch.road_paths.iter().cloned());
             chunks.push(ch);
         }
 
@@ -117,6 +120,7 @@ impl LoadedWorld {
             chunks,
             slots,
             colliders,
+            road_paths,
         })
     }
 
@@ -344,11 +348,16 @@ impl LoadedWorld {
             .iter()
             .flat_map(|c| c.building_boxes.iter().map(ColliderBox::from_building))
             .collect();
+        let road_paths: Vec<RoadPath> = chunks
+            .iter()
+            .flat_map(|c| c.road_paths.iter().cloned())
+            .collect();
         Self {
             manifest,
             chunks,
             slots,
             colliders,
+            road_paths,
         }
     }
 }

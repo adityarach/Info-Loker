@@ -10,7 +10,7 @@ license = "UNLICENSED"
 publish = false
 
 [dependencies]
-bevy = { version = "0.20.1", features = ["wav"] }
+bevy = { version = "0.20.1", features = ["wav", "jpeg", "png"] }
 il_core = { path = "../../crates/il_core" }
 il_content = { path = "../../crates/il_content" }
 il_platform = { path = "../../crates/il_platform" }

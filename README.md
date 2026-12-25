@@ -2,7 +2,7 @@
 
 > *Game simulasi karier 3rd-person bernuansa Indonesia: dari tukang parkir sampai bos tambang... atau bangkrut, terlilit pinjol, kena tipu "loker abal-abal".*
 
-Status: **Vertical Slice Playable (Windows Desktop, Bevy 0.20.1)** (25 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
+Status: **Vertical Slice v0.5 (Windows Desktop, Bevy 0.20.1)** (25 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
 
 ## Cara Main Sekarang (Windows)
 
@@ -12,21 +12,20 @@ Status: **Vertical Slice Playable (Windows Desktop, Bevy 0.20.1)** (25 Des 2026)
 
 Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_loker.exe`.
 
+**Alur satu hari (realistis):** bangun jam **06:00** di **Kos Mawar** → ikuti panah emas ke **Papan Info Loker** (`[E]`) untuk membaca brosur fotokopi & melamar kerja → jalan ke **Tempat Kerja** sesuai profesimu (titik biru di peta) & tekan `[E]` untuk shift 6 jam → pulang ke **Kos Mawar** (`[E]`) untuk tidur agar upah dibayar, biaya hidup dipotong, dan kejadian kota muncul.
+
 | Tombol | Fungsi |
 |---|---|
-| `WASD` / Panah | Jalan third-person di Kota Gemah Ripah (dengan tabrakan & animasi jalan) |
-| Gerak `Mouse` | Lihat atas / bawah / kanan / kiri bebas (cursor otomatis terkunci saat bermain) |
+| `WASD` / Panah | Jalan third-person di Kota Gemah Ripah (karakter 3D `CesiumMan.glb` beranimasi) |
+| Gerak `Mouse` | Lihat atas / bawah / kanan / kiri bebas (cursor terkunci saat bermain) |
 | `Scroll Mouse` | Zoom kamera dekat / jauh |
-| `Q` / `E` | Cadangan putar kamera |
-| `E` (dekat papan/pos) | Interaksi dengan **Papan Info Loker** atau **Pos Kerja** |
-| `Tab` | Buka/tutup **HP In-Game** (Grup Info Loker, lamaran, Pinjol, cicilan — bisa klik mouse!) |
-| `M` | Buka/tutup **Peta Kota penuh** (legend + titik posisi live) |
-| `1`–`4` / Klik | Pilih latar belakang / lamar loker / pilih opsi kejadian |
-| `Space` | Mulai **Shift Minigame** (di Shift: tekan pas jarum di zona hijau!) |
-| `L` | Lewati Shift (auto-resolve) |
-| `N` | Auto-jalankan 1 hari |
-| `P` / `T` | Ambil Pinjol darurat / Cicil utang |
-| `B` / `K` / `Esc` | Buku Nasib / Kredit & Lisensi OSM / Kembali ke Menu (melepas mouse) |
+| `E` | Interaksi di **Papan Info Loker** (buka papan gabus), **Tempat Kerja** (mulai shift), atau **Kos Mawar** (tidur & gajian) |
+| `1`–`4` / Panah / `Enter` | Di Papan Info Loker: pilih brosur miring & lamar kerja; `R` ganti brosur |
+| `Tab` | Buka/tutup **HP In-Game** (dompet, pinjol, cicil utang, pintasan intip papan) |
+| `M` | Buka/tutup **Peta Kota penuh** (Kos, Tempat Kerja, Papan, POI, posisi live) |
+| `H` / `F1` | Buka/tutup **Panduan 3 Langkah** |
+| `Space` / `Enter` | (Saat minigame Shift) tekan pas jarum di zona hijau; `L` lewati shift |
+| `B` / `K` / `Esc` | Buku Nasib / Kredit & Lisensi (OSM, CC BY 4.0, OFL) / Kembali ke Menu |
 
 Save otomatis & koleksi **Buku Nasib** tersimpan di `%LOCALAPPDATA%\InfoLoker\saves\`.
 
