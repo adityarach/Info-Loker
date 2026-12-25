@@ -1,0 +1,33 @@
+# Aset Kota Gemah Ripah
+
+Game membaca GLB dari `apps/info_loker/assets/models/kota/` serta papan loker dan tiang dari kit Sculta di `models/kit/`. Jalankan perintah berikut dari direktori utama proyek. Blender dipakai melalui modul Python `bpy` 5.0.1.
+
+## Kendaraan, bangunan dan tanaman
+
+```powershell
+python tools/art/build_district.py --only mobil_city_silver mobil_city_burgundy kopdus pot
+```
+
+Opsi `--only` membatasi berkas yang diganti. Tanpa opsi ini, skrip mengekspor seluruh model dari resep Blender tersebut. Satu unit sama dengan satu meter. Arah depan kendaraan di Blender adalah +Y dan menjadi −Z dalam GLB. Bangunan menghadap +Z dalam GLB.
+
+Saat mengubah rangka kendaraan, sesuaikan posisi lensa dan knalpot di `effects.rs`, serta posisi sumbu roda dan batas tabrakan di `motion.rs`. Nama simpul `Wheel_` menandai titik putar roda. Simpul `Stand` mengatur standar tengah motor. Kedua mobil memakai jarak sumbu roda 2,64 m.
+
+## Karakter
+
+```powershell
+python tools/art/ground_cast.py
+python tools/art/ground_cast.py --finish
+python tools/art/ground_cast.py --verify
+```
+
+Perintah pertama memproses delapan model dari `models/chars/` ke `target/art-staging/` dengan NumPy dan SciPy. Gunakan hasilnya sebagai bahan kerja di Blender. Sebelum memakai ulang hasil tahap awal, periksa susunan dan urutan klip animasi di Blender sesuai daftar di `anims.rs`. Model dengan wajah, peci dan hijab sudah tersedia dalam paket siap pakai.
+
+Perintah kedua memproses model lokal yang sudah diekspor ke `models/kota/`. Perintah ini melenturkan sendi jari dan mengukur tinggi sol tiap klip untuk menyesuaikan panggul. Model yang sudah memiliki penanda `grounded_cast` dilewati. Pada rig dengan tulang paha terpisah dari panggul, kedua paha mengikuti perpindahan panggul. Klip mengemudi mempertahankan pose kursi. Klip berlari mempertahankan fase melayang di antara pijakan.
+
+Perintah ketiga mengukur ulang delapan GLB tanpa menulis aset. Toleransi kontak pada sampel animasi datar sebesar 1 mm, atau 3 mm untuk posisi duduk. Pengukuran ini tidak mencakup transisi antarklip, permukaan bertingkat atau gerakan kamera.
+
+## Peta
+
+`python tools/art/neighbourhood.py` memerlukan berkas lokal `packs/p1_real_ri/out/chunk*.json`. Hasilnya tersedia di `apps/info_loker/src/neighbourhood.rs`. Jalan penghubung serta lokasi misi berada di `district.rs`. Data peta berasal dari [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright).
+
+Untuk melihat hasil render, ikuti [petunjuk game](../../README.md) dan gunakan mode `playing`, `faces`, `parkir` dan `parkir_malam`.

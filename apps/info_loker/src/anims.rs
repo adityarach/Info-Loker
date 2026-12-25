@@ -80,10 +80,16 @@ impl CharAnimState {
         if self.one_shot_timer > 0. {
             return;
         }
+        // Grounded shoe travel measured over the Walk contact interval.
+        let walk_rate = if self.model_key.starts_with("woman") || self.model_key == "ibu_hijab" {
+            1.14
+        } else {
+            1.045
+        };
         let (clip, normal) = if speed < 0.12 {
             (AnimClip::Idle, 1.)
         } else if speed < 2.35 {
-            (AnimClip::Walk, 1.56)
+            (AnimClip::Walk, walk_rate)
         } else if speed < 4.6 {
             (AnimClip::Jog, 3.5)
         } else {
@@ -93,12 +99,13 @@ impl CharAnimState {
         self.pace = if clip == AnimClip::Idle {
             1.
         } else {
-            (speed / normal).clamp(0.55, 1.42)
+            (speed / normal).clamp(0.45, 1.8)
         };
     }
 
     pub fn play_one_shot(&mut self, clip: AnimClip, duration: f32) {
         self.desired = clip;
+        self.pace = 1.;
         self.one_shot_timer = duration;
         self.loop_clip = false;
     }

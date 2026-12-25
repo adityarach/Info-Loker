@@ -1,5 +1,6 @@
 """Soften welded character surfaces and calibrate the UAL1 clips against shoe soles."""
 from pathlib import Path
+import argparse
 import struct
 import json
 import numpy as np
@@ -8,29 +9,66 @@ from scipy.spatial.transform import Rotation
 ROOT = Path(__file__).resolve().parents[2] / "apps/info_loker/assets/models"
 OUT = ROOT / 'kota'
 OUT.mkdir(exist_ok=True)
+STAGING = ROOT.parents[3] / "target/art-staging"
 types = {5121:'u1',5123:'<u2',5125:'<u4',5126:'<f4'}
 
 
-def convert(path):
+def relax_hands(gltf, arr):
+    # Both hand rigs point along +Y, with the palm facing -Z. The two
+    # skeletons start numbering phalanges at different indices.
+    names=[n['name'] for n in gltf["nodes"]]
+    first=1 if "Index1.L" in names else 2
+    touched=set()
+    for anim in gltf['animations']:
+        strength={"Idle":.78,"IdleTalk":.39,"Walk":.72,"Jog":1.13,"Sprint":1.28,"Sit":.46}.get(anim['name'])
+        if not strength:
+            continue
+        for ch in anim['channels']:
+            if ch['target']['path']!='rotation':
+                continue
+            node=names[ch['target']['node']].split('.')[0]
+            if not node[-1].isdigit():
+                continue
+            coefficient={"Index":.72,"Middle":.92,"Ring":1.05,"Pinky":1.16}.get(node[:-1])
+            if not coefficient:
+                continue
+            idx=anim["samplers"][ch["sampler"]]["output"]
+            if idx in touched:
+                continue
+            touched.add(idx)
+            q=arr(idx)
+            angle=[19.,31.,16.][int(node[-1])-first]*coefficient*strength
+            q[:]=(Rotation.from_quat(q)*Rotation.from_euler("x",-angle,degrees=True)).as_quat()
+
+
+def convert(path, output, finish=False, verify=False):
     data = bytearray(path.read_bytes())
     length, = struct.unpack_from('<I',data,12)
     gltf = json.loads(data[20:20+length])
     nodes = gltf['nodes']
+    if finish and not verify and gltf['asset'].get('extras',{}).get('grounded_cast'):
+        return
     def arr(idx):
         a = gltf['accessors'][idx]
         view = gltf['bufferViews'][a['bufferView']]
         k = {'VEC2':2,'SCALAR':1,'VEC3':3,'VEC4':4,'MAT4':16}[a['type']]
         return np.ndarray((a['count'],k),dtype=types[a['componentType']],buffer=data,
                           offset=28+length+view.get('byteOffset',0)+a.get('byteOffset',0))
-    for mat in gltf['materials']:
-        m = mat['pbrMetallicRoughness']
-        m.update(metallicFactor=0,roughnessFactor=.76 if 'Skin' not in mat['name'] else .62)
-        if 'Skin' in mat['name']:
-            m['baseColorFactor'][:3]=[.49,.245,.128] if 'Darker' not in mat['name'] else [.36,.166,.088]
-        if 'Blond' in mat['name']:
-            m['baseColorFactor'][:3]=[.059,.031,.019]
-        if mat['name']=='Purple':
-            m['baseColorFactor'][:3]=[.024,.19,.21]
+    if verify:
+        assert finish
+    elif finish:
+        relax_hands(gltf,arr)
+        gltf['asset'].setdefault('extras',{})['grounded_cast']=1
+    else:
+        for mat in gltf['materials']:
+            m = mat['pbrMetallicRoughness']
+            m.update(metallicFactor=0,roughnessFactor=.76 if 'Skin' not in mat['name'] else .62)
+            if 'Skin' in mat['name']:
+                m['baseColorFactor'][:3]=[.49,.245,.128] if 'Darker' not in mat['name'] else [.36,.166,.088]
+            if 'Blond' in mat['name']:
+                m['baseColorFactor'][:3]=[.059,.031,.019]
+            if mat['name']=='Purple':
+                m['baseColorFactor'][:3]=[.024,.19,.21]
     extra = bytearray()
     initial_size = len(data)-length-28
 
@@ -92,6 +130,10 @@ def convert(path):
         for prim in mesh['primitives']:
             attr = prim['attributes']
             pos,norm = (arr(attr[k]) for k in ['POSITION','NORMAL'])
+            if finish:
+                if 'Feet' in mesh['name'] or 'Shoe' in mesh['name']:
+                    soles.append((np.c_[pos,np.ones(len(pos))],arr(attr['JOINTS_0']),arr(attr['WEIGHTS_0'])))
+                continue
             # Preserve UV and skinning splits. Blend the normals across coincident vertices.
             _,weld = np.unique(pos.round(5),axis=0,return_inverse=True)
             weld = weld.flatten()
@@ -110,18 +152,20 @@ def convert(path):
     parents = {child:i for i,node in enumerate(nodes) for child in node.get('children',[])}
     hips = next(i for i,n in enumerate(nodes) if n['name']=='Hips')
     assert soles, path
-    used = set()
+    used = {}
     for anim in gltf['animations']:
-        if anim['name']=='Drive' or (anim['name']=='Sit' and path.stem.startswith('woman')):
+        if anim['name']=='Drive':
             continue
         samples = {}
         for ch in anim['channels']:
             s=anim['samplers'][ch['sampler']]
             samples[ch['target']['node'],ch['target']['path']]=s
         hip = samples[hips,'translation']['output']
-        if hip in used:
+        if not verify and hip in used:
+            for leg,sampler in used[hip].items():
+                samples[leg,'translation'].update(sampler)
             continue
-        used.add(hip)
+        used[hip]={}
         times = arr(samples[hips,'translation']['input']).flatten()
         mats = {}
         def world(i):
@@ -137,7 +181,7 @@ def convert(path):
             m[:,:3,3] = component('translation',[0,0,0])
             mats[i] = world(parents[i])@m if i in parents else m
             return mats[i]
-        if anim['name'] in ('Idle','IdleTalk'):
+        if not finish and anim['name'] in ('Idle','IdleTalk'):
             # Relax the wide action stance. Preserve bone lengths, breathing
             # and foot orientation while bringing both feet under the pelvis.
             ids={node['name']:i for i,node in enumerate(nodes)}
@@ -171,17 +215,44 @@ def convert(path):
             weights=w/np.maximum(w.sum(axis=1,keepdims=True),1e-8)
             y=np.einsum('tnij,nj,ni->tn',joint[:,j,1,:],v,weights)
             ground=np.minimum(ground,y.min(axis=1))
+        if verify:
+            # For runs require a contact interval, while preserving flight.
+            limit = .003 if anim['name']=='Sit' else .001
+            error = abs(ground.min()) if anim['name'] in ('Jog','Sprint') else np.abs(ground).max()
+            assert error < limit, (path,anim['name'],error)
+            continue
+        # On the second rig each thigh is a sibling of Hips. Its bind offset
+        # must travel with the pelvis, even when the original clip keys only
+        # the pelvis. Never overwrite a constant shared by different clips.
+        siblings=[i for i in nodes[parents[hips]]['children']
+                  if nodes[i]['name'].startswith("UpperLeg.")]
+        v=arr(hip)
+        scale=world(parents[hips])[:,1,1]
+        rest_y=nodes[hips]['translation'][1]
+        if siblings:
+            ground+=(v[:,1]-rest_y)*scale
         # Retain the airborne part of running strides.
         if anim['name'] in ('Jog','Sprint'):
             ground=np.full(len(times),ground.min())
         assert np.abs(ground).max()<.30,(path,anim['name'],ground)
         print(path.stem,anim['name'],np.round([ground.min(),ground.max()],3))
-        v=arr(hip)
-        v[:,1]-=ground/world(parents[hips])[:,1,1]
+        v[:,1]-=ground/scale
+        for leg in siblings:
+            sampler=samples[leg,'translation']
+            values=np.tile(nodes[leg]['translation'],(len(v),1))
+            values[:,1]+=v[:,1]-rest_y
+            new_index=len(gltf['accessors'])
+            gltf['accessors'].append(dict(gltf['accessors'][sampler['output']]))
+            replace(new_index,values)
+            sampler.update(input=samples[hips,'translation']['input'],output=new_index)
+            used[hip][leg]=sampler
         gltf['accessors'][hip].update(min=v.min(axis=0).tolist(),max=v.max(axis=0).tolist())
     for mesh in gltf['meshes']:
         for prim in mesh['primitives']:
             assert len({gltf['accessors'][k]['count'] for k in prim['attributes'].values()})==1
+    if verify:
+        print(path.name,"OK")
+        return
     gltf['buffers'][0]['byteLength']=initial_size+len(extra)
     header=json.dumps(gltf,separators=(',',':')).encode()
     header+=b' '*(-len(header)%4)
@@ -189,9 +260,17 @@ def convert(path):
     out.extend(extra)
     struct.pack_into('<I',out,20+len(header),initial_size+len(extra))
     struct.pack_into('<I',out,8,len(out))
-    (OUT/path.name).write_bytes(out)
+    (output/path.name).write_bytes(out)
 
 
-for path in sorted((ROOT/'chars').glob('*.glb')):
-    convert(path)
-
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--finish",action="store_true",help="Calibrate the localized rigs in place")
+    parser.add_argument("--verify",action="store_true",help="Measure samples without editing the cast")
+    args=parser.parse_args()
+    finish=args.finish or args.verify
+    source=OUT if finish else ROOT/'chars'
+    output=OUT if finish else STAGING
+    output.mkdir(parents=True,exist_ok=True)
+    for path in sorted(source.glob('*_anim.glb')):
+        convert(path,output,finish,args.verify)

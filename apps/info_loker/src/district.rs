@@ -20,11 +20,12 @@ pub const PARKING_MAX: Vec2 = Vec2::new(34.0, 27.0);
 pub const KOS_POS: Vec2 = Vec2::new(-18.0, -14.2);
 pub const HOME_INTERACT_POS: Vec2 = Vec2::new(-18.0, -9.2);
 pub const PLAYER_SPAWN_POS: Vec2 = Vec2::new(-14.8, -6.3);
-/// Papan Info Loker digeser ke jalur rumput di belakang trotoar agar pejalan kaki 100% lega!
-pub const BOARD_POS: Vec2 = Vec2::new(-9.0, -8.70);
-pub const BOARD_YAW: f32 = -0.68;
-pub const WARUNG_POS: Vec2 = Vec2::new(-12.2, -11.4);
+/// Papan di sisi warung menyisakan ruang untuk bangku dan pejalan kaki.
+pub const BOARD_POS: Vec2 = Vec2::new(-8.32, -8.52);
+pub const BOARD_YAW: f32 = -0.58;
+pub const WARUNG_POS: Vec2 = Vec2::new(-11.91, -11.4);
 pub const PARKING_DUTY_POS: Vec2 = Vec2::new(18.0, 15.6);
+pub const KIOSK_POS: Vec2 = Vec2::new(10.76, 29.);
 pub const KOPDUS_POS: Vec2 = Vec2::new(22.0, 31.4);
 pub const ANGKOT_BAY_POS: Vec2 = Vec2::new(16.0, -3.9);
 pub const KLINIK_POS: Vec2 = Vec2::new(38.0, -14.0);
@@ -43,23 +44,27 @@ pub const PARKING_BAYS: [(Vec2, f32, bool); 6] = [
 
 pub const POLES: [f32; 6] = [-42., -24., -8.2, 11.5, 29.5, 47.5];
 pub const POTS: &[(f32, f32)] = &[
-    (-16.2_f32, -10.4_f32),
-    (-19.8, -10.4),
+    (-16.2_f32, -10.06_f32),
+    (-19.8, -10.06),
     (-29., -10.0),
     (-32.2, -10.0),
     (11.4, -9.4),
     (16.6, -9.4),
+    (15.12, 26.3),
+    (20.1, 26.4),
+    (23.9, 26.4),
+    (28.88, 26.3),
 ];
 pub const PLANTS: &[(f32, f32, u8, f32)] = &[
-    // Diposisikan rapi di jalur hijau/sudut blok (nol pohon menempel pintu, atap, atau tengah trotoar!)
-    (-24.2_f32, -9.6_f32, 0_u8, 1.18_f32),
+    // Hindari mulut gang dan akses ke halte.
+    (-23.40_f32, -9.45_f32, 0_u8, 1.18_f32),
     (-35.5, -9.6, 1, 1.32),
-    (-8.8, 9.6, 2, 1.10),
+    (-9.2, 9.45, 2, 1.10),
     (9.2, -9.6, 0, 1.24),
-    (33.2, -9.6, 1, 1.26),
-    (37.4, 11.4, 2, 1.05),
-    (37.4, 24.4, 0, 1.18),
-    (-33.6, 9.6, 1, 1.14),
+    (32.94, -9.44, 1, 1.26),
+    (51.2, 11.4, 2, 1.05),
+    (42.6, 20.1, 0, 1.18),
+    (-42.7, 9.46, 1, 1.14),
     (-47.2, 9.6, 0, 1.30),
     (48.0, -9.6, 2, 1.15),
 ];
@@ -157,12 +162,13 @@ pub fn build_district_colliders() -> Vec<ColliderBox> {
         // Kantor Tambang / Ruko Barat Daya
         ColliderBox::from_center(TAMBANG_POS.x, TAMBANG_POS.y, 3.0, 4.08, 8.3),
         // KOPDUS — Koperasi Dusun Merah Burgundi (belakang Lahan Parkir SE)
-        ColliderBox::from_center(KOPDUS_POS.x, KOPDUS_POS.y, 8.2, 4.0, 5.4),
+        ColliderBox::from_center(KOPDUS_POS.x, KOPDUS_POS.y, 8.12, 4.11, 7.05),
+        ColliderBox::from_center(KIOSK_POS.x, KIOSK_POS.y, 2.2, 1.69, 3.84),
         // Rumah/ruko tambahan NW & SW
         ColliderBox::from_center(-41.0, -14.0, 3.5, 3.58, 5.3),
         ColliderBox::from_center(46.0, 14.0, 3.0, 4.08, 8.3),
         ColliderBox::from_center(34.16, 18., 0.16, 9., 1.15),
-        ColliderBox::from_center(24.5, 27.16, 9.5, 0.16, 1.05),
+        ColliderBox::from_center(32.26, 27.16, 1.74, 0.16, 1.05),
         ColliderBox::from_center(9.8, -6.9, 0.925, 0.25, 0.48),
         ColliderBox::from_center(9.2, 6.2, 0.15, 0.15, 2.5),
         ColliderBox::from_center(-11.0, -8.98, 1.20, 0.4, 0.81),
@@ -177,11 +183,12 @@ pub fn build_district_colliders() -> Vec<ColliderBox> {
         add(x, -5.5, 0.15, 7.1)
     }
     for &(x, z) in POTS {
-        add(x, z, 0.245, 0.8)
+        add(x, z, 0.252, 1.06)
     }
     for &(x, z, _, s) in PLANTS {
         add(x, z, 0.24 * s, 4.5);
-        add(x + 1.1, z + 0.6, 0.41, 0.79)
+        add(x, z, 0.775, 0.22);
+        add(x + 1.15, z + 0.5, 0.52, 0.79)
     }
     for &[x, z, w, d, h] in plots() {
         boxes.push(ColliderBox::from_center(x, z, w * 0.92, d * 0.92, h));

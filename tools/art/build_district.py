@@ -1,6 +1,7 @@
 """Bake INFO LOKER's road fleet and streetscape in metres with Blender 5 (bpy).
 Local Blender axes: right X, forward Y, up Z. glTF forward is -Z.
 """
+import argparse
 import math
 from math import cos, sin, pi, tau
 from pathlib import Path
@@ -8,6 +9,10 @@ from collections import defaultdict
 import bpy
 import bmesh
 from mathutils import Vector, Euler
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--only", nargs="+", help="Only export these model names")
+selection = parser.parse_args().only
 
 OUT = Path(__file__).resolve().parents[2] / "apps/info_loker/assets/models/kota"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -88,6 +93,9 @@ def oval(c, size, col):
 
 
 def bake(name):
+    if selection and name not in selection:
+        parts.clear()
+        return
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
     low = 10.
@@ -516,4 +524,151 @@ for i in range(13):
 for s in (-1,1):
     oval((.26+s*.125,.031,4.918),(.135,.131,.159),"829137")
 bake("kelapa")
+
+
+def family_car(name, paint, taller):
+    # Compact MPV, 2.64 m wheelbase. Coordinates of the lenses, pipe and
+    # hubs match the vehicle rig in effects.rs and motion.rs.
+    for x in (-.78,.78):
+        for y in (-1.32,1.32):
+            wheel(y,.316,.102,7,True,x)
+    box((0,0,.466),(1.39,3.98,.328),black,.111)
+    for y,length in [(0,1.963),(-1.89,.451),(1.89,.451)]:
+        box((0,y,.516),(1.75,length,.348),paint,.075)
+    hull([(-2.129,.79,.679,.112),(-2.074,.84,.841,.23),
+          (-1.921,.855,.888,.254),(-1.31,.85,.893,.244),
+          (.29,.84,.891,.225),(1.19,.826,.887,.208),
+          (1.71,.819,.88,.176),(2.031,.802,.827,.156),
+          (2.123,.798,.691,.126)],paint,36,.29)
+    # The roof slopes into the windscreen. The sill line rises toward the tailgate.
+    roof_z=1.727 if taller else 1.602
+    rear=-1.702 if taller else -1.52
+    front=.77 if taller else .61
+    def panel(corners,col):
+        shape(corners,[(0,1,2,3)],col)
+    for s in [-1,1]:
+        for y in (-1.32,1.32):
+            arc(s*.865,y,.316,.35,.023,black,0,pi,28,1.13)
+            arc(s*.86,y,.316,.369,.015,paint,0,pi,28)
+        tube((s*.874,-.972,.366),(s*.874,.972,.366),.031,black)
+        tube((s*.886,-1.967,.964),(s*.886,1.525,.914),.009,silver)
+        tube((s*.88,-1.947,1.052),(s*.88,1.392,1.013),.024,black)
+        for y in (-1.19,-.24):
+            box((s*.895,y,.911),(.031,.17,.036),silver,.015)
+        for y in (-.382,.891):
+            tube((s*.882,y,.405),(s*.897,y,1.021),.006,steel,8)
+        # Glazing set back behind pillars
+        bottom=[-1.992,-1.29,-.351,1.45]
+        top=[rear,-1.193,-.32,front]
+        for k in range(3):
+            panel([(s*.863,bottom[k],1.03),(s*.863,bottom[k+1],1.03),
+                   (s*.724,top[k+1],roof_z-.056),(s*.724,top[k],roof_z-.056)],glass)
+        for k,(a,b) in enumerate(zip(bottom,top)):
+            tube((s*.863,a,1.03),(s*.724,b,roof_z-.046),
+                 [.076,.033,.043,.046][k],paint if k in (0,3) else black,14)
+        tube((s*.726,rear,roof_z-.049),(s*.726,front,roof_z-.049),.044,paint)
+        tube((s*.84,1.047,1.101),(s*.953,1.066,1.154),.025,black)
+        oval((s*.97,1.075,1.163),(.111,.079,.062),paint)
+        oval((s*.97,1.027,1.163),(.091,.038,.047),steel)
+        if taller:
+            tube((s*.628,-1.386,roof_z+.041),(s*.628,.467,roof_z+.041),.026,black)
+        # Lens housings recessed into the bonnet and rear quarters.
+        box((s*.658,2.06,.884),(.37,.155,.157),black,.043)
+        box((s*.658,2.124,.884),(.33,.059,.143),lamp,.029)
+        box((s*.813,2.113,.886),(.054,.063,.115),amber,.02)
+        box((s*.752,-2.06,.86),(.17,.188,.354),brake,.052)
+        box((s*.752,-2.153,.904),(.14,.016,.065),amber,.008)
+        box((s*.706,-2.142,.982),(.235,.034,.056),brake,.012)
+    box((0,(front+rear)*.5,roof_z-.039),(1.506,front-rear+.113,.122),paint,.058)
+    for low,high in [(1.451,front),(-1.998,rear)]:
+        panel([(-.864,low,1.02),(.864,low,1.02),(.728,high,roof_z-.05),
+               (-.728,high,roof_z-.05)],glass)
+        tube((-.858,low,1.025),(.858,low,1.025),.029,black)
+    box((0,rear-.068,roof_z-.012),(1.492,.185,.073),paint,.034)
+    box((0,rear-.16,roof_z-.028),(.605,.023,.033),brake,.01)
+    hull([(1.16,1.013,.797,.042),(1.48,1.003,.815,.051),
+          (1.92,.96,.81,.044),(2.091,.934,.696,.029)],paint,28,.32)
+    for sign in (-1,1):
+        box((0,sign*2.09,.537),(1.744,.217,.278),paint,.109)
+        box((0,sign*2.173,.463),(1.538,.08,.109),black,.039)
+        box((0,sign*2.203,.579),(.449,.024,.132),black,.01)
+        for i in range(-5,6):
+            box((.034*i,sign*2.217,.588),(.015,.004,.059),white,.002)
+    box((0,2.123,.806),(.926,.067,.258),black,.029)
+    for i in range(3):
+        box((0,2.159,.757+.059*i),(.843,.018,.014),silver,.006)
+    box((0,-2.139,.944),(1.241,.033,.043),silver,.012)
+    tube((.61,-1.68,.25),(.61,-2.18,.235),.036,steel,18)
+    bake(name)
+
+
+family_car("mobil_city_silver","b6c2ce",True)
+family_car("mobil_city_burgundy","882534",False)
+
+
+def cooperative():
+    # Front step ends flush with the parking apron, facing local +Z in glTF.
+    burgundy="772738"
+    cream="f4d8a4"
+    box((0,0,2.43),(16,7.62,4.86),cream,.063)
+    box((0,0,.267),(16.12,7.70,.534),burgundy,.035)
+    box((0,-3.96,.065),(14.1,.88,.13),"b9b7ac",.028)
+    box((0,-3.89,1.59),(12.76,.192,2.944),black,.042)
+    for i in range(-5,5):
+        x=(i+.5)*1.25
+        door=i in (-1,0)
+        box((x,-4.,1.47),(1.194,.062,2.51),"304551" if door else "426474",.019)
+        box((x,-4.009,2.893),(1.187,.058,.221),glass,.011)
+        box((x,-4.047,.866),(1.21,.026,.107),burgundy)
+        box((x,-4.044,.957),(1.21,.026,.034),"e5b153")
+        if door:
+            tube((x*.22,-4.084,1.04),(x*.22,-4.084,1.75),.019,silver)
+            for z in (1.04,1.75):
+                tube((x*.22,-4.015,z),(x*.22,-4.084,z),.016,silver)
+        else:
+            box((x,-4.036,.367),(1.203,.056,.31),"b49a71")
+    for side in (-1,1):
+        for x in (3.75,6.51,7.78):
+            box((x*side,-3.94,1.576),(.241,.336,3.15),white,.036)
+            box((x*side,-3.94,.409),(.312,.357,.79),burgundy)
+        for j in range(9):
+            box((7.14*side,-3.896,.838+.225*j),(.80,.125,.096),wood,.02,(.23,0,0))
+        for z in [1.37,2.73]:
+            for y in [-2.27,0,2.27]:
+                box((8.015*side,y,z),(.083,1.58,1.22),wood)
+                box((8.066*side,y,z),(.047,1.44,1.075),glass)
+                box((8.093*side,y,z),(.053,.044,1.12),silver)
+    box((0,-4.29,3.186),(16.44,1.657,.208),burgundy,.069)
+    box((0,-5.112,3.168),(16.34,.05,.068),"ffcd77")
+    for x in (-6,-3,0,3,6):
+        tube((x,-4.573,3.064),(x,-4.573,3.09),.102,lamp,18)
+    box((0,-3.892,4.18),(16.11,.305,1.687),burgundy,.06)
+    box((0,-4.315,4.66),(11.64,.267,2.57),"79442c",.051)
+    for z in [3.483,4.983]:
+        box((0,-4.046,z),(16.15,.04,.041),"e0ae65")
+    for x in (-4.,0.,4.):
+        tube((x,-3.81,4.14),(x,-4.31,4.14),.075,steel)
+    roof(16.775,8.37,5.10,1.846)
+    bake("kopdus")
+
+
+cooperative()
+
+
+# Glazed terracotta pot with long arching leaves.
+tube((0,0,0),(0,0,.372),.154,"ad5434",32,.222)
+tube((0,0,.33),(0,0,.389),.239,"ce7850",32)
+tube((0,0,.388),(0,0,.395),.207,"4d382e",32)
+for i in range(19):
+    a=i*2.4
+    reach=.115+.014*i
+    h=.642-.017*i
+    def point(t,k):
+        delta=.049*k*sin(pi*t)**.7
+        length=.032+reach*t**1.35
+        return (cos(a)*length-sin(a)*delta,sin(a)*length+cos(a)*delta,
+                .38+h*t+.16*sin(pi*t)-abs(delta)*.36)
+    skin([[point(t/10,k) for k in (-1,0,1)] for t in range(11)],
+         ["507734","4b893f","6b9a47","3a693c"][i%4],False)
+bake("pot")
 

@@ -42,7 +42,9 @@ Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_lo
 
 Kota Gemah Ripah memadukan pusat misi fiktif dengan 103 tapak bangunan dan 21 segmen jalan dari paket Maluku yang telah dianonimkan dan disederhanakan. Ada jalan penghubung serta rumah tambahan yang ditata untuk permainan. Bentuk fasad dan kendaraan merupakan desain orisinal. Sebagian tapak berada di latar, di luar batas jelajah. Data turunan di [neighbourhood.rs](apps/info_loker/src/neighbourhood.rs) bersumber dari [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright).
 
-Motor digunakan dalam pekerjaan parkir. Pengendara masuk atas aba-aba dan mundur ketika jalur aman. Kendaraan yang bisa dikemudikan pemain adalah angkot dan ambulans. Lampu depan kendaraan aktif menyala otomatis saat gelap. Motor listrik memakai efek suara berbeda dan tidak mengeluarkan asap.
+Motor matik, listrik, bebek klasik dan cruiser hadir di KOPDUS bersama dua mobil keluarga. Bebek modern diparkir di halaman kos. Pengendara masuk atas aba-aba dan mundur ketika jalur aman. Kendaraan yang bisa dikemudikan pemain adalah angkot dan ambulans. Lampu depan kendaraan aktif menyala otomatis saat gelap. Motor listrik memakai efek suara berbeda dan tidak mengeluarkan asap.
+
+[Suasana dekat kos](screenshots/02_playing_hero.png) · [KOPDUS siang](screenshots/03_parkir.png) · [KOPDUS malam](screenshots/13_parkir_malam.png)
 
 Aset siap pakai ada di `apps/info_loker/assets/models/kota/`. Blender dan Python hanya diperlukan bila ingin membuat ulang aset. [Cara produksi dan pemeriksaan model](tools/art/README.md).
 

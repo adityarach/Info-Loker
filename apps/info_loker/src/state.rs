@@ -1399,6 +1399,77 @@ mod tests {
     }
 
     #[test]
+    fn delayed_car_waits_for_pedestrians_and_resets_for_next_shift() {
+        use crate::district::{PARKING_BAYS, build_district_colliders};
+        use crate::motion::{Body, Contacts, collect_contacts};
+        use crate::world_view::{
+            ParkState, ParkableMotor, Player, WorldColliders, entry_z, update_world_life,
+        };
+
+        let mut game = session();
+        game.phase = GamePhase::Playing;
+        let (target_pos, target_yaw, is_car) = PARKING_BAYS[5];
+        let entry = Vec2::new(target_pos.x, entry_z(is_car));
+        game.player_pos = entry;
+        let mut app = App::new();
+        let mut clock = Time::<()>::default();
+        clock.advance_by(std::time::Duration::from_secs_f32(0.05));
+        app.insert_resource(clock)
+            .insert_resource(game)
+            .init_resource::<Contacts>()
+            .insert_resource(WorldColliders {
+                boxes: build_district_colliders(),
+            })
+            .add_systems(Update, (collect_contacts, update_world_life).chain());
+        app.world_mut().spawn(Player);
+        let car = app
+            .world_mut()
+            .spawn((
+                Body::Van,
+                Visibility::Inherited,
+                Transform::default(),
+                ParkableMotor {
+                    bay_idx: 5,
+                    is_car,
+                    state: ParkState::Leaving,
+                    timer: 0.,
+                    countdown: 0.,
+                    skipped_attendant: true,
+                    speech: "kemarin".into(),
+                    speech_timer: 3.,
+                    angry: true,
+                    target_pos,
+                    target_yaw,
+                },
+            ))
+            .id();
+        app.update();
+        let entity = app.world().entity(car);
+        let m = entity.get::<ParkableMotor>().unwrap();
+        assert!(m.pending() && m.speech.is_empty() && !m.skipped_attendant && !m.angry);
+        assert_eq!(m.countdown, 60.);
+        app.world_mut().get_mut::<ParkableMotor>(car).unwrap().timer = 0.01;
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(car),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(app.world().resource::<GameSession>().player_pos, entry);
+        app.world_mut().resource_mut::<GameSession>().player_pos = entry + Vec2::X * 2.8;
+        for _ in 0..35 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().get::<Visibility>(car),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(
+            app.world().get::<ParkableMotor>(car).unwrap().state,
+            ParkState::WaitingToPark
+        );
+    }
+
+    #[test]
     fn interactive_shifts_can_reach_mining_management_without_granting_skills() {
         let mut game = session();
         game.debug_mode = true; // Tanpa I/O per aksi selama simulasi panjang.

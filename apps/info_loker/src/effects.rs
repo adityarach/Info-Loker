@@ -177,10 +177,14 @@ pub fn update(
         let driven = (*body == Body::Angkot && session.driving_angkot)
             || (*body == Body::Ambulance && session.driving_ambulans);
         let active = driven
-            || *body == Body::Van
-            || bike.is_some_and(|b| !matches!(b.state, ParkState::Parked));
+            || bike.map_or(*body == Body::Van, |b| {
+                !b.pending() && b.state != ParkState::Parked
+            });
         let near = session.player_pos.distance(tf.translation.xz());
-        if horn && (driven || (!driving && !van && near < 2.4)) {
+        if horn
+            && (driven
+                || (!driving && !van && near < 2.4 && !bike.is_some_and(ParkableMotor::pending)))
+        {
             sounds
                 .0
                 .push(if van { SfxKind::Horn } else { SfxKind::Beep });
@@ -194,8 +198,11 @@ pub fn update(
         };
         if playing {
             m.travel += distance;
+            if !active {
+                m.brake = 0.;
+            }
             let speed = distance.abs() / dt;
-            if m.speed - speed > dt * 1.1 || (driven && keys.pressed(KeyCode::Space)) {
+            if active && (m.speed - speed > dt * 1.1 || (driven && keys.pressed(KeyCode::Space))) {
                 m.brake = 0.42;
             } else {
                 m.brake = (m.brake - dt).max(0.)

@@ -1,7 +1,7 @@
 //! Metres in XZ. Resolve each actor against the latest poses, never the previous frame.
 use crate::district::{WORLD_MAX, WORLD_MIN, ground_height};
 use crate::state::GameSession;
-use crate::world_view::{ParkableMotor, Player, WorldColliders, initial_motor_pose};
+use crate::world_view::{ParkableMotor, Player, WorldColliders};
 use bevy::prelude::*;
 use il_world::ColliderBox;
 
@@ -220,24 +220,33 @@ impl Contacts {
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub fn collect_contacts(
     mut session: ResMut<GameSession>,
     mut contacts: ResMut<Contacts>,
     colliders: Res<WorldColliders>,
-    mut actors: Query<(Entity, &Body, &mut Transform, Option<&mut ParkableMotor>), Without<Player>>,
+    mut actors: Query<
+        (
+            Entity,
+            &Body,
+            &mut Transform,
+            Option<(&mut ParkableMotor, &mut Visibility)>,
+        ),
+        Without<Player>,
+    >,
     player: Single<Entity, With<Player>>,
 ) {
     contacts.discs.clear();
     for (id, body, mut tf, motor) in &mut actors {
-        if session.reset_parking
-            && let Some(mut m) = motor
-        {
-            (m.state, *tf) = initial_motor_pose(m.bay_idx, m.target_pos.x);
-            m.timer = if m.state == crate::world_view::ParkState::Arriving {
-                4.0 + ((m.bay_idx * 7 + 3) % 19) as f32
-            } else {
-                0.0
-            };
+        if let Some((mut m, mut vis)) = motor {
+            if session.reset_parking {
+                *tf = m.reset();
+            }
+            if m.pending() {
+                *vis = Visibility::Hidden;
+                continue;
+            }
+            *vis = Visibility::Inherited;
         }
         let (p, yaw) = match body {
             Body::Angkot => (session.angkot_pos, session.angkot_yaw),
@@ -298,15 +307,16 @@ mod tests {
         let mut map = Contacts::default();
         let van = Entity::from_bits(91);
         let walker = Entity::from_bits(80);
-        for (i, &(p, yaw, _)) in PARKING_BAYS.iter().enumerate() {
+        for (i, &(p, yaw, car)) in PARKING_BAYS.iter().enumerate() {
             let id = Entity::from_bits(20 + i as u64);
-            for z in [8.95, 11.4, p.y] {
+            let kind = if car { Body::Van } else { Body::Bike };
+            for z in [crate::world_view::entry_z(car), 11.4, p.y] {
                 let center = Vec2::new(p.x, z);
                 assert!(
-                    map.clear(id, Body::Bike, center, yaw, &boxes),
+                    map.clear(id, kind, center, yaw, &boxes),
                     "bay {i} at {center}"
                 );
-                map.place(id, Body::Bike, center, yaw);
+                map.place(id, kind, center, yaw);
             }
         }
         for p in [PLAYER_SPAWN_POS, HOME_INTERACT_POS, PARKING_DUTY_POS] {
