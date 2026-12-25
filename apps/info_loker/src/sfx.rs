@@ -15,6 +15,10 @@ pub enum SfxKind {
     Scam,
     Promo,
     Siren,
+    Electric,
+    Ignition,
+    Beep,
+    Horn,
 }
 
 #[derive(Resource)]
@@ -26,6 +30,10 @@ pub struct SfxBank {
     scam: Handle<AudioSource>,
     promo: Handle<AudioSource>,
     siren: Handle<AudioSource>,
+    electric: Handle<AudioSource>,
+    ignition: Handle<AudioSource>,
+    beep: Handle<AudioSource>,
+    horn: Handle<AudioSource>,
 }
 
 #[derive(Resource, Default)]
@@ -62,6 +70,18 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
     let siren = sources.add(AudioSource {
         bytes: Arc::from(synth_siren(0.65)),
     });
+    let horn = sources.add(AudioSource {
+        bytes: Arc::from(vehicle_sound(393., 0.33)),
+    });
+    let beep = sources.add(AudioSource {
+        bytes: Arc::from(vehicle_sound(486., 0.21)),
+    });
+    let ignition = sources.add(AudioSource {
+        bytes: Arc::from(vehicle_sound(68., 0.63)),
+    });
+    let electric = sources.add(AudioSource {
+        bytes: Arc::from(vehicle_sound(354., 0.46)),
+    });
     commands.insert_resource(SfxBank {
         click,
         notif,
@@ -70,6 +90,10 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
         scam,
         promo,
         siren,
+        electric,
+        ignition,
+        beep,
+        horn,
     });
     let mut initial = Vec::new();
     if std::env::var_os("INFO_LOKER_SFX_TEST").is_some() {
@@ -93,6 +117,10 @@ pub fn flush_sfx(mut commands: Commands, bank: Option<Res<SfxBank>>, mut queue: 
             SfxKind::Scam => bank.scam.clone(),
             SfxKind::Promo => bank.promo.clone(),
             SfxKind::Siren => bank.siren.clone(),
+            SfxKind::Electric => bank.electric.clone(),
+            SfxKind::Ignition => bank.ignition.clone(),
+            SfxKind::Beep => bank.beep.clone(),
+            SfxKind::Horn => bank.horn.clone(),
         };
         commands.spawn((
             AudioPlayer(handle),
@@ -106,6 +134,27 @@ pub fn flush_sfx(mut commands: Commands, bank: Option<Res<SfxBank>>, mut queue: 
 }
 
 const SAMPLE_RATE: u32 = 22_050;
+
+fn vehicle_sound(hz: f32, duration: f32) -> Vec<u8> {
+    let samples = (0..(SAMPLE_RATE as f32 * duration) as usize)
+        .map(|i| {
+            let t = i as f32 / SAMPLE_RATE as f32;
+            let env = (t * 95.).min(1.) * ((duration - t) * 19.).min(1.);
+            let p = t * hz * 2. * PI;
+            let v = if hz < 100. {
+                let q = p * (0.57 + 0.65 * t) + 0.6 * (t * 82.).sin();
+                (q.sin() + 0.6 * (2. * q).sin() + 0.4 * (3. * q).sin()).tanh()
+                    * (0.52 + 0.42 * (q * 0.33).cos())
+            } else if hz == 354. {
+                (p * (0.64 + t)).sin() * 0.28
+            } else {
+                (p.sin() + 0.68 * (1.235 * p).sin() + 0.29 * (p * 2.).sin()).tanh()
+            };
+            (v * env * 8500.) as i16
+        })
+        .collect::<Vec<_>>();
+    encode_wav(&samples)
+}
 
 fn synth_tone(notes: &[(f32, f32, f32)]) -> Vec<u8> {
     let mut samples = Vec::new();

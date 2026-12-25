@@ -1,0 +1,519 @@
+"""Bake INFO LOKER's road fleet and streetscape in metres with Blender 5 (bpy).
+Local Blender axes: right X, forward Y, up Z. glTF forward is -Z.
+"""
+import math
+from math import cos, sin, pi, tau
+from pathlib import Path
+from collections import defaultdict
+import bpy
+import bmesh
+from mathutils import Vector, Euler
+
+OUT = Path(__file__).resolve().parents[2] / "apps/info_loker/assets/models/kota"
+OUT.mkdir(parents=True, exist_ok=True)
+bpy.ops.wm.read_factory_settings(use_empty=True)
+palette = {}
+parts = defaultdict(list)
+black, tyre, steel, silver = "192025", "111419", "566171", "bdcbd0"
+glass, lamp, brake, amber = "243c4b", "fff2c6", "bf2026", "ff981e"
+white, dark, tan, wood = "f8f4e7", "313236", "ae7247", "724433"
+group = "body"
+
+
+def material(color):
+    if color not in palette:
+        m = bpy.data.materials.new(color)
+        m.diffuse_color = [((int(color[i:i+2], 16)/255)**2.2) for i in (0, 2, 4)] + [1]
+        m.metallic = .78 if color in (silver, steel) else .04
+        m.roughness = .19 if color in (glass, lamp, silver) else .38 if color in (steel, brake, amber) else .60
+        m.use_nodes = True
+        shader = m.node_tree.nodes.get("Principled BSDF")
+        shader.inputs["Base Color"].default_value = m.diffuse_color
+        shader.inputs["Metallic"].default_value = m.metallic
+        shader.inputs["Roughness"].default_value = m.roughness
+        palette[color] = m
+    return palette[color]
+
+
+def shape(points, faces, col, smooth=False, bevel=0):
+    parts[group].append((points, faces, col, smooth, bevel))
+
+
+def box(c, size, col, b=.018, rot=(0,0,0)):
+    m = Euler(rot).to_matrix()
+    p = [Vector(c) + m @ Vector((i*size[0]/2,j*size[1]/2,k*size[2]/2))
+         for k in (-1,1) for i,j in [(-1,-1),(1,-1),(1,1),(-1,1)]]
+    shape(p, [(3,2,1,0),(4,5,6,7)]+[(i,(i+1)%4,4+(i+1)%4,4+i) for i in range(4)],
+          col, False, min(b,min(size)*.45))
+
+
+def skin(rows, col, caps=True, smooth=True):
+    n = len(rows[0])
+    p = [v for row in rows for v in row]
+    faces = [(j+i,j+(i+1)%n,j+n+(i+1)%n,j+n+i)
+             for j in range(0,len(p)-n,n) for i in range(n)]
+    if caps:
+        faces += [tuple(reversed(range(n))),tuple(range(len(p)-n,len(p)))]
+    shape(p, faces, col, smooth)
+
+
+def tube(a, b, radius, color, n=12, tip=None):
+    a,b = Vector(a),Vector(b)
+    axis = (b-a).normalized()
+    u = axis.orthogonal().normalized()
+    v = axis.cross(u)
+    skin([[c+(u*cos(i*tau/n)+v*sin(i*tau/n))*r for i in range(n)]
+          for c,r in [(a,radius),(b,tip or radius)]],color)
+
+
+def arc(x,y,z, radius, thickness, color, start=0, end=tau, n=36, width=1):
+    skin([[(x+thickness*width*sin(j*tau/12),y+(radius+thickness*cos(j*tau/12))*cos(a),
+            z+(radius+thickness*cos(j*tau/12))*sin(a)) for j in range(12)]
+          for a in (start+(end-start)*i/n for i in range(n+1))],color,end-start<tau)
+
+
+def hull(profile, color, n=20, power=.7, x=0):
+    def signed(a):
+        return math.copysign(abs(a)**power,a)
+    # (distance along frame, centre height, half-width, half-height)
+    skin([[(x+w*signed(cos(i*tau/n)),y,z+h*signed(sin(i*tau/n))) for i in range(n)]
+          for y,z,w,h in profile],color)
+
+
+def oval(c, size, col):
+    x,y,z = c
+    w,d,h = size
+    hull([(y+d*sin(a), z, w*cos(a), h*cos(a)) for a in
+          (-1.55+3.1*i/12 for i in range(13))], col, 20, 1, x)
+
+
+def bake(name):
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.object.delete(use_global=False)
+    low = 10.
+    for label, solids in parts.items():
+        bm = bmesh.new()
+        colors = []
+        for pts,faces,col,smooth,b in solids:
+            vs = [bm.verts.new(v) for v in pts]
+            if col not in colors:
+                colors.append(col)
+            for row in faces:
+                f = bm.faces.new([vs[k] for k in row])
+                f.material_index = colors.index(col)
+                f.smooth = smooth and len(row)<=4
+            if b:
+                edges = {e for v in vs for e in v.link_edges}
+                result = bmesh.ops.bevel(bm,geom=list(edges)+vs,offset=b,segments=3,affect='EDGES')
+                for f in result['faces']:
+                    f.smooth=True
+                    f.material_index=colors.index(col)
+        bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
+        center = Vector((0,0,0))
+        if label == "Stand":
+            center = Vector((0,-.223,.32))
+        if label.startswith("Wheel"):
+            center = Vector([float(k) for k in label.split("_")[1:]])
+        for v in bm.verts:
+            low = min(low, v.co.z)
+            v.co -= center
+        mesh = bpy.data.meshes.new(label)
+        bm.to_mesh(mesh)
+        bm.free()
+        for c in colors:
+            mesh.materials.append(material(c))
+        obj = bpy.data.objects.new(label,mesh)
+        bpy.context.collection.objects.link(obj)
+        obj.location = center
+    assert abs(low)<.006, (name,low)
+    bpy.ops.export_scene.gltf(filepath=str(OUT/(name+".glb")),export_format="GLB",
+                              export_animations=False,export_yup=True,export_cameras=False)
+    parts.clear()
+
+
+def wheel(y,r,w,spokes,car=False,x=0):
+    global group
+    group = f"Wheel_{x}_{y}_{r}"
+    t = .092 if car else min(.064,w*.84)
+    rim = r-1.68*t
+    arc(x,y,r,r-t,t,tyre,n=48,width=w/t)
+    arc(x,y,r,rim,.017,silver,n=40,width=w/.018)
+    for s in (-1,1):
+        arc(x+s*w*.88,y,r,r-t,.004,"36393f",n=40)
+    def disc(radius,half,color):
+        tube((x-half,y,r),(x+half,y,r),radius,color,32)
+    disc(rim*.82,w*.24,steel)
+    disc(rim*.33,w*1.05,silver)
+    for i in range(spokes):
+        a = i*tau/spokes
+        for s in (-1,1):
+            tube((x+s*w*.82,y,r),(x+s*w*.68,y+rim*cos(a),r+rim*sin(a)),
+                 .017 if spokes<=10 else .0035, silver if spokes>10 or car else black,8)
+            if car:
+                tube((x+s*w,y+.036*cos(a),r+.036*sin(a)),
+                     (x+s*w*1.14,y+.036*cos(a),r+.036*sin(a)),.009,black,6)
+    group="body"
+
+
+def bike(kind,paint):
+    cruiser = kind=="cruiser"
+    electric = kind=="listrik"
+    classic = kind=="klasik"
+    step = classic or kind=="bebek"
+    scooter = not step and not cruiser
+    wb = .80 if cruiser else .615 if step else .645
+    r = .345 if cruiser else .298 if step else .255
+    w = .092 if cruiser else .049 if step else .064
+    chrome = silver if classic or cruiser else steel
+    for s in (-1,1):
+        y=s*wb
+        wheel(y,r,w,24 if classic or cruiser else 6)
+        arc(0,y,r,r+.054,.023,paint if s==1 else black,.26,2.78,22,4.1 if cruiser else 3.35)
+        for side in (-1,1):
+            x=side*(w+.029)
+            tube((x,y,r),(x,.385,.965) if s==1 else (x,.07,.33),.026,chrome)
+            if s==1:
+                tube((x,y,r),(x,(wb+.385)/2,(r+.965)/2),.032,steel)
+            else:
+                tube((x,y,r),(x,-.50,.676),.029,silver)
+                for i in range(7):
+                    f=.32+i*.065
+                    oval((x,y+(.50*-1-y)*f,r+(.676-r)*f),(.036,.036,.012),black)
+    # Frame, saddle, grips and rear-view mirrors
+    tube((0,-.66,.64),(0,.20,.31),.061,black)
+    tube((0,.20,.31),(0,.398,.93),.059,steel)
+    hull([(-wb-.14,.72,.032,.018),(-wb,.75,.148,.058),(-.39,.74,.158,.064),
+          (-.18,.70,.134,.054),(-.08,.70,.083,.034)],"603a2d" if electric else "202024")
+    for side in (-1,1):
+        tube((0,.39,.95),(side*.29,.33,1.06),.017,chrome)
+        tube((side*.246,.34,1.054),(side*.377,.309,1.053),.024,black)
+        tube((side*.236,.34,1.056),(side*.332,.39,1.245),.008,chrome)
+        oval((side*.341,.385,1.245),(.069,.022,.042),black)
+        oval((side*.341,.375,1.245),(.06,.018,.033),silver)
+        tube((0,.018,.279),(side*.245,.018,.279),.024,black)
+        oval((side*.132,.495,.895),(.03,.042,.024),amber)
+        oval((side*.122,-wb-.135,.61),(.029,.044,.026),amber)
+    if cruiser:
+        hull([(-.85,.64,.09,.02),(-.62,.65,.168,.063),(-.18,.61,.115,.05)],paint)
+        hull([(-.137,.705,.055,.062),(.06,.756,.171,.131),(.245,.789,.178,.155),(.366,.778,.051,.061)],paint)
+        for s in (-1,1):
+            for i in range(9):
+                f=i/9
+                box((0,.065+s*(.056+.076*f),.382+.199*f),(.32,.126,.019),chrome if i%2 else black,.006,(s*-.35,0,0))
+            tube((s*.13,.02,.36),(s*.19,.02,.36),.117,chrome,28)
+            tube((s*.188,.14,.49),(s*.19,.02,.22),.032,silver)
+            tube((s*.19,.02,.22),(s*.19,-.85,.246),.039,silver)
+        tube((0,.42,.904),(0,.57,.904),.111,black,32)
+        tube((0,.56,.904),(0,.581,.904),.096,lamp,32)
+    else:
+        hull([(-wb-.16,.63,.05,.044),(-wb,.638,.159,.078),(-.35,.564,.179,.125),
+              (-.165,.507,.147,.16),(-.048,.394,.072,.055)],paint)
+        for side in (-1,1):
+            tube((side*.153,-.64,.66),(side*.174,-.284,.586),.013,"ffcd65" if step else silver)
+        if step:
+            tube((0,-.134,.49),(0,.22,.36),.102,paint)
+            hull([(.09,.406,.081,.062),(.269,.556,.159,.229),(.387,.709,.147,.151),(.46,.766,.081,.081)],white if classic else paint)
+            tube((-.17,-.083,.355),(.17,-.083,.355),.115,steel,32)
+            box((0,-.48,.439),(.196,.39,.088),black)
+        else:
+            box((.0,.053,.268),(.335,.528,.105),paint,.046)
+            box((.0,.047,.316),(.286,.469,.026),black)
+            hull([(.14,.359,.135,.084),(.225,.498,.186,.225),(.364,.658,.213,.235),(.49,.8,.139,.086)],paint)
+            box((-.085,-.446,.307),(.144,.47,.195),black,.064)
+            if electric:
+                tube((-.088,-wb,r),(.088,-wb,r),.13,steel,32)
+                arc(.09,-wb,r,.106,.007,"49efdb")
+        oval((0,.394,.999),(.189,.119,.092),paint)
+        if electric:
+            tube((0,.438,1),(0,.526,1),.092,chrome,32)
+            tube((0,.516,1),(0,.537,1),.08,lamp,32)
+        else:
+            box((0,.491,.999),(.22,.068,.105),lamp,.032)
+        if not electric:
+            tube((.142,.018,.293),(.169,-.39,.19),.022,chrome)
+            tube((.169,-.337,.209),(.169,-.778,.327),.058,black,20)
+            tube((.176,-.38,.24),(.176,-.732,.341),.048,chrome,20)
+            tube((.169,-.771,.326),(.169,-.795,.332),.034,steel)
+    box((0,-wb-.151,.651),(.17,.042,.068),brake)
+    box((0,-wb-.154,.539),(.218,.02,.097),black,.007,(.18,0,0))
+    for i in range(-3,4):
+        box((i*.023,-wb-.168,.546),(.012,.005,.036),white,.001)
+    # Underbody centre stand. Animated independently by the runtime.
+    global group
+    group="Stand"
+    for side in (-1,1):
+        tube((side*.116,-.223,.32),(side*.15,-.285,.013),.014,steel)
+        tube((side*.15,-.307,.014),(side*.15,-.236,.014),.014,black)
+    group="body"
+    if not cruiser:
+        box((0,.515,.81),(.225,.019,.087),black,.008,(-.17,0,0))
+        for i in range(-3,4):
+            box((.025*i,.527,.81),(.011,.004,.041),white,.001)
+        for s in (-1,1):
+            tube((s*.132,.47,.895),(s*.132,.517,.895),.029,amber)
+            tube((s*.142,.286,.70),(s*.11,.18,.445),.012,silver if classic else steel)
+    bake(kind)
+
+
+for model,col in [('klasik','672538'),('cruiser','272531'),('bebek','2260aa'),
+                  ('matic','c7312a'),('listrik','45b8ab')]:
+    bike(model,col)
+
+
+def van(medical):
+    paint = "f6f4ed" if medical else "1389ab"
+    trim = "cd3e36" if medical else "ffc93f"
+    top = 2.25 if medical else 1.96
+    for x in [-.78,.78]:
+        for y in [-1.32,1.32]:
+            wheel(y,.316,.112,8,True,x)
+    # Recess the sill between the axles, leave wheel arches clear
+    box((0,0,.44),(1.32,3.91,.29),black,.091)
+    box((0,0,.88),(1.79,4.27,.526),paint,.104)
+    for y,l in [(0,1.965),(-1.891,.454),(1.891,.454)]:
+        box((0,y,.502),(1.78,l,.301),paint,.057)
+    box((0,-.23,(1.02+top)/2),(1.746,3.715,top-1.02),paint,.118)
+    box((0,-.22,top-.04),(1.74,3.69,.137),white if not medical else paint,.064)
+    # Sloping windscreen, gasket and bonnet
+    hull([(1.21,1.435,.83,.386),(1.53,1.443,.857,.389),
+          (1.98,1.102,.852,.112),(2.094,1.041,.771,.046)],black,24,.18)
+    angle=.607
+    box((0,1.808,1.484),(1.577,.054,.79),glass,.023,(angle,0,0))
+    box((0,1.92,1.099),(1.72,.465,.126),paint,.049)
+    for x in (-.43,.23):
+        tube((x,2.018,1.242),(x+.29,1.923,1.362),.012,black)
+    for side in [-1,1]:
+        for y in (-1.32,1.32):
+            arc(side*.866,y,.316,.346,.026,black,.04,3.10,24)
+        for y,w in [(-1.392,1.077),(-.187,1.163),(1.018,1.035)]:
+            if not medical or y>0:
+                box((side*.871,y,1.47),(.041,w,.719),black)
+                box((side*.894,y,1.47),(.017,w-.084,.635),glass)
+                box((side*.907,y,1.47),(.011,.039,.652),black)
+            box((side*.902,y+w*.5+.027,.866),(.012,.018,.435),steel)
+            box((side*.907,y-.29,1.019),(.029,.173,.044),black)
+        box((side*.896,0,.816),(.021,4.117,.162),trim)
+        box((side*.898,0,.696),(.02,4.105,.035),white)
+        if medical:
+            box((side*.881,-.52,1.492),(.044,.621,.166),trim)
+            box((side*.881,-.52,1.492),(.042,.17,.629),trim)
+        else:
+            # Angkot side sliding door tracks and passenger step
+            box((side*.909,-.155,.343),(.162,1.06,.064),black)
+            box((side*.906,-.78,1.045),(.022,1.26,.028),steel)
+        tube((side*.81,1.429,1.31),(side*1.015,1.514,1.444),.025,black)
+        box((side*1.02,1.521,1.50),(.166,.137,.245),black,.051)
+        box((side*1.02,1.456,1.5),(.133,.024,.194),silver)
+        box((side*.658,2.125,.884),(.371,.056,.168),lamp)
+        box((side*.808,2.147,.89),(.059,.039,.147),amber)
+        box((side*.752,-2.122,.805),(.146,.064,.348),brake)
+        box((side*.752,-2.159,.868),(.135,.018,.072),amber)
+    box((0,-2.099,1.478),(1.49,.063,.748),black,.031)
+    box((0,-2.133,1.478),(1.412,.024,.665),glass)
+    for y in (-2.13,2.13):
+        box((0,y,.484),(1.823,.186,.193),black,.067)
+        box((0,y*1.049,.492),(.436,.021,.121),trim if not medical else white)
+    box((0,2.138,.864),(.931,.052,.327),black)
+    for i in range(4):
+        box((0,2.172,.76+i*.069),(.865,.024,.018),silver)
+    if medical:
+        box((0,1.02,top+.072),(1.25,.323,.084),black)
+        for s,col in [(-1,brake),(1,"285fee")]:
+            box((s*.304,1.02,top+.156),(.596,.28,.117),col,.049)
+    else:
+        box((0,1.219,top+.118),(.80,.30,.211),white,.071)
+        box((0,1.374,top+.12),(.68,.02,.119),trim)
+    tube((.61,-1.71,.25),(.61,-2.18,.235),.036,steel,18)
+    bake("ambulans" if medical else "angkot")
+
+
+van(False)
+van(True)
+
+
+def roof(w,d,h,peak):
+    a,b=w/2,d/2
+    ridge=max(.17,a-b*.72)
+    p=[(-a,-b,h),(a,-b,h),(a,b,h),(-a,b,h),(-ridge,0,h+peak),(ridge,0,h+peak)]
+    shape(p,[(0,1,5,4),(1,2,5),(2,3,4,5),(3,0,4),(0,3,2,1)],"a4492f")
+    for i in range(4):
+        tube(p[i],p[4 if i in (0,3) else 5],.078,"cf7545")
+        tube(p[i],p[(i+1)%4],.072,"763723")
+    tube(p[4],p[5],.094,"df8053")
+    for i in range(1,10):
+        t=i/10
+        for s in (-1,1):
+            x=a+(ridge-a)*t
+            z=h+peak*t
+            tube((-x,s*b*(1-t),z),(x,s*b*(1-t),z),.032,"bc5536",7)
+            tube((s*a*(1-t)+s*ridge*t,-b*(1-t),z),(s*a*(1-t)+s*ridge*t,b*(1-t),z),.032,"b05238",7)
+    box((0,0,h-.114),(w-.04,d-.04,.174),white,.04)
+
+
+def window(x,y,z,w,h,frame):
+    box((x,y,z),(w,.133,h),frame)
+    box((x,y-.073,z),(w-.132,.062,h-.154),"385460")
+    box((x,y-.114,z),(.047,.052,h-.02),frame)
+    box((x,y-.114,z+h*.195),(w,.051,.05),frame)
+    box((x,y-.072,z-h*.51),(w+.162,.225,.086),white)
+
+
+def house(shop, tone, name):
+    # Shop fronts and houses face -Y (+Z in Bevy).
+    w = 5.86 if shop else 6.78
+    d = 7.8 if shop else 5.8
+    h = 6.95 if shop else 3.34
+    y = -d/2
+    box((0,0,h/2),(w,d,h),tone,.054)
+    box((0,0,.18),(w+.08,d+.086,.36),"7b7d74",.025)
+    for i in [-1,1]:
+        for j in (-1,1):
+            box((i*(w*.5-.132),j*(d*.5-.111),h/2),(.32,.308,h),white,.032)
+        for z in ([1.66,5.113] if shop else [1.52]):
+            for dy in [-1.55,1.55]:
+                box((i*(w/2+.018),dy,z),(.062,1.418,1.52),wood)
+                box((i*(w/2+.056),dy,z),(.023,1.27,1.38),glass)
+                box((i*(w/2+.071),dy,z),(.041,.067,1.43),wood)
+    if shop:
+        box((0,y-.128,1.387),(.065,.23,2.75),black)
+        for s in (-1,1):
+            tube((s*.107,y-.194,1.06),(s*.107,y-.194,1.545),.017,silver)
+        for x in [-1.886,-.672,.672,1.886]:
+            window(x,y,1.50,1.21,2.74,black)
+        for i in range(-6,7):
+            box((.39*i,y-.069,2.944),(.269,.101,.131),"695849")
+        box((0,y-.072,3.615),(5.40,.15,1.058),"fdf0ce")
+        for x in (-1.58,0,1.58):
+            window(x,y,5.25,1.39,1.934,wood)
+        box((0,y-.423,4.186),(5.957,.979,.176),white)
+        box((0,y-.856,5.188),(5.727,.101,.076),black)
+        for i in range(-14,15):
+            box((i*.20,y-.856,4.716),(.023,.03,.924),steel,.003)
+        box((0,y-.293,6.601),(6.04,.812,.236),white)
+        for i in (-1,1):
+            for x in (2.477,2.591):
+                box((i*x,y-.13,5.341),(.065,.206,2.16),wood)
+        roof(6.5,8.76,h+.181,1.17)
+    else:
+        for x in (-1.857,1.857):
+            window(x,y,1.54,1.72,1.558,wood)
+            for z in (2.51,2.646,2.782):
+                box((x,y-.069,z),(1.55,.07,.064),wood)
+        box((0,y-.046,1.257),(1.42,.118,2.494),"4e322a")
+        for s in [-1,1]:
+            box((s*.319,y-.124,1.314),(.594,.095,2.29),tan)
+            box((s*.319,y-.196,1.776),(.439,.055,.894),glass)
+            box((s*.319,y-.196,.702),(.449,.049,.784),wood)
+            tube((s*.084,y-.248,1.036),(s*.084,y-.248,1.357),.022,silver)
+        box((0,y-.322,.073),(2.20,.59,.146),"d9d0bd")
+        for x in [-3,3]:
+            box((x,y-.576,1.537),(.213,.203,3.074),white)
+            box((x,y-.576,.368),(.305,.294,.736),"635951")
+        box((0,y-.323,3.003),(6.634,.905,.162),wood)
+        box((-1.35,y-.873,2.754),(2.18,.095,.935),wood,.032)
+        roof(7.624,7.42,3.464,1.792)
+    bake(name)
+
+
+house(False,"f3dbad","rumah")
+house(False,"9bc8b7","rumah_hijau")
+for i,wall in enumerate(["f2c878","9bc7bc","df9874","edeade"]):
+    house(True,wall,"ruko"+str(i))
+
+# Food stall with counter, glass display, crockery and timber structure
+box((0,.28,1.25),(4.32,2.32,2.5),"d2ae72")
+for x in (-2.06,2.06):
+    box((x,-1.406,1.37),(.124,.14,2.74),wood)
+box((0,-1.232,.501),(4.182,.712,1.002),"147276")
+for i in range(-10,11):
+    box((i*.188,-1.6,.503),(.144,.04,.853),"238680")
+box((0,-1.273,1.031),(4.34,.832,.092),wood)
+box((-.953,-1.27,1.442),(1.319,.584,.763),silver)
+for x in (.133,.579,1.026,1.47):
+    tube((x,-1.29,1.069),(x,-1.29,1.428),.132,tan if x<1 else "d58036",20)
+    tube((x,-1.29,1.428),(x,-1.29,1.462),.142,white,20)
+for i in range(4):
+    box((0,-.91,1.6+i*.197),(3.95,.083,.097),wood)
+box((0,-1.514,2.871),(3.689,.137,.834),wood)
+roof(4.922,3.33,2.729,1.018)
+bake("warung")
+
+
+def rider(jacket,helmet,name):
+    # Left boot on the ground while manoeuvring. Right boot rests on a footpeg.
+    jeans="29394c"
+    oval((0,-.27,.849),(.17,.15,.105),jeans)
+    for side in [-1,1]:
+        thigh=(side*.112,-.256,.863)
+        knee=(side*.22,.013,.497) if side<0 else (side*.219,.114,.658)
+        foot=(side*.281,-.11,.093) if side<0 else (side*.215,-.062,.373)
+        tube(thigh,knee,.092,jeans,18,.073)
+        oval(knee,(.073,.074,.078),jeans)
+        tube(knee,foot,.071,jeans,18,.048)
+        x,y,z=foot
+        box((x,y+.043,z-.034),(.114,.231,.106),black,.046)
+        box((x,y+.043,z-.08),(.116,.240,.026),"645e54",.012)
+    skin([[(w*cos(i*tau/24),y+d*sin(i*tau/24),z) for i in range(24)]
+          for y,z,w,d in [(-.26,.865,.156,.134),(-.26,.92,.165,.147),(-.24,1.08,.152,.139),
+                          (-.19,1.276,.193,.133),(-.176,1.36,.187,.105),(-.163,1.40,.084,.072)]],jacket)
+    tube((0,-.17,1.37),(0,-.136,1.481),.082,black,18)
+    for s in (-1,1):
+        shoulder=(s*.17,-.176,1.29)
+        elbow=(s*.274,.001,1.065)
+        hand=(s*.308,.307,1.064)
+        oval(shoulder,(.081,.089,.096),jacket)
+        tube(shoulder,elbow,.079,jacket,20,.059)
+        oval(elbow,(.061,.063,.063),jacket)
+        tube(elbow,hand,.061,jacket,20,.046)
+        tube((s*.297,.225,1.064),(s*.302,.264,1.064),.051,black)
+        oval(hand,(.048,.064,.041),"52392a")
+    oval((0,-.127,1.547),(.154,.18,.174),helmet)
+    oval((0,-.05,1.535),(.149,.13,.116),"202b33")
+    oval((0,-.042,1.587),(.147,.124,.071),"405968")
+    oval((0,-.055,1.628),(.153,.16,.024),black)
+    for s in (-1,1):
+        tube((s*.134,-.111,1.538),(s*.159,-.111,1.538),.032,steel,20)
+    box((0,-.367,1.195),(.302,.148,.353),black,.065,(-.185,0,0))
+    box((0,-.45,1.191),(.244,.055,.149),jeans,.022,(-.185,0,0))
+    bake(name)
+
+rider("157758","29303a","rider0")
+rider("315783","fae4bb","rider1")
+rider("74372f","eec053","rider2")
+
+# Rounded clumps with different leaf tones, secondary branches and a tapered trunk.
+def crown(x,y,z,r,seed):
+    for j in range(9):
+        a=j*2.40+seed
+        offset=r*.32*math.sqrt(j)
+        oval((x+cos(a)*offset,y+sin(a)*offset,z+r*(.52-.11*j)),
+             (r*.62,r*.59,r*.49),["689449","699944","54843c","497a3d","386b37"][j//2])
+tube((0,0,.009),(.12,0,2.37),.174,wood,18,.089)
+for i in range(5):
+    a=i*2.399
+    end=(cos(a)*1.24,sin(a)*1.24,2.52+.14*i)
+    tube((.084,0,1.23+.14*i),end,.083,wood,12,.035)
+    crown(*end,.89,i)
+crown(0,0,3.70,1.16,2)
+bake("beringin")
+crown(0,0,.517,.61,3)
+tube((0,0,0),(0,0,.4),.042,wood)
+bake("semak")
+for i in range(15):
+    tube((.27*(i/15)**2,0,.343*i),(.27*((i+1)/15)**2,0,.343*(i+1)),.152-i*.003,"836349",12,.138-i*.003)
+for i in range(13):
+    a=i*2.4
+    dx,dy=cos(a),sin(a)
+    span=2.15-i*.09
+    def leaf(t,k):
+        w=.25*math.sin(t*pi)**.63*k
+        return (.27+dx*t*span-dy*w,dy*t*span+dx*w,5.12+t*(1.45+i*.14)-t*t*2.37-abs(w)*.48)
+    pts=[leaf(j/15,k) for j in range(16) for k in (-1,0,1)]
+    faces=[(n,n+1,n+4,n+3) for n in range(45) if n%3!=2]
+    shape(pts,faces,["386831","52873a","79a645"][i//5],True)
+    for j in range(5):
+        tube(leaf(j/5,0),leaf((j+1)/5,0),.022,"7f9237",6)
+for s in (-1,1):
+    oval((.26+s*.125,.031,4.918),(.135,.131,.159),"829137")
+bake("kelapa")
+

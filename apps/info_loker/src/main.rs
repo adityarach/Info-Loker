@@ -2,6 +2,9 @@
 
 mod anims;
 mod district;
+mod effects;
+mod motion;
+mod neighbourhood;
 mod sfx;
 mod state;
 mod textures;
@@ -33,57 +36,109 @@ fn resolve_assets_dir() -> String {
     "assets".to_string()
 }
 
+fn save_on_close(
+    mut close: MessageReader<bevy::window::WindowCloseRequested>,
+    mut session: ResMut<GameSession>,
+) {
+    if close.read().next().is_some()
+        && matches!(
+            session.phase,
+            state::GamePhase::Playing
+                | state::GamePhase::Pause
+                | state::GamePhase::Board
+                | state::GamePhase::Phone
+                | state::GamePhase::Map
+                | state::GamePhase::Help
+                | state::GamePhase::Event
+        )
+    {
+        session.persist_save();
+    }
+}
+
+// Uji visual satu frame dari kamera game tanpa merekam desktop.
+fn capture_debug_frame(
+    mut commands: Commands,
+    mut frame: Local<u32>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
+    *frame += 1;
+    // Beri waktu untuk pemuatan glTF dan kompilasi shader karakter.
+    if *frame == 240 {
+        let path = std::env::var_os("INFO_LOKER_CAPTURE").expect("lokasi screenshot");
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(PathBuf::from(path)))
+            .observe(
+                |_: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
+                    exit.write(AppExit::Success);
+                },
+            );
+    } else if *frame > 480 {
+        exit.write(AppExit::error());
+    }
+}
+
 fn main() {
     let mut session = GameSession::init();
     session.apply_debug_env();
 
-    App::new()
-        .add_plugins((
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "INFO LOKER: Kota Gemah Ripah".into(),
-                        resolution: (1280, 720).into(),
-                        focused: true,
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(AssetPlugin {
-                    file_path: resolve_assets_dir(),
+    let mut app = App::new();
+    if session.debug_mode && std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
+        app.add_systems(Update, capture_debug_frame);
+    }
+    app.add_plugins((
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "INFO LOKER: Kota Gemah Ripah".into(),
+                    resolution: (1280, 720).into(),
+                    focused: true,
                     ..default()
                 }),
-            FrameTimeDiagnosticsPlugin::default(),
-        ))
-        .insert_resource(ClearColor(Color::srgb(0.68, 0.82, 0.94)))
-        .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(1.0, 0.96, 0.88),
-            brightness: 760.0,
-            ..default()
-        })
-        .insert_resource(session)
-        .add_systems(
-            Startup,
-            (world_view::setup_world, ui::setup_ui, sfx::setup_sfx),
+                ..default()
+            })
+            .set(AssetPlugin {
+                file_path: resolve_assets_dir(),
+                ..default()
+            }),
+        FrameTimeDiagnosticsPlugin::default(),
+    ))
+    .insert_resource(ClearColor(Color::srgb(0.68, 0.82, 0.94)))
+    .insert_resource(GlobalAmbientLight {
+        color: Color::srgb(1.0, 0.96, 0.88),
+        brightness: 760.0,
+        ..default()
+    })
+    .insert_resource(session)
+    .init_resource::<motion::Contacts>()
+    .add_systems(
+        Startup,
+        (world_view::setup_world, ui::setup_ui, sfx::setup_sfx),
+    )
+    .add_systems(
+        Update,
+        (
+            anims::link_char_anim_players,
+            ui::handle_game_input,
+            motion::collect_contacts,
+            world_view::sync_cursor_grab,
+            world_view::move_player_angkot_and_camera,
+            world_view::update_world_life,
+            effects::update,
+            anims::update_char_animations,
+            world_view::update_daylight,
+            ui::update_minimap_dots,
+            ui::update_park_bubbles,
+            ui::update_hud,
+            ui::rebuild_modal_ui,
+            ui::update_board_selection_ui,
+            ui::animate_board_flyers,
+            sfx::flush_sfx,
+            save_on_close,
         )
-        .add_systems(
-            Update,
-            (
-                anims::link_char_anim_players,
-                ui::handle_game_input,
-                world_view::sync_cursor_grab,
-                world_view::move_player_angkot_and_camera,
-                world_view::update_world_life,
-                anims::update_char_animations,
-                world_view::update_daylight,
-                ui::update_minimap_dots,
-                ui::update_hud,
-                ui::rebuild_modal_ui,
-                ui::update_board_selection_ui,
-                ui::animate_board_flyers,
-                sfx::flush_sfx,
-            )
-                .chain(),
-        )
-        .run();
+            .chain(),
+    )
+    .run();
 }

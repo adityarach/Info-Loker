@@ -43,14 +43,18 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
-pub fn save_to_json(state: &RunState) -> Result<String, SaveError> {
+pub fn save_envelope(state: &RunState) -> Result<SaveEnvelope, SaveError> {
     let payload = serde_json::to_vec(state).map_err(|e| SaveError::Serialization(e.to_string()))?;
-    let env = SaveEnvelope {
+    Ok(SaveEnvelope {
         schema_version: CURRENT_SCHEMA_VERSION,
         checksum: fnv1a(&payload),
         state: state.clone(),
-    };
-    serde_json::to_string_pretty(&env).map_err(|e| SaveError::Serialization(e.to_string()))
+    })
+}
+
+pub fn save_to_json(state: &RunState) -> Result<String, SaveError> {
+    serde_json::to_string_pretty(&save_envelope(state)?)
+        .map_err(|e| SaveError::Serialization(e.to_string()))
 }
 
 pub fn load_from_json(raw: &str) -> Result<RunState, SaveError> {

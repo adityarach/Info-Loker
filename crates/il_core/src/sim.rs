@@ -193,15 +193,7 @@ impl<'a> Sim<'a> {
         if self.rng.chance(0.28) {
             state.gain_skill(main_skill, 1);
         }
-        // Kerja harian di kota juga perlahan mengasah skill pendukung (teknis/ilmu/dagang) saat naik tier
-        if job_tier >= 2 && self.rng.chance(0.08) {
-            state.gain_skill(Skill::Teknis, 1);
-            state.gain_skill(Skill::Ngomong, 1);
-        }
-        if job_tier >= 3 && self.rng.chance(0.06) {
-            state.gain_skill(Skill::Ilmu, 1);
-            state.gain_skill(Skill::Dagang, 1);
-        }
+        self.train_support_skills(state, job_tier);
         if self.rng.chance(0.10) {
             state.stats.add(StatKey::Relasi, 1);
         }
@@ -419,9 +411,20 @@ impl<'a> Sim<'a> {
         state.uang += actual_wage;
 
         if worked {
-            state.stats.add(StatKey::Energi, -((energy_cost as f32 * frac.min(1.0)) as i32));
+            state.stats.add(
+                StatKey::Energi,
+                -((energy_cost as f32 * frac.min(1.0)) as i32),
+            );
             if self.rng.chance(0.45) {
                 state.gain_skill(main_skill, 1);
+            }
+            self.train_support_skills(state, job_tier);
+            // Jalur angkot memerlukan Nyetir dan jalur rental memerlukan Dagang.
+            if state.job_id == "kenek_angkot" && self.rng.chance(0.45) {
+                state.gain_skill(Skill::Nyetir, 1);
+            }
+            if state.job_id == "supir_travel" && self.rng.chance(0.20) {
+                state.gain_skill(Skill::Dagang, 1);
             }
             if self.rng.chance(0.20) {
                 state.stats.add(StatKey::Relasi, 1);
@@ -577,6 +580,18 @@ impl<'a> Sim<'a> {
         }
     }
 
+    fn train_support_skills(&mut self, state: &mut RunState, job_tier: u8) {
+        // Kerja harian di kota juga perlahan mengasah skill pendukung (teknis/ilmu/dagang) saat naik tier
+        if job_tier >= 2 && self.rng.chance(0.08) {
+            state.gain_skill(Skill::Teknis, 1);
+            state.gain_skill(Skill::Ngomong, 1);
+        }
+        if job_tier >= 3 && self.rng.chance(0.06) {
+            state.gain_skill(Skill::Ilmu, 1);
+            state.gain_skill(Skill::Dagang, 1);
+        }
+    }
+
     fn try_promote(&mut self, state: &mut RunState) -> Option<String> {
         let job = self.content.job(&state.job_id)?;
         for p in &job.leads_to {
@@ -603,6 +618,12 @@ impl<'a> Sim<'a> {
             }
         }
         None
+    }
+
+    /// Gunakan syarat dan bobot event yang sama untuk permainan interaktif.
+    pub fn pick_random_event(&mut self, state: &RunState) -> Option<&Event> {
+        let idx = self.pick_random_event_idx(state)?;
+        self.content.events().get(idx)
     }
 
     fn pick_random_event_idx(&mut self, state: &RunState) -> Option<usize> {
@@ -764,6 +785,23 @@ mod tests {
     }
 
     #[test]
+    fn interactive_events_require_eligible_day_flags_and_positive_weight() {
+        let mut content = minimal_content();
+        let event = &mut content.data.events[0];
+        event.when.min_day = Some(5);
+        event.when.flag_required = Some("izin".into());
+        let mut sim = Sim::new(&content, 77);
+        let mut state = sim.start_run("b0");
+        assert!(sim.pick_random_event(&state).is_none());
+        state.day = 5;
+        assert!(sim.pick_random_event(&state).is_none());
+        state.add_flag("izin", 1);
+        assert_eq!(sim.pick_random_event(&state).unwrap().id, "e0");
+        content.data.events[0].weight = 0;
+        assert!(Sim::new(&content, 77).pick_random_event(&state).is_none());
+    }
+
+    #[test]
     fn interactive_day_pays_zero_when_no_work() {
         let c = minimal_content();
         let mut sim = Sim::new(&c, 42);
@@ -784,7 +822,13 @@ mod tests {
         let report = sim.step_day_interactive(&mut state, 0.5);
         assert!(report.wage_earned > 40_000 && report.wage_earned < 70_000);
         assert!(report.event_triggered.is_none());
-        assert_eq!(state.utang, 0, "interactive mode must never auto-take pinjol");
-        assert!(state.history.is_empty(), "interactive mode must never auto-pick choices");
+        assert_eq!(
+            state.utang, 0,
+            "interactive mode must never auto-take pinjol"
+        );
+        assert!(
+            state.history.is_empty(),
+            "interactive mode must never auto-pick choices"
+        );
     }
 }

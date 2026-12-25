@@ -1,12 +1,14 @@
 # Launcher lokal INFO LOKER (Windows)
 # Menjalankan binary hasil build di apps/info_loker/target/debug/info_loker.exe
-# atau mem-build otomatis jika belum ada (memerlukan WinLibs MinGW-w64 atau MSVC).
+# Cargo memeriksa perubahan sumber sebelum menjalankan build lokal.
+
+param([switch]$BuildOnly)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $exe = Join-Path $root "apps\info_loker\target\debug\info_loker.exe"
 
-if (-not (Test-Path $exe)) {
+if ((Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $root "apps\info_loker\Cargo.toml"))) {
     $winlibs = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Directory -Filter "BrechtSanders.WinLibs*" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($winlibs) {
         $dlltool = Get-ChildItem $winlibs.FullName -Recurse -Filter "dlltool.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -16,11 +18,17 @@ if (-not (Test-Path $exe)) {
     }
     Write-Host "Building INFO LOKER..."
     Push-Location (Join-Path $root "apps\info_loker")
-    cargo build --offline
-    $code = $LASTEXITCODE
-    Pop-Location
-    if ($code -ne 0) { exit $code }
+    try {
+        cargo build --locked
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } finally {
+        Pop-Location
+    }
+} elseif ($BuildOnly -or -not (Test-Path $exe)) {
+    throw "Cargo dan source game diperlukan untuk build INFO LOKER."
 }
+
+if ($BuildOnly) { return }
 
 Write-Host "Launching INFO LOKER..."
 Push-Location $root

@@ -18,7 +18,8 @@ use il_core::loker::{ApplyOutcome, Listing, ScamPattern, apply_listing, generate
 use il_core::sim::Sim;
 use il_core::{Content, Event, Rng, RunState, Skill, StatKey};
 use il_platform::{
-    BukuNasib, LocalFsStorage, WorldSnapshot, load_run, load_world, save_run, save_world,
+    BukuNasib, ChatMsg, LocalFsStorage, SessionProgress, WorldSnapshot, load_run, load_session,
+    save_session,
 };
 
 pub const WORK_START_H: f32 = 7.0;
@@ -35,6 +36,7 @@ pub enum GamePhase {
     #[default]
     Menu,
     Playing,
+    Pause,
     Help,
     Phone,
     Board,
@@ -45,6 +47,14 @@ pub enum GamePhase {
     Ending,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParkQuoteKind {
+    AngryArrive,
+    AngryExit,
+    HappyArrive,
+    HappyExit,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PhoneTab {
     #[default]
@@ -52,14 +62,6 @@ pub enum PhoneTab {
     Inbox,
     Pinjol,
     Toko,
-}
-
-#[derive(Clone, Debug)]
-pub struct ChatMsg {
-    pub sender: String,
-    pub role: String,
-    pub text: String,
-    pub time: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +96,9 @@ pub struct GameSession {
     pub active_event: Option<Event>,
     pub toast: String,
     pub has_saved_run: bool,
+    pub save_slot: u8,
+    pub confirm_overwrite: bool,
+    pub save_failed: bool,
     pub player_pos: Vec2,
     pub player_yaw: f32,
     pub clock_h: f32,
@@ -110,6 +115,7 @@ pub struct GameSession {
     pub angkot_target_stop: usize,
     pub angkot_fuel: f32,
     pub angkot_quote: String,
+    pub reset_parking: bool,
     pub parked_today: u32,
     pub park_complaints: i64,
     pub park_tips: i64,
@@ -139,10 +145,16 @@ pub struct GameSession {
 
 impl GameSession {
     pub fn init() -> Self {
+        Self::with_storage(
+            LocalFsStorage::default_game_dir(),
+            std::env::var("INFO_LOKER_DEBUG").is_ok(),
+        )
+    }
+
+    fn with_storage(storage: LocalFsStorage, debug_mode: bool) -> Self {
         let content = load_vertical_slice().expect("konten vertical slice valid");
-        let storage = LocalFsStorage::default_game_dir();
         let buku_nasib = BukuNasib::load(&storage);
-        let has_saved_run = load_run(&storage, 0).ok().flatten().is_some();
+        let has_saved_run = !matches!(load_run(&storage, 0), Ok(None));
         let seed = current_seed();
         let sim = Sim::new(&content, seed);
         let run = sim.start_run(&content.backgrounds()[0].id);
@@ -163,6 +175,9 @@ impl GameSession {
             active_event: None,
             toast: "Selamat datang di Kota Gemah Ripah! Pilih latar belakangmu.".into(),
             has_saved_run,
+            save_slot: 0,
+            confirm_overwrite: false,
+            save_failed: false,
             player_pos: PLAYER_SPAWN_POS,
             player_yaw: -std::f32::consts::FRAC_PI_2,
             clock_h: WORK_START_H,
@@ -178,6 +193,7 @@ impl GameSession {
             angkot_target_stop: 1,
             angkot_fuel: 100.0,
             angkot_quote: String::new(),
+            reset_parking: true,
             parked_today: 0,
             park_complaints: 0,
             park_tips: 0,
@@ -200,8 +216,19 @@ impl GameSession {
             has_fan: false,
             has_vest: false,
             has_laptop: false,
-            debug_mode: std::env::var("INFO_LOKER_DEBUG").is_ok(),
+            debug_mode,
         }
+    }
+
+    fn reset_session(&mut self) {
+        let fresh = Self::with_storage(self.storage.clone(), self.debug_mode);
+        *self = Self {
+            selected_bg_idx: self.selected_bg_idx,
+            save_slot: self.save_slot,
+            has_saved_run: self.has_saved_run,
+            help_seen: self.help_seen,
+            ..fresh
+        };
     }
 
     pub fn apply_debug_env(&mut self) {
@@ -231,9 +258,39 @@ impl GameSession {
             "map" => self.phase = GamePhase::Map,
             "help" => self.phase = GamePhase::Help,
             "menu" => self.phase = GamePhase::Menu,
-            "parkir" => {
-                self.player_pos = Vec2::new(15.2, 9.6);
-                self.player_yaw = -2.35;
+            "pause" => self.phase = GamePhase::Pause,
+            "phone_broke" => {
+                self.run.uang = 45_000;
+                self.run.utang = 2_500_000;
+                self.phone_tab = PhoneTab::Status;
+                self.phase = GamePhase::Phone;
+            }
+            "phone_sultan" => {
+                self.run.uang = 4_850_000;
+                self.run.utang = 0;
+                self.phone_tab = PhoneTab::Status;
+                self.phase = GamePhase::Phone;
+            }
+            "faces" => {
+                self.board_seen = true;
+                self.player_pos = Vec2::new(-14.9, -7.8);
+                self.player_yaw = std::f32::consts::PI;
+                self.toast = "Warga Kota Gemah Ripah (peci, hijab, helm, wajah berbeda).".into();
+                self.phase = GamePhase::Playing;
+            }
+            "parkir" | "parkir_malam" | "parkir_angry" => {
+                if mode == "parkir_malam" {
+                    self.clock_h = 19.5;
+                }
+                self.board_seen = true;
+                self.reset_parking = false;
+                self.toast = if mode == "parkir_angry" {
+                    "woi tukang parkir pea mana ini??".into()
+                } else {
+                    "Jaga parkiran KOPDUS! Motor & mobil datang acak (batas tunggu 60 dtk).".into()
+                };
+                self.player_pos = Vec2::new(19.5, 9.2);
+                self.player_yaw = std::f32::consts::PI;
                 self.parked_today = 1;
                 self.park_tips = 1_000;
                 self.phase = GamePhase::Playing;
@@ -244,6 +301,7 @@ impl GameSession {
                 self.angkot_fuel = 78.0;
                 self.angkot_stops_today = 1;
                 self.angkot_quote = "\"Kiri di depan papan loker, Bang!\"".into();
+                self.toast = "Antar penumpang ke halte hijau! (+Rp 5.000/halte)".into();
                 self.player_pos = self.angkot_pos;
                 self.phase = GamePhase::Playing;
             }
@@ -251,8 +309,10 @@ impl GameSession {
                 self.run.job_id = "supir_ambulans".into();
                 self.driving_ambulans = true;
                 self.amb_siren = true;
-                self.amb_pos = Vec2::new(26.0, -2.6);
+                self.amb_pos = Vec2::new(8.0, 2.6);
                 self.amb_yaw = std::f32::consts::FRAC_PI_2;
+                self.toast =
+                    "Sirene aktif! Jemput pasien darurat lalu antar ke Klinik Harapan.".into();
                 self.player_pos = self.amb_pos;
                 self.phase = GamePhase::Playing;
             }
@@ -288,7 +348,7 @@ impl GameSession {
             };
             return ObjectiveInfo {
                 title: format!("{label}{}", dist(target)),
-                hint: "[G] Sirene · WASD setir · [F] turun.".into(),
+                hint: "[G] Sirene · [J] Klakson · [N] Lampu · [F] turun.".into(),
                 target_pos: Some(target),
             };
         }
@@ -297,7 +357,7 @@ impl GameSession {
             return ObjectiveInfo {
                 title: format!("Antar penumpang · {stop_name}{}", dist(stop_pos)),
                 hint: format!(
-                    "Penumpang: {} orang · BBM {:.0}% · [F] turun.",
+                    "Penumpang: {} orang · BBM {:.0}% · [J] Klakson · [N] Lampu · [F] turun.",
                     self.angkot_passengers, self.angkot_fuel
                 ),
                 target_pos: Some(stop_pos),
@@ -329,12 +389,18 @@ impl GameSession {
                 hint: "Tekan [F] di dekat angkot biru lalu berhenti di halte hijau.".into(),
                 target_pos: Some(self.angkot_pos),
             }
-        } else if self.run.job_id == "supir_ambulans" && !self.worked_today {
+        } else if self.run.job_id == "supir_ambulans" && self.amb_calls_done == 0 {
             ObjectiveInfo {
-                title: format!("Siaga di Klinik Harapan{}", dist(KLINIK_POS)),
-                hint: "Misi ambulans penuh menyusul; sementara cukup absen shift di depan Klinik."
-                    .into(),
-                target_pos: Some(KLINIK_POS + Vec2::new(0.0, 6.0)),
+                title: format!("Naik Ambulans{}", dist(self.amb_pos)),
+                hint: "Tekan [F] di dekat ambulans. Antar pasien ke Klinik Harapan.".into(),
+                target_pos: Some(self.amb_pos),
+            }
+        } else if self.is_mining_job() && self.tambang_shifts_today == 0 && self.clock_h <= 20.5 {
+            let (target, _) = self.workplace_for(&self.run.job_id);
+            ObjectiveInfo {
+                title: format!("Inspeksi Kantor Tambang{}", dist(target)),
+                hint: "Tekan [E] untuk mulai inspeksi selama 2,5 jam.".into(),
+                target_pos: Some(target),
             }
         } else {
             ObjectiveInfo {
@@ -359,20 +425,20 @@ impl GameSession {
         )
     }
 
+    fn is_mining_job(&self) -> bool {
+        self.content
+            .job(&self.run.job_id)
+            .is_some_and(|j| j.track == "tambang")
+    }
+
     pub fn shift_work_fraction(&self) -> f32 {
         if self.is_parking_job() {
             (self.parked_today as f32 / 3.0).clamp(0.0, 1.33)
         } else if self.is_angkot_job() {
             (self.angkot_stops_today as f32 / 3.0).clamp(0.0, 1.33)
         } else if self.run.job_id == "supir_ambulans" {
-            if self.amb_calls_done > 0 {
-                (self.amb_calls_done as f32).clamp(0.0, 1.33)
-            } else if self.worked_today {
-                1.0
-            } else {
-                0.0
-            }
-        } else if self.tambang_shifts_today > 0 || self.worked_today {
+            (self.amb_calls_done as f32).min(1.33)
+        } else if self.is_mining_job() && self.tambang_shifts_today > 0 {
             1.0
         } else {
             0.0
@@ -380,16 +446,18 @@ impl GameSession {
     }
 
     pub fn open_board(&mut self) {
-        if self.listings.is_empty() {
-            self.refresh_listings();
-        }
         self.board_seen = true;
         self.board_notice.clear();
         self.board_chat_reply.clear();
         self.board_selected = self
             .board_selected
             .min(self.listings.len().saturating_sub(1));
+        if self.listings.is_empty() {
+            self.board_notice =
+                "Brosur habis. Tekan [R] jika masih ada jatah, atau kembali besok.".into();
+        }
         self.phase = GamePhase::Board;
+        self.persist_save();
     }
 
     pub fn listing_recruiter(&self, l: &Listing) -> (&'static str, &'static str) {
@@ -415,8 +483,13 @@ impl GameSession {
         let Some(l) = self.listings.get(self.board_selected).cloned() else {
             return;
         };
-        if !self.chatted_ids.contains(&l.id) {
+        let first_chat = !self.chatted_ids.contains(&l.id);
+        if first_chat {
             self.chatted_ids.push(l.id);
+            if let Some(pattern) = l.scam {
+                self.listings[self.board_selected].visible_hint =
+                    Some(pattern.red_flag_hint().into());
+            }
         }
         let (comp, rec) = self.listing_recruiter(&l);
         let reply = match l.scam {
@@ -458,6 +531,9 @@ impl GameSession {
         };
         self.board_chat_reply = reply.clone();
         self.board_notice = "Balasan perekrut diterima! Cek tanda bahaya sebelum melamar.".into();
+        if !first_chat {
+            return;
+        }
         self.inbox.insert(
             0,
             ChatMsg {
@@ -467,6 +543,8 @@ impl GameSession {
                 time: self.clock_text().replace(':', "."),
             },
         );
+        self.inbox.truncate(4);
+        self.persist_save();
     }
 
     pub fn check_address_selected_listing(&mut self) {
@@ -474,8 +552,21 @@ impl GameSession {
             return;
         };
         if !self.checked_addr_ids.contains(&l.id) {
+            if self.clock_h + 1.0 / 3.0 >= 24.0 {
+                self.board_chat_reply.clear();
+                self.board_notice = "Sudah terlalu malam untuk cek lokasi.".into();
+                return;
+            }
             self.checked_addr_ids.push(l.id);
-            self.clock_h = (self.clock_h + 0.33).min(23.5);
+            if l.scam.is_some() {
+                self.listings[self.board_selected]
+                    .visible_hint
+                    .get_or_insert_with(|| {
+                        "Alamat kantor tidak bisa diverifikasi warga sekitar.".into()
+                    });
+            }
+            self.clock_h += 1.0 / 3.0;
+            self.persist_save();
         }
         let (comp, _) = self.listing_recruiter(&l);
         let msg = if l.scam.is_some() {
@@ -492,24 +583,25 @@ impl GameSession {
         let Some(l) = self.listings.get(self.board_selected).cloned() else {
             return false;
         };
+        self.board_chat_reply.clear();
         self.listings.remove(self.board_selected);
         self.board_selected = self
             .board_selected
             .min(self.listings.len().saturating_sub(1));
-        if l.scam.is_some() {
+        let valid = l.scam.is_some();
+        if valid {
             self.run.uang += 25_000;
             self.run.gain_skill(Skill::Jeli, 4);
             self.run.stats.add(StatKey::NamaBaik, 4);
             self.board_notice =
                 "Laporan valid! Loker palsu dicabut (+Rp 25.000, +4 Jeli, +Nama Baik)!".into();
-            self.toast = self.board_notice.clone();
-            true
         } else {
             self.run.stats.add(StatKey::NamaBaik, -3);
             self.board_notice = "Itu lowongan asli! Hati-hati salah lapor (-3 Nama Baik).".into();
-            self.toast = self.board_notice.clone();
-            false
         }
+        self.toast = self.board_notice.clone();
+        self.persist_save();
+        valid
     }
 
     pub fn buy_warung_meal(&mut self, fancy: bool) -> bool {
@@ -579,11 +671,13 @@ impl GameSession {
         true
     }
 
+    #[cfg(test)]
     pub fn record_parking_complaint(&mut self) {
         self.park_complaints += 5_000;
-        self.run.uang = (self.run.uang - 5_000).max(0);
+        self.run.uang = self.run.uang.saturating_sub(5_000);
         self.run.stats.add(StatKey::NamaBaik, -2);
         self.toast = "Pelanggan kesal menunggu lama! Komplain -Rp 5.000.".into();
+        self.persist_save();
     }
 
     pub fn complete_ambulans_delivery(&mut self) {
@@ -597,19 +691,45 @@ impl GameSession {
         self.persist_save();
     }
 
-    pub fn do_tambang_shift(&mut self) {
+    pub fn do_tambang_shift(&mut self) -> bool {
+        if !self.is_mining_job() {
+            self.toast =
+                "Masuk jalur tambang lewat promosi sopir atau rekomendasi keluarga pasien.".into();
+            return false;
+        }
+        if self.clock_h + 2.5 > 23.0 {
+            self.toast = "Inspeksi perlu 2,5 jam. Mulai paling lambat pukul 20.30.".into();
+            return false;
+        }
         self.tambang_shifts_today += 1;
         self.worked_today = true;
-        self.clock_h = (self.clock_h + 2.5).min(23.0);
+        self.clock_h += 2.5;
         self.run.uang += 60_000;
         self.shift_cash_earned += 60_000;
         self.run.stats.add(StatKey::Energi, -20);
         self.run.stats.add(StatKey::Waras, -3);
         self.toast = "Shift inspeksi tambang selesai! (+Rp 60.000, +2.5 jam)".into();
         self.persist_save();
+        true
+    }
+
+    pub fn next_slot(&mut self) {
+        self.save_slot = (self.save_slot + 1) % 3;
+        self.confirm_overwrite = false;
+        self.save_failed = false;
+        self.has_saved_run = !matches!(load_run(&self.storage, self.save_slot), Ok(None));
+    }
+
+    pub fn request_new_run(&mut self) {
+        if self.has_saved_run && !self.confirm_overwrite {
+            self.confirm_overwrite = true;
+        } else {
+            self.start_new_run();
+        }
     }
 
     pub fn start_new_run(&mut self) {
+        self.reset_session();
         let seed = current_seed();
         let bg =
             &self.content.backgrounds()[self.selected_bg_idx % self.content.backgrounds().len()];
@@ -617,25 +737,6 @@ impl GameSession {
         self.run = sim.start_run(&bg.id);
         self.rng = Rng::new(seed.wrapping_add(17));
         self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
-        self.board_selected = 0;
-        self.board_seen = false;
-        self.board_refreshes_left = 2;
-        self.board_notice.clear();
-        self.active_event = None;
-        self.clock_h = WORK_START_H;
-        self.worked_today = false;
-        self.parked_today = 0;
-        self.angkot_stops_today = 0;
-        self.shift_cash_earned = 0;
-        self.driving_angkot = false;
-        self.angkot_pos = ANGKOT_BAY_POS;
-        self.angkot_yaw = -std::f32::consts::FRAC_PI_2;
-        self.angkot_speed = 0.0;
-        self.angkot_passengers = 0;
-        self.angkot_target_stop = 1;
-        self.day_summary.clear();
-        self.player_pos = PLAYER_SPAWN_POS;
-        self.player_yaw = -std::f32::consts::FRAC_PI_2;
         self.phase = if self.help_seen {
             GamePhase::Playing
         } else {
@@ -651,12 +752,12 @@ impl GameSession {
     }
 
     pub fn continue_saved_run(&mut self) {
-        match load_run(&self.storage, 0) {
-            Ok(Some(loaded)) => {
+        self.confirm_overwrite = false;
+        match load_session(&self.storage, self.save_slot) {
+            Ok(Some((loaded, snapshot))) => {
+                self.reset_session();
                 self.run = loaded;
-                self.active_event = None;
-                self.driving_angkot = false;
-                if let Ok(Some(snap)) = load_world(&self.storage, 0) {
+                if let Some(snap) = snapshot {
                     self.player_pos = Vec2::new(snap.player_x, snap.player_z);
                     self.player_yaw = snap.player_yaw;
                     self.clock_h = snap.clock_h;
@@ -669,21 +770,53 @@ impl GameSession {
                     self.angkot_pos = Vec2::new(snap.angkot_x, snap.angkot_z);
                     self.angkot_yaw = snap.angkot_yaw;
                     self.angkot_passengers = snap.angkot_passengers;
-                    self.angkot_target_stop = snap.angkot_target_stop;
+                    self.angkot_target_stop = snap
+                        .angkot_target_stop
+                        .min(crate::district::ANGKOT_STOPS.len() - 1);
                     self.listings = snap.listings;
+                    if let Some(p) = snap.progress {
+                        self.rng = p.rng;
+                        self.active_event = p
+                            .active_event_id
+                            .and_then(|id| self.content.event(&id).cloned());
+                        self.day_summary = p.day_summary;
+                        self.board_selected =
+                            p.board_selected.min(self.listings.len().saturating_sub(1));
+                        self.chatted_ids = p.chatted_ids;
+                        self.checked_addr_ids = p.checked_addr_ids;
+                        self.inbox = p.inbox;
+                        self.has_shoes = p.has_shoes;
+                        self.has_fan = p.has_fan;
+                        self.has_vest = p.has_vest;
+                        self.has_laptop = p.has_laptop;
+                        self.park_complaints = p.park_complaints;
+                        self.park_tips = p.park_tips;
+                        self.driving_angkot = p.driving_angkot;
+                        self.angkot_fuel = p.angkot_fuel.clamp(0.0, 100.0);
+                        self.driving_ambulans = p.driving_ambulans && !self.driving_angkot;
+                        self.amb_pos = Vec2::from_array(p.amb_pos);
+                        self.amb_yaw = p.amb_yaw;
+                        self.amb_siren = p.amb_siren && self.driving_ambulans;
+                        self.amb_has_patient = p.amb_has_patient;
+                        self.amb_call_pos = Vec2::from_array(p.amb_call_pos);
+                        self.amb_calls_done = p.amb_calls_done;
+                        self.tambang_shifts_today = p.tambang_shifts_today;
+                    } else if self.worked_today {
+                        // Save v0.16 belum menyimpan jumlah panggilan atau inspeksi.
+                        if self.run.job_id == "supir_ambulans" {
+                            self.amb_calls_done = 1;
+                        } else if self.is_mining_job() {
+                            self.tambang_shifts_today = 1;
+                        }
+                    }
                 } else {
-                    self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
+                    self.refresh_listings();
                     self.board_seen = true;
-                    self.board_refreshes_left = 2;
-                    self.clock_h = WORK_START_H;
-                    self.worked_today = false;
-                    self.parked_today = 0;
-                    self.angkot_stops_today = 0;
-                    self.player_pos = PLAYER_SPAWN_POS;
                 }
-                self.board_selected = 0;
                 self.phase = if self.run.is_finished() {
                     GamePhase::Ending
+                } else if self.active_event.is_some() {
+                    GamePhase::Event
                 } else {
                     GamePhase::Playing
                 };
@@ -694,7 +827,11 @@ impl GameSession {
                     self.clock_text()
                 );
             }
-            _ => {
+            Err(err) => {
+                self.save_failed = true;
+                self.toast = format!("Save tidak bisa dibuka. {err}");
+            }
+            Ok(None) => {
                 self.toast = "Belum ada save tersimpan. Tekan [Enter] untuk mulai baru.".into();
                 self.has_saved_run = false;
             }
@@ -737,17 +874,25 @@ impl GameSession {
     }
 
     pub fn refresh_listings(&mut self) {
+        self.chatted_ids.clear();
+        self.checked_addr_ids.clear();
+        self.board_chat_reply.clear();
         self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
         self.board_selected = 0;
     }
 
     pub fn try_refresh_listings(&mut self) -> bool {
+        self.board_chat_reply.clear();
+        if self.clock_h + 0.75 >= 24.0 {
+            self.board_notice = "Sudah terlalu malam. Cek lagi besok pagi.".into();
+            return false;
+        }
         if self.board_refreshes_left == 0 {
             self.board_notice = "Belum ada brosur baru hari ini. Cek lagi besok pagi.".into();
             return false;
         }
         self.board_refreshes_left -= 1;
-        self.clock_h = (self.clock_h + 0.75).min(23.5);
+        self.clock_h += 0.75;
         self.refresh_listings();
         self.board_notice = format!(
             "Menunggu brosur baru (+45 mnt). Sisa ganti hari ini: {}.",
@@ -828,6 +973,7 @@ impl GameSession {
                 }
             }
         };
+        self.board_chat_reply.clear();
         self.board_notice = msg.clone();
         self.toast = msg;
         self.listings.remove(idx);
@@ -838,26 +984,120 @@ impl GameSession {
         self.persist_save();
     }
 
-    pub fn record_parking_cash(&mut self, amount: i64, msg: String) {
-        let paid = if self.is_parking_job() {
+    pub fn parking_pay_vehicle(&self, action: Interact, is_car: bool) -> i64 {
+        let amount = match (action, is_car) {
+            (Interact::ParkVehicle, false) => 2_000,
+            (Interact::HelpExitVehicle, false) => 1_000,
+            (Interact::ParkVehicle, true) => 5_000,
+            (Interact::HelpExitVehicle, true) => 2_000,
+            _ => return 0,
+        };
+        if self.is_parking_job() {
             amount + if self.has_vest { 1_000 } else { 0 }
         } else {
             amount / 2
-        };
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn record_parking_cash(&mut self, action: Interact) {
+        self.record_parking_cash_vehicle(action, false);
+    }
+
+    pub fn record_parking_cash_vehicle(&mut self, action: Interact, is_car: bool) -> &'static str {
+        let paid = self.parking_pay_vehicle(action, is_car);
+        let quote = self.random_park_quote(if action == Interact::ParkVehicle {
+            ParkQuoteKind::HappyArrive
+        } else {
+            ParkQuoteKind::HappyExit
+        });
+        if paid == 0 {
+            return quote;
+        }
         if self.has_vest && self.is_parking_job() {
             self.park_tips += 1_000;
         }
         self.run.uang = self.run.uang.saturating_add(paid);
         self.shift_cash_earned += paid;
-        if self.is_parking_job() {
+        if self.is_parking_job() && action == Interact::ParkVehicle {
             self.parked_today += 1;
             if self.parked_today >= 3 {
                 self.worked_today = true;
             }
         }
         self.run.stats.add(StatKey::NamaBaik, 1);
-        self.toast = msg;
+        let kind = if is_car { "Mobil" } else { "Motor" };
+        let label = if action == Interact::ParkVehicle {
+            "masuk KOPDUS"
+        } else {
+            "keluar aman"
+        };
+        self.toast = format!("{kind} {label} +Rp {}! \"{quote}\"", fmt_rp(paid));
         self.persist_save();
+        quote
+    }
+
+    pub fn random_park_quote(&mut self, kind: ParkQuoteKind) -> &'static str {
+        const ANGRY_ARRIVE: &[&str] = &[
+            "woi tukang parkir pea mana ini??",
+            "ah bodo amat ga diparkirin, nanti pas balik saya mau langsung pergi",
+            "parkir sendiri deh, tukang parkirnya ngilang!",
+            "buset lama bener, tinggal aja lah",
+            "gak jelas ni parkiran, awas nanti ga tak bayar!",
+            "mana sih abangnya, panas banget nih!",
+            "yaudah parkir miring sendiri, salah siapa ga jaga",
+            "tidur kali ya tukang parkirnya...",
+            "bodo amat masuk KOPDUS dulu, entar keluar liat aja",
+            "sepi amat, ini parkiran ada yang jaga nggak sih?",
+        ];
+        const ANGRY_EXIT: &[&str] = &[
+            "ah bodo amat, keluar sendiri aja! ga usah dibayar",
+            "orang keluar malah bengong, percuma!",
+            "woi tahan dulu jalan! tukang parkirnya tidur ya?!",
+            "peluitnya disimpen di mana sih Bang",
+            "kapok parkir di KOPDUS kalo begini",
+            "serem amat mundur sendiri, ga bayar ah!",
+            "yaudah cabut sendiri aja, makasih kosong",
+            "gak ada aba-aba sama sekali, cabut!",
+            "nyaris kesenggol angkot gara-gara ga ditahan!",
+            "lain kali ga mau ngasih uang parkir lagi ah",
+        ];
+        const HAPPY_ARRIVE: &[&str] = &[
+            "Mantap Bang, makasih ya!",
+            "Sip Bang, jagain helm saya ya",
+            "Lurus dikit? Oke siap Bang!",
+            "Rapi bener parkirannya, makasih!",
+            "Sebentar ya Bang cuma beli minum di KOPDUS",
+            "Oke aman Bang!",
+            "Keren Bang, cepat tanggap!",
+            "Siap Bang, nanti pas keluar panggil ya",
+        ];
+        const HAPPY_EXIT: &[&str] = &[
+            "Makasih ya Bang, kembaliannya ambil aja!",
+            "Hati-hati juga Bang, panas nih!",
+            "Sip mantap Bang, sehat terus!",
+            "Awas belakang! Oke makasih Bang!",
+            "Rezeki lancar ya Bang!",
+            "Nih Bang buat beli es teh",
+            "Enak bener dibantuin keluar, makasih!",
+            "Sukses terus Bang di KOPDUS!",
+        ];
+        let bank = match kind {
+            ParkQuoteKind::AngryArrive => ANGRY_ARRIVE,
+            ParkQuoteKind::AngryExit => ANGRY_EXIT,
+            ParkQuoteKind::HappyArrive => HAPPY_ARRIVE,
+            ParkQuoteKind::HappyExit => HAPPY_EXIT,
+        };
+        let idx = (self.rng.next_u64() as usize) % bank.len();
+        bank[idx]
+    }
+
+    pub fn record_parking_complaint_quote(&mut self, quote: &str, is_car: bool) {
+        let fine = if is_car { 5_000 } else { 3_000 };
+        self.park_complaints += fine;
+        self.run.uang = (self.run.uang - fine).max(0);
+        self.run.stats.add(StatKey::NamaBaik, -2);
+        self.toast = format!("\"{quote}\" (-Rp {}, -2 Nama Baik)", fmt_rp(fine));
     }
 
     pub fn record_angkot_fare(&mut self, amount: i64, msg: String) {
@@ -888,9 +1128,6 @@ impl GameSession {
         let seed = self.rng.next_u64();
         let mut sim = Sim::new(&self.content, seed);
         let work_frac = self.shift_work_fraction();
-        let before = self.run.uang;
-        let report = sim.step_day_interactive(&mut self.run, work_frac);
-        let net = self.run.uang - before;
         let setoran = if self.is_parking_job() && self.parked_today >= 3 {
             20_000
         } else if self.is_angkot_job() && self.angkot_stops_today >= 3 {
@@ -898,22 +1135,26 @@ impl GameSession {
         } else {
             0
         };
-        if setoran > 0 {
-            self.run.uang -= setoran;
-        }
+        self.run.uang -= setoran;
+        let report = sim.step_day_interactive(&mut self.run, work_frac);
+        let net = report.wage_earned + self.shift_cash_earned
+            - self.park_complaints
+            - setoran
+            - report.living_cost;
         if self.has_fan {
             self.run.stats.add(StatKey::Waras, 10);
         }
         let mut msg = format!(
-            "Hari {} ({how}, kerja {:.0}%): upah Rp {} + tip Rp {} - setoran Rp {} - hidup Rp {} = {}Rp {}",
+            "Hari {} ({how}, kerja {:.0}%): upah Rp {} + tunai Rp {} - komplain Rp {} - setoran Rp {} - hidup Rp {} = {}Rp {}",
             self.run.day,
             work_frac * 100.0,
             fmt_rp(report.wage_earned),
             fmt_rp(self.shift_cash_earned),
+            fmt_rp(self.park_complaints),
             fmt_rp(setoran),
             fmt_rp(report.living_cost),
-            if net - setoran >= 0 { "+" } else { "-" },
-            fmt_rp((net - setoran).abs())
+            if net >= 0 { "+" } else { "-" },
+            fmt_rp(net.abs())
         );
         if let Some(ref p) = report.promoted_to {
             let nama = self.content.job(p).map(|j| j.nama.as_str()).unwrap_or(p);
@@ -931,9 +1172,11 @@ impl GameSession {
                 },
             );
         }
+        self.inbox.truncate(4);
         self.day_summary = msg.clone();
         self.toast = msg;
         self.worked_today = false;
+        self.reset_parking = true;
         self.parked_today = 0;
         self.park_complaints = 0;
         self.park_tips = 0;
@@ -945,6 +1188,8 @@ impl GameSession {
         self.driving_angkot = false;
         self.driving_ambulans = false;
         self.amb_siren = false;
+        self.angkot_speed = 0.0;
+        self.amb_speed = 0.0;
         self.angkot_quote.clear();
         self.clock_h = WORK_START_H;
         self.player_pos = PLAYER_SPAWN_POS;
@@ -973,47 +1218,24 @@ impl GameSession {
             }
         }
         if self.rng.chance(0.45) {
-            let job_id = self.run.job_id.clone();
-            let track = self
-                .content
-                .job(&job_id)
-                .map(|j| j.track.clone())
-                .unwrap_or_default();
-            let candidates: Vec<Event> = self
-                .content
-                .events()
-                .iter()
-                .filter(|e| {
-                    e.random
-                        && (e.when.jobs.is_empty() || e.when.jobs.contains(&job_id))
-                        && (e.when.tracks.is_empty() || e.when.tracks.contains(&track))
-                        && e.when.uang_lt.is_none_or(|m| self.run.uang < m)
-                        && e.when.uang_gt.is_none_or(|m| self.run.uang > m)
-                        && e.when.utang_gt.is_none_or(|m| self.run.utang > m)
-                })
-                .cloned()
-                .collect();
-            if !candidates.is_empty() {
-                let idx = (self.rng.next_u64() as usize) % candidates.len();
-                self.active_event = Some(candidates[idx].clone());
-                return true;
-            }
+            let mut sim = Sim::new(&self.content, self.rng.next_u64());
+            self.active_event = sim.pick_random_event(&self.run).cloned();
+            return self.active_event.is_some();
         }
         false
     }
 
     pub fn choose_event_option(&mut self, idx: usize) {
-        let Some(ev) = self.active_event.take() else {
-            self.phase = GamePhase::Playing;
+        let Some(ev) = self.active_event.as_ref() else {
             return;
         };
-        let label = ev
-            .choices
-            .get(idx)
-            .map(|c| c.text.clone())
-            .unwrap_or_default();
+        let Some(choice) = ev.choices.get(idx) else {
+            return;
+        };
+        let label = choice.text.clone();
         let mut sim = Sim::new(&self.content, self.rng.next_u64());
-        sim.resolve_choice(&mut self.run, &ev, idx);
+        sim.resolve_choice(&mut self.run, ev, idx);
+        self.active_event = None;
         self.toast = format!("Pilihanmu: {label}");
         self.phase = GamePhase::Playing;
         self.check_ending();
@@ -1054,14 +1276,16 @@ impl GameSession {
         if let Some(eid) = evaluate_ending(&self.run, &self.content) {
             self.run.ending_id = Some(eid.clone());
             self.buku_nasib.record_ending(&eid);
-            let _ = self.buku_nasib.save(&mut self.storage);
+            if !self.debug_mode && self.buku_nasib.save(&mut self.storage).is_err() {
+                self.toast = "Buku Nasib gagal disimpan.".into();
+            }
             self.phase = GamePhase::Ending;
         }
     }
 
     pub fn persist_save(&mut self) {
-        if save_run(&mut self.storage, 0, &self.run).is_ok() {
-            self.has_saved_run = true;
+        if self.debug_mode {
+            return;
         }
         let snap = WorldSnapshot {
             player_x: self.player_pos.x,
@@ -1080,8 +1304,40 @@ impl GameSession {
             angkot_passengers: self.angkot_passengers,
             angkot_target_stop: self.angkot_target_stop,
             listings: self.listings.clone(),
+            progress: Some(SessionProgress {
+                rng: self.rng.clone(),
+                active_event_id: self.active_event.as_ref().map(|e| e.id.clone()),
+                day_summary: self.day_summary.clone(),
+                board_selected: self.board_selected,
+                chatted_ids: self.chatted_ids.clone(),
+                checked_addr_ids: self.checked_addr_ids.clone(),
+                inbox: self.inbox.clone(),
+                has_shoes: self.has_shoes,
+                has_fan: self.has_fan,
+                has_vest: self.has_vest,
+                has_laptop: self.has_laptop,
+                park_complaints: self.park_complaints,
+                park_tips: self.park_tips,
+                driving_angkot: self.driving_angkot,
+                angkot_fuel: self.angkot_fuel,
+                driving_ambulans: self.driving_ambulans,
+                amb_pos: self.amb_pos.to_array(),
+                amb_yaw: self.amb_yaw,
+                amb_siren: self.amb_siren,
+                amb_has_patient: self.amb_has_patient,
+                amb_call_pos: self.amb_call_pos.to_array(),
+                amb_calls_done: self.amb_calls_done,
+                tambang_shifts_today: self.tambang_shifts_today,
+            }),
         };
-        let _ = save_world(&mut self.storage, 0, &snap);
+        self.save_failed = false;
+        match save_session(&mut self.storage, self.save_slot, &self.run, &snap) {
+            Ok(()) => self.has_saved_run = true,
+            Err(err) => {
+                self.save_failed = true;
+                self.toast = format!("Progres gagal disimpan. {err}");
+            }
+        }
     }
 }
 
@@ -1125,4 +1381,323 @@ fn current_seed() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(20261225)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> GameSession {
+        let dir = std::env::temp_dir().join(format!(
+            "info-loker-{}-{}",
+            std::process::id(),
+            current_seed()
+        ));
+        let mut game = GameSession::with_storage(LocalFsStorage::new(dir), false);
+        game.start_new_run();
+        game
+    }
+
+    #[test]
+    fn interactive_shifts_can_reach_mining_management_without_granting_skills() {
+        let mut game = session();
+        game.debug_mode = true; // Tanpa I/O per aksi selama simulasi panjang.
+        game.rng = Rng::new(77);
+        game.run.job_id = "supir_truk_tambang".into();
+        assert!(game.buy_upgrade(1)); // Kipas kos untuk menjaga Waras.
+        for _ in 0..1500 {
+            assert!(
+                game.do_tambang_shift(),
+                "Hari {} pekerjaan {} riwayat {:?}",
+                game.run.day,
+                game.run.job_id,
+                game.run.history
+            );
+            game.try_sleep();
+            if let Some(event) = &game.active_event {
+                // Tolak uang gelap dan bayar kursus saat ditawarkan.
+                let idx = match event.id.as_str() {
+                    "evt_kursus_teknik"
+                    | "evt_banjir_musiman"
+                    | "evt_arisan_rt"
+                    | "evt_harga_batu_anjlok" => 0,
+                    _ => event.choices.len() - 1,
+                };
+                game.choose_event_option(idx);
+            }
+            if game.run.job_id == "bos_tambang" || game.run.is_finished() {
+                break;
+            }
+        }
+        assert_eq!(
+            game.run.job_id, "bos_tambang",
+            "Hari {}, {:?}, {:?}",
+            game.run.day, game.run.ending_id, game.run.skills
+        );
+    }
+
+    #[test]
+    fn keyboard_saves_and_resumes_the_selected_slot() {
+        use crate::sfx::SfxQueue;
+        use crate::ui::{PendingUiActions, handle_game_input};
+        let mut game = session();
+        game.phase = GamePhase::Menu;
+        let mut app = App::new();
+        app.insert_resource(game)
+            .init_resource::<PendingUiActions>()
+            .init_resource::<SfxQueue>()
+            .add_systems(Update, handle_game_input);
+        let press = |app: &mut App, key| {
+            let mut keys = ButtonInput::default();
+            keys.press(key);
+            app.insert_resource(keys);
+            app.update();
+        };
+        press(&mut app, KeyCode::KeyV);
+        press(&mut app, KeyCode::Enter);
+        {
+            let mut game = app.world_mut().resource_mut::<GameSession>();
+            assert_eq!(game.save_slot, 1);
+            assert_eq!(game.phase, GamePhase::Playing);
+            game.clock_h = 14.5;
+        }
+        press(&mut app, KeyCode::F5);
+        let game = app.world().resource::<GameSession>();
+        let (_, snap) = load_session(&game.storage, 1).unwrap().unwrap();
+        assert_eq!(snap.unwrap().clock_h, 14.5);
+        press(&mut app, KeyCode::Escape);
+        assert_eq!(
+            app.world().resource::<GameSession>().phase,
+            GamePhase::Pause
+        );
+        press(&mut app, KeyCode::Escape);
+        assert_eq!(
+            app.world().resource::<GameSession>().phase,
+            GamePhase::Playing
+        );
+        app.world_mut()
+            .resource_mut::<PendingUiActions>()
+            .0
+            .push(crate::ui::UiAction::SetPhase(GamePhase::Menu));
+        app.update();
+        press(&mut app, KeyCode::Enter);
+        assert!(app.world().resource::<GameSession>().confirm_overwrite);
+        press(&mut app, KeyCode::Escape);
+        press(&mut app, KeyCode::KeyC);
+        assert_eq!(app.world().resource::<GameSession>().clock_h, 14.5);
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::KeyP);
+        assert_eq!(app.world().resource::<GameSession>().run.utang, 0);
+    }
+
+    #[test]
+    fn legacy_world_migrates_once_and_cannot_replace_new_progress() {
+        use il_platform::{Storage, save_run};
+        let mut game = session();
+        save_run(&mut game.storage, 0, &game.run).unwrap();
+        game.storage
+            .write_string(
+                "world_0",
+                r#"{
+            "player_x":1.0,"player_z":2.0,"player_yaw":0.0,"clock_h":13.75,
+            "worked_today":false,"board_seen":true,"board_refreshes_left":0,
+            "parked_today":2,"angkot_stops_today":0,"shift_cash_earned":4000,
+            "angkot_x":15.0,"angkot_z":-4.0,"angkot_yaw":0.0,
+            "angkot_passengers":1,"angkot_target_stop":99,"listings":[]
+        }"#,
+            )
+            .unwrap();
+        game.continue_saved_run();
+        assert_eq!(game.clock_h, 13.75);
+        assert_eq!(game.parked_today, 2);
+        assert!(game.angkot_target_stop < crate::district::ANGKOT_STOPS.len());
+        assert_eq!(game.angkot_fuel, 100.0);
+        game.clock_h = 15.5;
+        game.persist_save();
+        game.storage.write_string("world_0", "invalid").unwrap();
+        game.continue_saved_run();
+        assert_eq!(game.clock_h, 15.5);
+        assert!(!game.save_failed);
+    }
+
+    #[test]
+    fn parking_exit_gives_tip_without_counting_another_motor() {
+        let mut game = session();
+        assert!(game.buy_upgrade(2));
+        let before = game.run.uang;
+        game.record_parking_cash(Interact::ParkVehicle);
+        game.record_parking_cash(Interact::HelpExitVehicle);
+        assert_eq!(game.parked_today, 1);
+        assert_eq!(game.run.uang - before, 5_000);
+        assert!(game.toast.contains("2.000"));
+    }
+
+    #[test]
+    fn shift_summary_counts_instant_cash_and_charges_once() {
+        let mut game = session();
+        let before = game.run.uang;
+        for _ in 0..3 {
+            game.record_parking_cash(Interact::ParkVehicle);
+        }
+        game.record_parking_complaint();
+        game.try_sleep();
+        let delta = game.run.uang - before;
+        let sign = if delta < 0 { "-" } else { "+" };
+        assert!(game.day_summary.contains("setoran Rp 20.000"));
+        assert!(
+            game.day_summary
+                .ends_with(&format!("= {sign}Rp {}", fmt_rp(delta.abs())))
+        );
+        assert_eq!(game.shift_work_fraction(), 0.0);
+        game.run.job_id = "supir_ambulans".into();
+        game.worked_today = true;
+        assert_eq!(game.shift_work_fraction(), 0.0);
+        game.amb_has_patient = true;
+        game.complete_ambulans_delivery();
+        assert_eq!(game.shift_work_fraction(), 1.0);
+    }
+
+    #[test]
+    fn resume_restores_progress_and_unanswered_event() {
+        let mut game = session();
+        game.run.uang = 1_000_000;
+        for item in 0..4 {
+            assert!(game.buy_upgrade(item));
+        }
+        game.angkot_fuel = 42.0;
+        game.amb_pos = Vec2::new(21.0, 2.0);
+        game.amb_has_patient = true;
+        game.chat_selected_listing();
+        game.active_event = Some(game.content.events()[0].clone());
+        game.phase = GamePhase::Event;
+        game.persist_save();
+        let mut loaded = session();
+        loaded.storage = game.storage.clone();
+        loaded.continue_saved_run();
+        assert_eq!(loaded.phase, GamePhase::Event);
+        assert_eq!(
+            loaded.active_event.as_ref().unwrap().id,
+            game.content.events()[0].id
+        );
+        assert_eq!(loaded.run, game.run);
+        assert_eq!(loaded.rng, game.rng);
+        assert_eq!(loaded.inbox[0].text, game.inbox[0].text);
+        assert_eq!(loaded.angkot_fuel, 42.0);
+        assert_eq!(loaded.amb_pos, game.amb_pos);
+        assert!(loaded.amb_has_patient);
+        assert!(loaded.has_shoes && loaded.has_fan && loaded.has_vest && loaded.has_laptop);
+        loaded.choose_event_option(99);
+        assert_eq!(loaded.phase, GamePhase::Event);
+        loaded.choose_event_option(0);
+        loaded.continue_saved_run();
+        assert!(loaded.active_event.is_none());
+    }
+
+    #[test]
+    fn three_independent_slots_and_overwrite_confirmation() {
+        let mut game = session();
+        game.run.uang = 123;
+        game.persist_save();
+        for slot in 1..=2 {
+            game.next_slot();
+            assert!(!game.has_saved_run);
+            game.request_new_run();
+            assert_eq!(game.save_slot, slot);
+            game.run.uang = i64::from(slot);
+            game.persist_save();
+        }
+        game.next_slot();
+        game.request_new_run();
+        assert!(game.confirm_overwrite);
+        game.continue_saved_run();
+        assert_eq!(game.run.uang, 123);
+        for slot in 1..=2 {
+            game.next_slot();
+            game.continue_saved_run();
+            assert_eq!(game.run.uang, slot);
+        }
+        game.request_new_run();
+        game.request_new_run();
+        assert!(!game.confirm_overwrite);
+        assert_eq!(game.run.uang, game.content.backgrounds()[0].uang);
+    }
+
+    #[test]
+    fn debug_session_never_replaces_real_save() {
+        let mut game = session();
+        let original = game.run.clone();
+        game.debug_mode = true;
+        game.take_pinjol();
+        game.persist_save();
+        game.continue_saved_run();
+        assert_eq!(game.run, original);
+    }
+
+    #[test]
+    fn new_run_resets_equipment_vehicles_and_inbox() {
+        let mut game = session();
+        game.has_fan = true;
+        game.driving_ambulans = true;
+        game.amb_calls_done = 2;
+        game.angkot_fuel = 4.0;
+        game.chat_selected_listing();
+        game.start_new_run();
+        assert!(!game.has_fan && !game.driving_ambulans);
+        assert_eq!(game.amb_calls_done, 0);
+        assert_eq!(game.angkot_fuel, 100.0);
+        assert_eq!(game.inbox.len(), initial_inbox().len());
+    }
+
+    #[test]
+    fn investigations_and_reports_stay_with_the_right_flyer() {
+        let mut game = session();
+        game.listings[0].scam = Some(ScamPattern::BayarAdminDulu);
+        game.listings[0].visible_hint = None;
+        game.chat_selected_listing();
+        assert_eq!(
+            game.listings[0].visible_hint.as_deref(),
+            Some(ScamPattern::BayarAdminDulu.red_flag_hint())
+        );
+        game.check_address_selected_listing();
+        let checked = game.clock_h;
+        game.continue_saved_run();
+        assert_eq!(game.clock_h, checked);
+        assert!(game.listings[0].visible_hint.is_some());
+        game.check_address_selected_listing();
+        assert_eq!(game.clock_h, checked);
+        for _ in 0..2 {
+            assert!(game.try_refresh_listings());
+            assert!(game.board_chat_reply.is_empty());
+            let before = game.clock_h;
+            game.check_address_selected_listing();
+            assert!(game.clock_h > before);
+        }
+        game.listings.truncate(1);
+        game.listings[0].scam = Some(ScamPattern::LokasiKabur);
+        let before = game.run.uang;
+        assert!(game.report_selected_listing());
+        game.continue_saved_run();
+        game.open_board();
+        assert_eq!(game.run.uang, before + 25_000);
+        assert!(game.listings.is_empty());
+        assert!(!game.try_refresh_listings());
+    }
+
+    #[test]
+    fn mining_needs_the_job_and_time_for_a_whole_shift() {
+        let mut game = session();
+        let before = game.run.uang;
+        game.do_tambang_shift();
+        assert_eq!(game.run.uang, before);
+        game.run.job_id = "mandor_tambang".into();
+        game.board_seen = true;
+        assert!(game.current_objective().title.contains("Tambang"));
+        game.do_tambang_shift();
+        assert_eq!(game.run.uang, before + 60_000);
+        assert_eq!(game.shift_work_fraction(), 1.0);
+        game.clock_h = 23.75;
+        game.do_tambang_shift();
+        assert_eq!(game.clock_h, 23.75);
+        assert_eq!(game.run.uang, before + 60_000);
+    }
 }

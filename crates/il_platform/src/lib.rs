@@ -1,9 +1,9 @@
 //! Abstraksi layanan platform (`Storage`, `Ads`, `Purchases`, `Achievements`)
 //! dan koleksi meta-progres `BukuNasib` (FR-071, FR-080, ADR R-6).
 
-use il_core::RunState;
 use il_core::loker::Listing;
-use il_core::save::{SaveError, load_from_json, save_to_json};
+use il_core::save::{SaveEnvelope, SaveError, load_from_json, save_envelope, save_to_json};
+use il_core::{Rng, RunState};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -94,7 +94,11 @@ impl Storage for LocalFsStorage {
         fs::create_dir_all(&self.dir)
             .map_err(|e| format!("gagal buat folder save {}: {e}", self.dir.display()))?;
         let p = self.path_for(key);
-        fs::write(&p, value).map_err(|e| format!("gagal tulis save {}: {e}", p.display()))
+        // Ganti slot hanya setelah seluruh isi baru berhasil ditulis.
+        let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&tmp, value)
+            .and_then(|_| fs::rename(&tmp, &p))
+            .map_err(|e| format!("gagal tulis save {}: {e}", p.display()))
     }
 }
 
@@ -150,6 +154,90 @@ pub struct WorldSnapshot {
     pub angkot_passengers: u32,
     pub angkot_target_stop: usize,
     pub listings: Vec<Listing>,
+    #[serde(default)]
+    pub progress: Option<SessionProgress>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChatMsg {
+    pub sender: String,
+    pub role: String,
+    pub text: String,
+    pub time: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionProgress {
+    pub rng: Rng,
+    pub active_event_id: Option<String>,
+    pub day_summary: String,
+    pub board_selected: usize,
+    pub chatted_ids: Vec<u64>,
+    pub checked_addr_ids: Vec<u64>,
+    pub inbox: Vec<ChatMsg>,
+    pub has_shoes: bool,
+    pub has_fan: bool,
+    pub has_vest: bool,
+    pub has_laptop: bool,
+    pub park_complaints: i64,
+    pub park_tips: i64,
+    pub driving_angkot: bool,
+    pub angkot_fuel: f32,
+    pub driving_ambulans: bool,
+    pub amb_pos: [f32; 2],
+    pub amb_yaw: f32,
+    pub amb_siren: bool,
+    pub amb_has_patient: bool,
+    pub amb_call_pos: [f32; 2],
+    pub amb_calls_done: u32,
+    pub tambang_shifts_today: u32,
+}
+
+/// Satu penulisan untuk saldo, inventaris, dan dunia. Format lama tetap dapat dibaca.
+pub fn save_session(
+    storage: &mut dyn Storage,
+    slot: u8,
+    state: &RunState,
+    world: &WorldSnapshot,
+) -> Result<(), SaveError> {
+    #[derive(Serialize)]
+    struct Session<'a> {
+        #[serde(flatten)]
+        run: SaveEnvelope,
+        world: &'a WorldSnapshot,
+    }
+    let raw = serde_json::to_string(&Session {
+        run: save_envelope(state)?,
+        world,
+    })
+    .map_err(|e| SaveError::Serialization(e.to_string()))?;
+    storage
+        .write_string(&format!("{SAVE_SLOT_PREFIX}{slot}"), &raw)
+        .map_err(SaveError::Serialization)
+}
+
+pub fn load_session(
+    storage: &dyn Storage,
+    slot: u8,
+) -> Result<Option<(RunState, Option<WorldSnapshot>)>, SaveError> {
+    #[derive(Deserialize)]
+    struct Session {
+        world: Option<WorldSnapshot>,
+    }
+    let Some(raw) = storage
+        .read_string(&format!("{SAVE_SLOT_PREFIX}{slot}"))
+        .map_err(SaveError::Serialization)?
+    else {
+        return Ok(None);
+    };
+    let state = load_from_json(&raw)?;
+    let session: Session =
+        serde_json::from_str(&raw).map_err(|e| SaveError::Serialization(e.to_string()))?;
+    let world = match session.world {
+        Some(world) => Some(world),
+        None => load_world(storage, slot).map_err(SaveError::Serialization)?,
+    };
+    Ok(Some((state, world)))
 }
 
 pub fn save_world(storage: &mut dyn Storage, slot: u8, snap: &WorldSnapshot) -> Result<(), String> {
@@ -160,7 +248,9 @@ pub fn save_world(storage: &mut dyn Storage, slot: u8, snap: &WorldSnapshot) -> 
 pub fn load_world(storage: &dyn Storage, slot: u8) -> Result<Option<WorldSnapshot>, String> {
     let raw = storage.read_string(&format!("{WORLD_SLOT_PREFIX}{slot}"))?;
     match raw {
-        Some(s) => serde_json::from_str(&s).map(Some).map_err(|e| e.to_string()),
+        Some(s) => serde_json::from_str(&s)
+            .map(Some)
+            .map_err(|e| e.to_string()),
         None => Ok(None),
     }
 }

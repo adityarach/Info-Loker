@@ -152,7 +152,7 @@ pub fn generate_listings(
     rng: &mut Rng,
     count: usize,
 ) -> Vec<Listing> {
-    let candidates: Vec<&JobNode> = content
+    let mut candidates: Vec<&JobNode> = content
         .jobs()
         .iter()
         .filter(|j| j.public || j.entry)
@@ -180,7 +180,11 @@ pub fn generate_listings(
             LokerSource::GrupChat => 0.25,
             LokerSource::OrangDalam => 0.06,
         };
-        let job = candidates[(rng.next_u64() as usize) % candidates.len()];
+        // Acak tanpa pengulangan sampai semua jenis pekerjaan publik terpakai.
+        let remaining = candidates.len() - i % candidates.len();
+        let selected = (rng.next_u64() as usize) % remaining;
+        candidates.swap(selected, remaining - 1);
+        let job = candidates[remaining - 1];
         let is_scam = rng.chance(scam_prob);
         let scam = if is_scam {
             Some(ScamPattern::ALL[(rng.next_u64() as usize) % ScamPattern::ALL.len()])
@@ -364,6 +368,17 @@ mod tests {
             }],
         })
         .unwrap()
+    }
+
+    #[test]
+    fn board_cycles_through_available_jobs_before_repeating() {
+        let c = test_content();
+        let s = RunState::new(c.background("bg").unwrap(), c.entry_job().id.clone());
+        for seed in 0..100 {
+            let listings = generate_listings(&s, &c, &mut Rng::new(seed), 4);
+            assert_ne!(listings[0].job_id, listings[1].job_id);
+            assert_ne!(listings[2].job_id, listings[3].job_id);
+        }
     }
 
     #[test]

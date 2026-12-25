@@ -61,6 +61,7 @@ pub struct CharAnimState {
     pub current: Option<AnimClip>,
     pub one_shot_timer: f32,
     pub loop_clip: bool,
+    pub pace: f32,
 }
 
 impl CharAnimState {
@@ -71,7 +72,29 @@ impl CharAnimState {
             current: None,
             one_shot_timer: 0.0,
             loop_clip: true,
+            pace: 1.,
         }
+    }
+
+    pub fn stride(&mut self, speed: f32) {
+        if self.one_shot_timer > 0. {
+            return;
+        }
+        let (clip, normal) = if speed < 0.12 {
+            (AnimClip::Idle, 1.)
+        } else if speed < 2.35 {
+            (AnimClip::Walk, 1.56)
+        } else if speed < 4.6 {
+            (AnimClip::Jog, 3.5)
+        } else {
+            (AnimClip::Sprint, 5.9)
+        };
+        self.set_locomotion(clip);
+        self.pace = if clip == AnimClip::Idle {
+            1.
+        } else {
+            (speed / normal).clamp(0.55, 1.42)
+        };
     }
 
     pub fn play_one_shot(&mut self, clip: AnimClip, duration: f32) {
@@ -193,17 +216,22 @@ pub fn update_char_animations(
         let Ok(mut st) = states.get_mut(link.rig_root) else {
             continue;
         };
-        if st.current == Some(st.desired) {
-            continue;
-        }
         let Some(set) = bank.sets.get(link.model_key) else {
             continue;
         };
         let node = set.nodes[st.desired.index()];
+        if st.current == Some(st.desired) {
+            if st.loop_clip
+                && let Some(active) = player.animation_mut(node)
+            {
+                active.set_speed(st.pace);
+            }
+            continue;
+        }
         let blend = Duration::from_millis(if st.loop_clip { 180 } else { 110 });
         let active = transitions.play(&mut player, node, blend);
         if st.loop_clip {
-            active.repeat();
+            active.repeat().set_speed(st.pace);
         }
         st.current = Some(st.desired);
     }

@@ -31,3 +31,17 @@ jobs:
           cargo run -p osm-baker -- scan --dir /tmp/p1_demo --forbidden "jakarta,surabaya,sudirman,bca,freeport"
       - name: Run balance-sim smoke
         run: cargo run --release -p balance-sim
+
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check game formatting
+        run: cargo fmt --manifest-path apps/info_loker/Cargo.toml -- --check
+      - name: Lint desktop game
+        run: cargo clippy --manifest-path apps/info_loker/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Test desktop gameplay
+        run: cargo test --manifest-path apps/info_loker/Cargo.toml --locked
