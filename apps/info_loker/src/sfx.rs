@@ -14,6 +14,7 @@ pub enum SfxKind {
     Cash,
     Scam,
     Promo,
+    Siren,
 }
 
 #[derive(Resource)]
@@ -24,6 +25,7 @@ pub struct SfxBank {
     cash: Handle<AudioSource>,
     scam: Handle<AudioSource>,
     promo: Handle<AudioSource>,
+    siren: Handle<AudioSource>,
 }
 
 #[derive(Resource, Default)]
@@ -57,6 +59,9 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
             (1046.5, 0.22, 0.20),
         ])),
     });
+    let siren = sources.add(AudioSource {
+        bytes: Arc::from(synth_siren(0.65)),
+    });
     commands.insert_resource(SfxBank {
         click,
         notif,
@@ -64,6 +69,7 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
         cash,
         scam,
         promo,
+        siren,
     });
     let mut initial = Vec::new();
     if std::env::var_os("INFO_LOKER_SFX_TEST").is_some() {
@@ -86,6 +92,7 @@ pub fn flush_sfx(mut commands: Commands, bank: Option<Res<SfxBank>>, mut queue: 
             SfxKind::Cash => bank.cash.clone(),
             SfxKind::Scam => bank.scam.clone(),
             SfxKind::Promo => bank.promo.clone(),
+            SfxKind::Siren => bank.siren.clone(),
         };
         commands.spawn((
             AudioPlayer(handle),
@@ -127,6 +134,24 @@ fn synth_whistle(dur: f32) -> Vec<u8> {
         let env = (i as f32 / 200.0).min(1.0) * (1.0 - i as f32 / count as f32).powf(0.45);
         let s = phase.sin() * 0.14 * env;
         samples.push((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16);
+    }
+    encode_wav(&samples)
+}
+
+fn synth_siren(dur: f32) -> Vec<u8> {
+    let count = (SAMPLE_RATE as f32 * dur) as usize;
+    let mut samples = Vec::with_capacity(count);
+    let mut phase = 0.0_f32;
+    for i in 0..count {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let freq = if ((t * 3.0) as u32).is_multiple_of(2) {
+            720.0
+        } else {
+            980.0
+        };
+        phase += 2.0 * PI * freq / SAMPLE_RATE as f32;
+        let env = (i as f32 / 120.0).min(1.0) * (1.0 - i as f32 / count as f32).powf(0.3);
+        samples.push((phase.sin() * 0.12 * env * i16::MAX as f32) as i16);
     }
     encode_wav(&samples)
 }

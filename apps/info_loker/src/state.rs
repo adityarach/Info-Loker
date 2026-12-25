@@ -14,9 +14,9 @@ use crate::district::{
 use bevy::prelude::*;
 use il_content::load_vertical_slice;
 use il_core::ending::evaluate_ending;
-use il_core::loker::{ApplyOutcome, Listing, apply_listing, generate_listings};
+use il_core::loker::{ApplyOutcome, Listing, ScamPattern, apply_listing, generate_listings};
 use il_core::sim::Sim;
-use il_core::{Content, Event, Rng, RunState, StatKey};
+use il_core::{Content, Event, Rng, RunState, Skill, StatKey};
 use il_platform::{
     BukuNasib, LocalFsStorage, WorldSnapshot, load_run, load_world, save_run, save_world,
 };
@@ -45,14 +45,36 @@ pub enum GamePhase {
     Ending,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PhoneTab {
+    #[default]
+    Status,
+    Inbox,
+    Pinjol,
+    Toko,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatMsg {
+    pub sender: String,
+    pub role: String,
+    pub text: String,
+    pub time: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Interact {
     Board,
     Home,
     EnterAngkot,
+    EnterAmbulans,
     ParkVehicle,
     HelpExitVehicle,
     StartParkingDuty,
+    WarungMeal,
+    RefuelStation,
+    KlinikCheckIn,
+    TambangShift,
 }
 
 #[derive(Resource)]
@@ -86,8 +108,32 @@ pub struct GameSession {
     pub angkot_passengers: u32,
     pub angkot_stops_today: u32,
     pub angkot_target_stop: usize,
+    pub angkot_fuel: f32,
+    pub angkot_quote: String,
     pub parked_today: u32,
+    pub park_complaints: i64,
+    pub park_tips: i64,
     pub shift_cash_earned: i64,
+    // Ambulans & Tambang
+    pub driving_ambulans: bool,
+    pub amb_pos: Vec2,
+    pub amb_yaw: f32,
+    pub amb_speed: f32,
+    pub amb_siren: bool,
+    pub amb_has_patient: bool,
+    pub amb_call_pos: Vec2,
+    pub amb_calls_done: u32,
+    pub tambang_shifts_today: u32,
+    // Investigasi papan loker & HP
+    pub chatted_ids: Vec<u64>,
+    pub checked_addr_ids: Vec<u64>,
+    pub board_chat_reply: String,
+    pub phone_tab: PhoneTab,
+    pub inbox: Vec<ChatMsg>,
+    pub has_shoes: bool,
+    pub has_fan: bool,
+    pub has_vest: bool,
+    pub has_laptop: bool,
     pub debug_mode: bool,
 }
 
@@ -130,8 +176,30 @@ impl GameSession {
             angkot_passengers: 0,
             angkot_stops_today: 0,
             angkot_target_stop: 1,
+            angkot_fuel: 100.0,
+            angkot_quote: String::new(),
             parked_today: 0,
+            park_complaints: 0,
+            park_tips: 0,
             shift_cash_earned: 0,
+            driving_ambulans: false,
+            amb_pos: Vec2::new(KLINIK_POS.x, -8.6),
+            amb_yaw: std::f32::consts::FRAC_PI_2,
+            amb_speed: 0.0,
+            amb_siren: false,
+            amb_has_patient: false,
+            amb_call_pos: Vec2::new(-32.0, 2.5),
+            amb_calls_done: 0,
+            tambang_shifts_today: 0,
+            chatted_ids: Vec::new(),
+            checked_addr_ids: Vec::new(),
+            board_chat_reply: String::new(),
+            phone_tab: PhoneTab::Status,
+            inbox: initial_inbox(),
+            has_shoes: false,
+            has_fan: false,
+            has_vest: false,
+            has_laptop: false,
             debug_mode: std::env::var("INFO_LOKER_DEBUG").is_ok(),
         }
     }
@@ -144,17 +212,48 @@ impl GameSession {
         self.help_seen = true;
         match mode.as_str() {
             "board" => self.open_board(),
-            "phone" => self.phase = GamePhase::Phone,
+            "board_chat" => {
+                self.open_board();
+                self.chat_selected_listing();
+            }
+            "phone" => {
+                self.phone_tab = PhoneTab::Status;
+                self.phase = GamePhase::Phone;
+            }
+            "phone_inbox" => {
+                self.phone_tab = PhoneTab::Inbox;
+                self.phase = GamePhase::Phone;
+            }
+            "phone_toko" => {
+                self.phone_tab = PhoneTab::Toko;
+                self.phase = GamePhase::Phone;
+            }
             "map" => self.phase = GamePhase::Map,
             "help" => self.phase = GamePhase::Help,
+            "menu" => self.phase = GamePhase::Menu,
             "parkir" => {
                 self.player_pos = Vec2::new(15.2, 9.6);
                 self.player_yaw = -2.35;
+                self.parked_today = 1;
+                self.park_tips = 1_000;
                 self.phase = GamePhase::Playing;
             }
             "angkot" => {
                 self.driving_angkot = true;
+                self.angkot_passengers = 3;
+                self.angkot_fuel = 78.0;
+                self.angkot_stops_today = 1;
+                self.angkot_quote = "\"Kiri di depan papan loker, Bang!\"".into();
                 self.player_pos = self.angkot_pos;
+                self.phase = GamePhase::Playing;
+            }
+            "ambulans" => {
+                self.run.job_id = "supir_ambulans".into();
+                self.driving_ambulans = true;
+                self.amb_siren = true;
+                self.amb_pos = Vec2::new(26.0, -2.6);
+                self.amb_yaw = std::f32::consts::FRAC_PI_2;
+                self.player_pos = self.amb_pos;
                 self.phase = GamePhase::Playing;
             }
             _ => self.phase = GamePhase::Playing,
@@ -176,13 +275,30 @@ impl GameSession {
 
     pub fn current_objective(&self) -> ObjectiveInfo {
         let dist = |p: Vec2| format!(" ({:.0} m)", p.distance(self.player_pos));
+        if self.driving_ambulans {
+            let target = if self.amb_has_patient {
+                KLINIK_POS + Vec2::new(0.0, 6.0)
+            } else {
+                self.amb_call_pos
+            };
+            let label = if self.amb_has_patient {
+                "Antar pasien ke Klinik Harapan"
+            } else {
+                "Jemput pasien panggilan darurat"
+            };
+            return ObjectiveInfo {
+                title: format!("{label}{}", dist(target)),
+                hint: "[G] Sirene · WASD setir · [F] turun.".into(),
+                target_pos: Some(target),
+            };
+        }
         if self.driving_angkot {
             let (stop_pos, stop_name) = crate::district::ANGKOT_STOPS[self.angkot_target_stop];
             return ObjectiveInfo {
                 title: format!("Antar penumpang · {stop_name}{}", dist(stop_pos)),
                 hint: format!(
-                    "Penumpang: {} orang · WASD nyetir angkot · [F] turun kapan saja.",
-                    self.angkot_passengers
+                    "Penumpang: {} orang · BBM {:.0}% · [F] turun.",
+                    self.angkot_passengers, self.angkot_fuel
                 ),
                 target_pos: Some(stop_pos),
             };
@@ -248,11 +364,249 @@ impl GameSession {
             (self.parked_today as f32 / 3.0).clamp(0.0, 1.33)
         } else if self.is_angkot_job() {
             (self.angkot_stops_today as f32 / 3.0).clamp(0.0, 1.33)
-        } else if self.worked_today {
+        } else if self.run.job_id == "supir_ambulans" {
+            if self.amb_calls_done > 0 {
+                (self.amb_calls_done as f32).clamp(0.0, 1.33)
+            } else if self.worked_today {
+                1.0
+            } else {
+                0.0
+            }
+        } else if self.tambang_shifts_today > 0 || self.worked_today {
             1.0
         } else {
             0.0
         }
+    }
+
+    pub fn open_board(&mut self) {
+        if self.listings.is_empty() {
+            self.refresh_listings();
+        }
+        self.board_seen = true;
+        self.board_notice.clear();
+        self.board_chat_reply.clear();
+        self.board_selected = self
+            .board_selected
+            .min(self.listings.len().saturating_sub(1));
+        self.phase = GamePhase::Board;
+    }
+
+    pub fn listing_recruiter(&self, l: &Listing) -> (&'static str, &'static str) {
+        const COMPANIES: &[&str] = &[
+            "CV Sinar Harapan",
+            "PT Maju Lancar Abadi",
+            "UD Karya Bersama",
+            "Koperasi Sentosa",
+            "PT Rimba Jaya Mandiri",
+        ];
+        const NAMES: &[&str] = &[
+            "Bu Ratna",
+            "Pak Hendra",
+            "Mbak Siska",
+            "Pak Rudi",
+            "Mas Arif",
+        ];
+        let idx = (l.id as usize) % COMPANIES.len();
+        (COMPANIES[idx], NAMES[(idx + 2) % NAMES.len()])
+    }
+
+    pub fn chat_selected_listing(&mut self) {
+        let Some(l) = self.listings.get(self.board_selected).cloned() else {
+            return;
+        };
+        if !self.chatted_ids.contains(&l.id) {
+            self.chatted_ids.push(l.id);
+        }
+        let (comp, rec) = self.listing_recruiter(&l);
+        let reply = match l.scam {
+            Some(ScamPattern::BayarAdminDulu) => {
+                format!(
+                    "{rec} ({comp}): Selamat kak, langsung diterima! Transfer biaya seragam Rp350.000 dulu ya hari ini."
+                )
+            }
+            Some(ScamPattern::MintaKtpOtp) => {
+                format!(
+                    "{rec} ({comp}): Kirim foto KTP asli + kode OTP SMS sekarang untuk verifikasi HRD."
+                )
+            }
+            Some(ScamPattern::TekananTransfer) => {
+                format!(
+                    "{rec} ({comp}): Kuota tinggal 1! Kalau belum transfer deposit sekarang langsung kami alihkan."
+                )
+            }
+            Some(ScamPattern::GajiTidakMasukAkal) => {
+                format!(
+                    "{rec} ({comp}): Tanpa pengalaman langsung Rp15jt/bln, asal isi formulir & beli paket starter."
+                )
+            }
+            Some(ScamPattern::LokasiKabur) => {
+                format!(
+                    "{rec} ({comp}): Alamat menyusul setelah tanda tangan. Penempatan luar pulau langsung berangkat."
+                )
+            }
+            Some(ScamPattern::SkemaRekrutPiramida) => {
+                format!(
+                    "{rec} ({comp}): Bonus besar tiap bawa 5 teman bergabung, cukup setor modal awal."
+                )
+            }
+            None => {
+                format!(
+                    "{rec} ({comp}): Silakan datang bawa CV fotokopi ke lokasi sesuai jam kerja. Tidak dipungut biaya apa pun."
+                )
+            }
+        };
+        self.board_chat_reply = reply.clone();
+        self.board_notice = "Balasan perekrut diterima! Cek tanda bahaya sebelum melamar.".into();
+        self.inbox.insert(
+            0,
+            ChatMsg {
+                sender: rec.into(),
+                role: comp.into(),
+                text: reply,
+                time: self.clock_text().replace(':', "."),
+            },
+        );
+    }
+
+    pub fn check_address_selected_listing(&mut self) {
+        let Some(l) = self.listings.get(self.board_selected).cloned() else {
+            return;
+        };
+        if !self.checked_addr_ids.contains(&l.id) {
+            self.checked_addr_ids.push(l.id);
+            self.clock_h = (self.clock_h + 0.33).min(23.5);
+        }
+        let (comp, _) = self.listing_recruiter(&l);
+        let msg = if l.scam.is_some() {
+            format!("Cek lokasi (+20 mnt): Ruko {comp} kosong / tidak dikenal warga sekitar!")
+        } else {
+            let (_, wl) = self.workplace_for(&l.job_id);
+            format!("Cek lokasi (+20 mnt): {comp} aktif beroperasi di sekitar {wl}.")
+        };
+        self.board_chat_reply = msg.clone();
+        self.board_notice = msg;
+    }
+
+    pub fn report_selected_listing(&mut self) -> bool {
+        let Some(l) = self.listings.get(self.board_selected).cloned() else {
+            return false;
+        };
+        self.listings.remove(self.board_selected);
+        self.board_selected = self
+            .board_selected
+            .min(self.listings.len().saturating_sub(1));
+        if l.scam.is_some() {
+            self.run.uang += 25_000;
+            self.run.gain_skill(Skill::Jeli, 4);
+            self.run.stats.add(StatKey::NamaBaik, 4);
+            self.board_notice =
+                "Laporan valid! Loker palsu dicabut (+Rp 25.000, +4 Jeli, +Nama Baik)!".into();
+            self.toast = self.board_notice.clone();
+            true
+        } else {
+            self.run.stats.add(StatKey::NamaBaik, -3);
+            self.board_notice = "Itu lowongan asli! Hati-hati salah lapor (-3 Nama Baik).".into();
+            self.toast = self.board_notice.clone();
+            false
+        }
+    }
+
+    pub fn buy_warung_meal(&mut self, fancy: bool) -> bool {
+        let cost = if fancy { 20_000 } else { 10_000 };
+        if self.run.uang < cost {
+            self.toast = "Uang kurang buat makan di Warung Bu Sari!".into();
+            return false;
+        }
+        self.run.uang -= cost;
+        self.run
+            .stats
+            .add(StatKey::Kesehatan, if fancy { 14 } else { 8 });
+        self.run
+            .stats
+            .add(StatKey::Waras, if fancy { 10 } else { 5 });
+        self.run.stats.add(StatKey::Relasi, 2);
+        self.toast = if fancy {
+            "Makan paket komplit Warung Bu Sari (-Rp 20.000, +Sehat +Waras +Relasi).".into()
+        } else {
+            "Makan nasi bungkus Warung Bu Sari (-Rp 10.000, +Sehat +Waras).".into()
+        };
+        self.persist_save();
+        true
+    }
+
+    pub fn refuel_angkot(&mut self) -> bool {
+        let cost = 15_000;
+        if self.run.uang < cost {
+            self.toast = "Uang kurang untuk isi BBM!".into();
+            return false;
+        }
+        self.run.uang -= cost;
+        self.angkot_fuel = 100.0;
+        self.toast = "BBM Angkot terisi penuh (-Rp 15.000).".into();
+        self.persist_save();
+        true
+    }
+
+    pub fn buy_upgrade(&mut self, idx: usize) -> bool {
+        let (name, cost, already) = match idx {
+            0 => ("Sepatu Kerja", 95_000, self.has_shoes),
+            1 => ("Kipas Kos", 140_000, self.has_fan),
+            2 => ("Rompi & Peluit", 75_000, self.has_vest),
+            _ => ("Laptop Bekas", 450_000, self.has_laptop),
+        };
+        if already {
+            self.toast = format!("{name} sudah kamu miliki.");
+            return false;
+        }
+        if self.run.uang < cost {
+            self.toast = format!("Uang belum cukup untuk {name} (Rp {}).", fmt_rp(cost));
+            return false;
+        }
+        self.run.uang -= cost;
+        match idx {
+            0 => self.has_shoes = true,
+            1 => self.has_fan = true,
+            2 => self.has_vest = true,
+            _ => {
+                self.has_laptop = true;
+                self.run.gain_skill(Skill::Jeli, 10);
+                self.run.gain_skill(Skill::Ilmu, 10);
+            }
+        }
+        self.toast = format!("Berhasil membeli {name}!");
+        self.persist_save();
+        true
+    }
+
+    pub fn record_parking_complaint(&mut self) {
+        self.park_complaints += 5_000;
+        self.run.uang = (self.run.uang - 5_000).max(0);
+        self.run.stats.add(StatKey::NamaBaik, -2);
+        self.toast = "Pelanggan kesal menunggu lama! Komplain -Rp 5.000.".into();
+    }
+
+    pub fn complete_ambulans_delivery(&mut self) {
+        self.amb_has_patient = false;
+        self.amb_calls_done += 1;
+        self.worked_today = true;
+        self.run.uang += 50_000;
+        self.shift_cash_earned += 50_000;
+        self.run.stats.add(StatKey::NamaBaik, 4);
+        self.toast = "Pasien tiba selamat di Klinik Harapan! Bonus +Rp 50.000!".into();
+        self.persist_save();
+    }
+
+    pub fn do_tambang_shift(&mut self) {
+        self.tambang_shifts_today += 1;
+        self.worked_today = true;
+        self.clock_h = (self.clock_h + 2.5).min(23.0);
+        self.run.uang += 60_000;
+        self.shift_cash_earned += 60_000;
+        self.run.stats.add(StatKey::Energi, -20);
+        self.run.stats.add(StatKey::Waras, -3);
+        self.toast = "Shift inspeksi tambang selesai! (+Rp 60.000, +2.5 jam)".into();
+        self.persist_save();
     }
 
     pub fn start_new_run(&mut self) {
@@ -403,18 +757,6 @@ impl GameSession {
         true
     }
 
-    pub fn open_board(&mut self) {
-        if self.listings.is_empty() {
-            self.refresh_listings();
-        }
-        self.board_seen = true;
-        self.board_notice.clear();
-        self.board_selected = self
-            .board_selected
-            .min(self.listings.len().saturating_sub(1));
-        self.phase = GamePhase::Board;
-    }
-
     pub fn listing_details(&self, idx: usize) -> Option<(f32, String, String, f32)> {
         let l = self.listings.get(idx)?;
         // Tidak lagi membocorkan scam lewat angka peluang 92%!
@@ -498,10 +840,13 @@ impl GameSession {
 
     pub fn record_parking_cash(&mut self, amount: i64, msg: String) {
         let paid = if self.is_parking_job() {
-            amount
+            amount + if self.has_vest { 1_000 } else { 0 }
         } else {
             amount / 2
         };
+        if self.has_vest && self.is_parking_job() {
+            self.park_tips += 1_000;
+        }
         self.run.uang = self.run.uang.saturating_add(paid);
         self.shift_cash_earned += paid;
         if self.is_parking_job() {
@@ -546,28 +891,61 @@ impl GameSession {
         let before = self.run.uang;
         let report = sim.step_day_interactive(&mut self.run, work_frac);
         let net = self.run.uang - before;
+        let setoran = if self.is_parking_job() && self.parked_today >= 3 {
+            20_000
+        } else if self.is_angkot_job() && self.angkot_stops_today >= 3 {
+            25_000
+        } else {
+            0
+        };
+        if setoran > 0 {
+            self.run.uang -= setoran;
+        }
+        if self.has_fan {
+            self.run.stats.add(StatKey::Waras, 10);
+        }
         let mut msg = format!(
-            "Hari {} ({how}, kerja {:.0}%): upah Rp {} + tip langsung Rp {} - hidup Rp {} = {}Rp {}",
+            "Hari {} ({how}, kerja {:.0}%): upah Rp {} + tip Rp {} - setoran Rp {} - hidup Rp {} = {}Rp {}",
             self.run.day,
             work_frac * 100.0,
             fmt_rp(report.wage_earned),
             fmt_rp(self.shift_cash_earned),
+            fmt_rp(setoran),
             fmt_rp(report.living_cost),
-            if net >= 0 { "+" } else { "-" },
-            fmt_rp(net.abs())
+            if net - setoran >= 0 { "+" } else { "-" },
+            fmt_rp((net - setoran).abs())
         );
         if let Some(ref p) = report.promoted_to {
             let nama = self.content.job(p).map(|j| j.nama.as_str()).unwrap_or(p);
             msg.push_str(&format!(" · NAIK JABATAN ke {nama}!"));
         }
+        if self.run.day == 1 {
+            self.inbox.insert(
+                0,
+                ChatMsg {
+                    sender: "Ibu".into(),
+                    role: "Keluarga".into(),
+                    text: "Nak, sudah dapat kerja? Jangan lupa makan. Di rumah baik-baik saja."
+                        .into(),
+                    time: "19.30".into(),
+                },
+            );
+        }
         self.day_summary = msg.clone();
         self.toast = msg;
         self.worked_today = false;
         self.parked_today = 0;
+        self.park_complaints = 0;
+        self.park_tips = 0;
         self.angkot_stops_today = 0;
+        self.amb_calls_done = 0;
+        self.tambang_shifts_today = 0;
         self.shift_cash_earned = 0;
         self.board_refreshes_left = 2;
         self.driving_angkot = false;
+        self.driving_ambulans = false;
+        self.amb_siren = false;
+        self.angkot_quote.clear();
         self.clock_h = WORK_START_H;
         self.player_pos = PLAYER_SPAWN_POS;
         self.refresh_listings();
@@ -722,6 +1100,23 @@ pub fn fmt_rp(val: i64) -> String {
     } else {
         formatted
     }
+}
+
+fn initial_inbox() -> Vec<ChatMsg> {
+    vec![
+        ChatMsg {
+            sender: "Pak Darto".into(),
+            role: "Pemilik Kos Putra".into(),
+            text: "Pagi, Mas. Tiga hari lagi bayar kos ya (Rp350.000). Kalau belum dapat kerja, cek papan loker dekat Warung Bu Sari.".into(),
+            time: "06.45".into(),
+        },
+        ChatMsg {
+            sender: "Bu Sari".into(),
+            role: "Warung Bu Sari".into(),
+            text: "Sarapan nasi uduk & gorengan hangat sudah buka! Mampir sini tekan [E] kalau lapar.".into(),
+            time: "06.55".into(),
+        },
+    ]
 }
 
 fn current_seed() -> u64 {

@@ -22,8 +22,10 @@ pub const PARKING_MAX: Vec2 = Vec2::new(34.0, 27.0);
 /// Posisi landmark penting di distrik.
 pub const KOS_POS: Vec2 = Vec2::new(-18.0, -14.2);
 pub const HOME_INTERACT_POS: Vec2 = Vec2::new(-18.0, -9.2);
-pub const PLAYER_SPAWN_POS: Vec2 = Vec2::new(-14.6, -6.5);
+pub const PLAYER_SPAWN_POS: Vec2 = Vec2::new(-14.6, -6.4);
 pub const BOARD_POS: Vec2 = Vec2::new(-9.6, -7.2);
+pub const BOARD_YAW: f32 = -1.05;
+pub const WARUNG_POS: Vec2 = Vec2::new(-11.2, -11.4);
 pub const PARKING_DUTY_POS: Vec2 = Vec2::new(18.0, 14.0);
 pub const ANGKOT_BAY_POS: Vec2 = Vec2::new(16.0, -3.1);
 pub const KLINIK_POS: Vec2 = Vec2::new(38.0, -14.0);
@@ -67,8 +69,8 @@ pub fn build_district_colliders() -> Vec<ColliderBox> {
     vec![
         // Kos Mawar (NW)
         ColliderBox::from_center(KOS_POS.x, KOS_POS.y, 3.6, 3.2, 5.2),
-        // Warung Kopi Bu Sari (NW)
-        ColliderBox::from_center(-29.0, -11.5, 2.2, 1.5, 3.0),
+        // Warung Bu Sari (NW, tepat sebelah Kos Putra!)
+        ColliderBox::from_center(WARUNG_POS.x, WARUNG_POS.y, 2.2, 1.5, 3.0),
         // Papan Info Loker
         ColliderBox::from_center(BOARD_POS.x, BOARD_POS.y, 1.35, 0.35, 3.0),
         // Deretan ruko NE (facing South +Z)

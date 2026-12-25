@@ -6,7 +6,7 @@ use crate::district::{
     PARKING_MIN, ROAD_HALF_W, TAMBANG_POS, WORLD_MAX, WORLD_MIN,
 };
 use crate::sfx::{SfxKind, SfxQueue};
-use crate::state::{GamePhase, GameSession, Interact, fmt_rp};
+use crate::state::{GamePhase, GameSession, Interact, PhoneTab, fmt_rp};
 use crate::world_view::{NearbyInteract, ParkState, ParkableMotor, Player};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
@@ -62,6 +62,11 @@ pub enum UiAction {
     SelectBoardFlyer(usize),
     ApplySelectedListing,
     RefreshListings,
+    ChatRecruiter,
+    CheckAddress,
+    ReportListing,
+    SetPhoneTab(PhoneTab),
+    BuyUpgrade(usize),
     TakePinjol,
     RepayDebt,
     EventChoice(usize),
@@ -727,13 +732,45 @@ pub fn handle_game_input(
                                 SfxKind::Click
                             });
                         }
+                        Some((Interact::WarungMeal, _, _)) => {
+                            anim.play_one_shot(AnimClip::Interact, 1.0);
+                            if session.buy_warung_meal(false) {
+                                sfx.0.push(SfxKind::Cash);
+                            } else {
+                                sfx.0.push(SfxKind::Click);
+                            }
+                        }
+                        Some((Interact::RefuelStation, _, _)) => {
+                            if session.refuel_angkot() {
+                                sfx.0.push(SfxKind::Cash);
+                            } else {
+                                sfx.0.push(SfxKind::Click);
+                            }
+                        }
+                        Some((Interact::KlinikCheckIn, _, _)) => {
+                            session.worked_today = true;
+                            session.toast =
+                                "Absen Klinik Harapan tercatat! Naik Ambulans [F] untuk panggilan darurat."
+                                    .into();
+                            sfx.0.push(SfxKind::Notif);
+                        }
+                        Some((Interact::TambangShift, _, _)) => {
+                            anim.play_one_shot(AnimClip::Interact, 1.2);
+                            session.do_tambang_shift();
+                            sfx.0.push(SfxKind::Cash);
+                        }
+                        Some((Interact::EnterAmbulans, _, _)) => {
+                            session.toast =
+                                "Tekan [F] untuk masuk Ambulans & [G] menyalakan sirene.".into();
+                            sfx.0.push(SfxKind::Click);
+                        }
                         Some((Interact::EnterAngkot, _, _)) => {
                             session.toast =
                                 "Tekan [F] untuk masuk dan menyetir angkot biru.".into();
                             sfx.0.push(SfxKind::Click);
                         }
                         _ => {
-                            session.toast = "Dekati motor parkir, Papan Info Loker, Angkot [F], atau Kos Mawar.".into();
+                            session.toast = "Dekati motor parkir, Papan Info Loker, Warung, Angkot [F], atau Kos Putra.".into();
                             sfx.0.push(SfxKind::Click);
                         }
                     }
@@ -778,6 +815,12 @@ pub fn handle_game_input(
                 apply_action(UiAction::SelectBoardFlyer(next), &mut session, &mut sfx);
             } else if count > 0 && keys.just_pressed(KeyCode::Enter) {
                 apply_action(UiAction::ApplySelectedListing, &mut session, &mut sfx);
+            } else if count > 0 && keys.just_pressed(KeyCode::KeyC) {
+                apply_action(UiAction::ChatRecruiter, &mut session, &mut sfx);
+            } else if count > 0 && keys.just_pressed(KeyCode::KeyI) {
+                apply_action(UiAction::CheckAddress, &mut session, &mut sfx);
+            } else if count > 0 && keys.just_pressed(KeyCode::KeyQ) {
+                apply_action(UiAction::ReportListing, &mut session, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyR) {
                 apply_action(UiAction::RefreshListings, &mut session, &mut sfx);
             }
@@ -786,6 +829,30 @@ pub fn handle_game_input(
             if keys.just_pressed(KeyCode::Tab) || keys.just_pressed(KeyCode::Escape) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Playing),
+                    &mut session,
+                    &mut sfx,
+                );
+            } else if keys.just_pressed(KeyCode::Digit1) {
+                apply_action(
+                    UiAction::SetPhoneTab(PhoneTab::Status),
+                    &mut session,
+                    &mut sfx,
+                );
+            } else if keys.just_pressed(KeyCode::Digit2) {
+                apply_action(
+                    UiAction::SetPhoneTab(PhoneTab::Inbox),
+                    &mut session,
+                    &mut sfx,
+                );
+            } else if keys.just_pressed(KeyCode::Digit3) {
+                apply_action(
+                    UiAction::SetPhoneTab(PhoneTab::Pinjol),
+                    &mut session,
+                    &mut sfx,
+                );
+            } else if keys.just_pressed(KeyCode::Digit4) {
+                apply_action(
+                    UiAction::SetPhoneTab(PhoneTab::Toko),
                     &mut session,
                     &mut sfx,
                 );
@@ -889,6 +956,32 @@ fn apply_action(act: UiAction, session: &mut GameSession, sfx: &mut SfxQueue) {
         UiAction::RefreshListings => {
             if session.try_refresh_listings() {
                 sfx.0.push(SfxKind::Notif);
+            } else {
+                sfx.0.push(SfxKind::Click);
+            }
+        }
+        UiAction::ChatRecruiter => {
+            session.chat_selected_listing();
+            sfx.0.push(SfxKind::Notif);
+        }
+        UiAction::CheckAddress => {
+            session.check_address_selected_listing();
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::ReportListing => {
+            if session.report_selected_listing() {
+                sfx.0.push(SfxKind::Cash);
+            } else {
+                sfx.0.push(SfxKind::Scam);
+            }
+        }
+        UiAction::SetPhoneTab(tab) => {
+            session.phone_tab = tab;
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::BuyUpgrade(idx) => {
+            if session.buy_upgrade(idx) {
+                sfx.0.push(SfxKind::Cash);
             } else {
                 sfx.0.push(SfxKind::Click);
             }
@@ -1023,8 +1116,16 @@ pub fn update_hud(
         **t = format!("Rp{}", fmt_rp(session.run.uang));
     }
     if let Ok(mut t) = job_q.single_mut() {
-        **t = if session.driving_angkot {
-            format!("Angkot · {} penumpang", session.angkot_passengers)
+        **t = if session.driving_ambulans {
+            format!(
+                "Ambulans · Sirene {}",
+                if session.amb_siren { "ON" } else { "OFF" }
+            )
+        } else if session.driving_angkot {
+            format!(
+                "Angkot · BBM {:.0}% · {} pnp",
+                session.angkot_fuel, session.angkot_passengers
+            )
         } else {
             format!("{} (T{})", session.job_name(), session.job_tier())
         };
@@ -1048,6 +1149,7 @@ pub fn update_hud(
                 Interact::Board => "[E] Baca lowongan".into(),
                 Interact::Home => "[E] Masuk Kos Putra".into(),
                 Interact::EnterAngkot => "[F] Naik angkot".into(),
+                Interact::EnterAmbulans => "[F] Naik ambulans".into(),
                 _ => format!("[E] {lbl}"),
             };
         } else {
@@ -1152,8 +1254,9 @@ pub fn update_board_selection_ui(
             let (chance, reqs, wp, dist) = session
                 .listing_details(session.board_selected)
                 .unwrap_or((0.5, "Standar".into(), "Kota".into(), 0.0));
+            let (comp, rec) = session.listing_recruiter(l);
             **t = format!(
-                "Sumber   : {stamp}\nUpah/hr  : Rp {}\nShift    : 07:00 - 20:00\nPeluang  : {:.0}%\nSyarat   : {reqs}\nLokasi   : {wp} ({dist:.0} m)\nDompetmu : Rp {} | Utang: Rp {}",
+                "Perush   : {comp} ({rec})\nSumber   : {stamp}\nUpah/hr  : Rp {}\nShift    : 07:00 - 20:00\nPeluang  : {:.0}%\nSyarat   : {reqs}\nLokasi   : {wp} ({dist:.0} m)\nDompetmu : Rp {} | Utang: Rp {}",
                 fmt_rp(l.advertised_wage),
                 chance * 100.0,
                 fmt_rp(session.run.uang),
@@ -1181,7 +1284,11 @@ pub fn update_board_selection_ui(
         }
     }
     if let Ok(mut n) = notice_q.single_mut() {
-        **n = session.board_notice.clone();
+        **n = if !session.board_chat_reply.is_empty() {
+            session.board_chat_reply.clone()
+        } else {
+            session.board_notice.clone()
+        };
     }
 }
 
@@ -1199,6 +1306,13 @@ pub fn rebuild_modal_ui(
         ^ ((session.run.uang as u64).wrapping_mul(31))
         ^ ((session.run.utang as u64).wrapping_mul(17))
         ^ ((session.board_notice.len() as u64) << 24)
+        ^ ((session.board_chat_reply.len() as u64) << 30)
+        ^ ((session.phone_tab as u64) << 36)
+        ^ ((session.inbox.len() as u64) << 44)
+        ^ (if session.has_shoes { 1 << 50 } else { 0 })
+        ^ (if session.has_fan { 1 << 51 } else { 0 })
+        ^ (if session.has_vest { 1 << 52 } else { 0 })
+        ^ (if session.has_laptop { 1 << 53 } else { 0 })
         ^ ((session.buku_nasib.unlocked_endings.len() as u64) << 40);
 
     if cache.last_phase == Some(session.phase) && cache.last_revision == rev {
@@ -1391,7 +1505,7 @@ fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             (
                 C_GOLD,
                 "1. Baca Papan Info Loker [E]",
-                "Jalan di trotoar dari Kos Mawar ke papan kayu hijau. Kamera akan mendekat untuk memeriksa brosur, peluang diterima, syarat, dan tanda loker palsu.",
+                "Jalan di trotoar dari Kos Putra ke papan kayu hijau. Kamera akan mendekat untuk memeriksa brosur, chat perekrut [C], cek lokasi [I], dan lapor loker palsu [Q].",
             ),
             (
                 C_ORANGE,
@@ -1405,8 +1519,8 @@ fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             ),
             (
                 C_HOME,
-                "4. Pulang ke Kos Mawar [E]",
-                "Tidur di gerbang Kos Mawar untuk mencairkan upah harian, membayar biaya hidup, dan memicu kejadian kota.",
+                "4. Pulang ke Kos Putra [E]",
+                "Tidur di gerbang Kos Putra untuk mencairkan upah shift (proporsional kerja), membayar setoran/hidup, dan memicu kejadian kota.",
             ),
         ] {
             c.spawn((
@@ -1725,6 +1839,39 @@ fn build_corkboard_card(root: &mut ChildSpawnerCommands, session: &GameSession, 
                     })
                     .with_children(|btns| {
                         if !session.listings.is_empty() {
+                            btns.spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                flex_wrap: FlexWrap::Wrap,
+                                column_gap: Val::Px(6.0),
+                                row_gap: Val::Px(6.0),
+                                ..default()
+                            })
+                            .with_children(|inv| {
+                                spawn_action_button(
+                                    inv,
+                                    fonts,
+                                    "Chat [C]",
+                                    C_BLUE,
+                                    Color::WHITE,
+                                    UiAction::ChatRecruiter,
+                                );
+                                spawn_action_button(
+                                    inv,
+                                    fonts,
+                                    "Cek Lokasi [I]",
+                                    C_ORANGE,
+                                    Color::WHITE,
+                                    UiAction::CheckAddress,
+                                );
+                                spawn_action_button(
+                                    inv,
+                                    fonts,
+                                    "Lapor [Q]",
+                                    C_RED,
+                                    Color::WHITE,
+                                    UiAction::ReportListing,
+                                );
+                            });
                             spawn_action_button(
                                 btns,
                                 fonts,
@@ -1801,7 +1948,7 @@ fn build_big_map_card(root: &mut ChildSpawnerCommands, session: &GameSession, fo
             .with_children(|leg| {
                 for (lbl, col) in [
                     ("Kamu (Live)", Color::WHITE),
-                    ("Kos Mawar (Tidur & Gajian)", C_HOME),
+                    ("Kos Putra (Tidur & Gajian)", C_HOME),
                     ("Papan Info Loker", C_GOLD),
                     ("Lahan Parkir Pasar", C_ORANGE),
                     ("Pangkalan Angkot [F]", C_WORK),
@@ -1841,63 +1988,158 @@ fn build_big_map_card(root: &mut ChildSpawnerCommands, session: &GameSession, fo
 }
 
 fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts: &UiFonts) {
-    spawn_card(root, 480.0, C_GREEN, |c| {
+    spawn_card(root, 540.0, C_GREEN, |c| {
         c.spawn((
-            Text::new("HP: STATUS, DOMPET & PINJOL"),
+            Text::new("HP · KOTA GEMAH RIPAH"),
             tf(&fonts.bold, 16.5),
             TextColor(C_GREEN),
         ));
-        c.spawn((
-            Text::new(format!(
-                "Hari {} · {} · {} (T{})\nDompet: Rp {} | Utang: Rp {} (bunga 14%/bln)\nJeli: {} | Kerja hari ini: {:.0}% | Sisa ganti brosur: {}",
-                session.run.day + 1,
-                session.clock_text(),
-                session.job_name(),
-                session.job_tier(),
-                fmt_rp(session.run.uang),
-                fmt_rp(session.run.utang),
-                session.run.skill(Skill::Jeli),
-                session.shift_work_fraction() * 100.0,
-                session.board_refreshes_left,
-            )),
-            tf(&fonts.typewriter, 11.5),
-            TextColor(C_GOLD),
-        ));
-        spawn_stat_bar(c, fonts, "Sehat ", StatBarKind::Sehat, C_GREEN);
-        spawn_stat_bar(c, fonts, "Waras ", StatBarKind::Waras, C_BLUE);
-        spawn_stat_bar(c, fonts, "Nama  ", StatBarKind::Nama, C_GOLD);
-        spawn_stat_bar(c, fonts, "Relasi", StatBarKind::Relasi, C_ORANGE);
-        if !session.day_summary.is_empty() {
-            c.spawn((
-                Text::new(session.day_summary.clone()),
-                tf(&fonts.hand, 15.5),
-                TextColor(C_TEXT),
-            ));
-        }
         c.spawn(Node {
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::Wrap,
-            column_gap: Val::Px(8.0),
+            column_gap: Val::Px(6.0),
             row_gap: Val::Px(6.0),
             ..default()
         })
+        .with_children(|tabs| {
+            for (tab, label) in [
+                (PhoneTab::Status, "[1] Status"),
+                (PhoneTab::Inbox, "[2] Ngobrol"),
+                (PhoneTab::Pinjol, "[3] DanaKilat"),
+                (PhoneTab::Toko, "[4] Toko"),
+            ] {
+                let active = session.phone_tab == tab;
+                spawn_action_button(
+                    tabs,
+                    fonts,
+                    label,
+                    if active { C_GOLD } else { C_BG_SOFT },
+                    if active { C_INK } else { C_TEXT },
+                    UiAction::SetPhoneTab(tab),
+                );
+            }
+        });
+
+        match session.phone_tab {
+            PhoneTab::Status => {
+                c.spawn((
+                    Text::new(format!(
+                        "Hari {} · {} · {} (T{})\nDompet: Rp {} | Utang: Rp {}\nJeli: {} | Kerja hari ini: {:.0}% | Sisa ganti brosur: {}",
+                        session.run.day + 1,
+                        session.clock_text(),
+                        session.job_name(),
+                        session.job_tier(),
+                        fmt_rp(session.run.uang),
+                        fmt_rp(session.run.utang),
+                        session.run.skill(Skill::Jeli),
+                        session.shift_work_fraction() * 100.0,
+                        session.board_refreshes_left,
+                    )),
+                    tf(&fonts.typewriter, 11.5),
+                    TextColor(C_GOLD),
+                ));
+                spawn_stat_bar(c, fonts, "Sehat ", StatBarKind::Sehat, C_GREEN);
+                spawn_stat_bar(c, fonts, "Waras ", StatBarKind::Waras, C_BLUE);
+                spawn_stat_bar(c, fonts, "Nama  ", StatBarKind::Nama, C_GOLD);
+                spawn_stat_bar(c, fonts, "Relasi", StatBarKind::Relasi, C_ORANGE);
+            }
+            PhoneTab::Inbox => {
+                for m in session.inbox.iter().take(4) {
+                    c.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            padding: UiRect::all(Val::Px(8.0)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(2.0),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(6.0)),
+                            ..default()
+                        },
+                        BackgroundColor(C_BG_SOFT),
+                        BorderColor::all(Color::srgba(0.98, 0.80, 0.22, 0.35)),
+                        children![
+                            (
+                                Text::new(format!("{} · {} ({})", m.sender, m.role, m.time)),
+                                tf(&fonts.bold, 11.5),
+                                TextColor(C_GOLD)
+                            ),
+                            (
+                                Text::new(m.text.clone()),
+                                tf(&fonts.body, 11.0),
+                                TextColor(C_TEXT)
+                            ),
+                        ],
+                    ));
+                }
+            }
+            PhoneTab::Pinjol => {
+                c.spawn((
+                    Text::new(format!(
+                        "Dompet: Rp {}\nUtang aktif: Rp {} (bunga 14%/bulan!)\nHati-hati spiral utang pinjol.",
+                        fmt_rp(session.run.uang),
+                        fmt_rp(session.run.utang)
+                    )),
+                    tf(&fonts.typewriter, 12.0),
+                    TextColor(C_GOLD),
+                ));
+                c.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(8.0),
+                    ..default()
+                })
+                .with_children(|b| {
+                    spawn_action_button(
+                        b,
+                        fonts,
+                        "Pinjol +2jt [P]",
+                        C_RED,
+                        Color::WHITE,
+                        UiAction::TakePinjol,
+                    );
+                    spawn_action_button(
+                        b,
+                        fonts,
+                        "Cicil Utang [T]",
+                        C_GREEN,
+                        Color::WHITE,
+                        UiAction::RepayDebt,
+                    );
+                });
+            }
+            PhoneTab::Toko => {
+                let items = [
+                    (0, "Sepatu Kerja (+15% lari) - Rp95rb", session.has_shoes),
+                    (1, "Kipas Kos (+10 Waras tidur) - Rp140rb", session.has_fan),
+                    (2, "Rompi & Peluit (+Rp1rb tip) - Rp75rb", session.has_vest),
+                    (
+                        3,
+                        "Laptop Bekas (+10 Jeli/Ilmu) - Rp450rb",
+                        session.has_laptop,
+                    ),
+                ];
+                for (idx, lbl, owned) in items {
+                    let txt = if owned {
+                        format!("[DIMILIKI] {lbl}")
+                    } else {
+                        lbl.to_string()
+                    };
+                    spawn_action_button(
+                        c,
+                        fonts,
+                        &txt,
+                        if owned { C_BG_SOFT } else { C_BLUE },
+                        if owned { C_MUTED } else { Color::WHITE },
+                        UiAction::BuyUpgrade(idx),
+                    );
+                }
+            }
+        }
+        c.spawn(Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(8.0),
+            ..default()
+        })
         .with_children(|btns| {
-            spawn_action_button(
-                btns,
-                fonts,
-                "Pinjol +2jt [P]",
-                C_RED,
-                Color::WHITE,
-                UiAction::TakePinjol,
-            );
-            spawn_action_button(
-                btns,
-                fonts,
-                "Cicil Utang [T]",
-                C_GREEN,
-                Color::WHITE,
-                UiAction::RepayDebt,
-            );
             spawn_action_button(
                 btns,
                 fonts,

@@ -5,9 +5,10 @@
 
 use crate::anims::{AnimClip, CharAnimState, load_char_anim_bank};
 use crate::district::{
-    ANGKOT_BAY_POS, ANGKOT_STOPS, BOARD_POS, HOME_INTERACT_POS, KLINIK_POS, KOS_POS, PARKING_BAYS,
-    PARKING_DUTY_POS, PARKING_MAX, PARKING_MIN, PARKING_Y, ROAD_HALF_W, ROAD_Y, SIDEWALK_OUTER,
-    SIDEWALK_Y, TAMBANG_POS, WORLD_MAX, WORLD_MIN, build_district_colliders, ground_height,
+    ANGKOT_BAY_POS, ANGKOT_STOPS, BOARD_POS, BOARD_YAW, HOME_INTERACT_POS, KLINIK_POS, KOS_POS,
+    PARKING_BAYS, PARKING_DUTY_POS, PARKING_MAX, PARKING_MIN, PARKING_Y, ROAD_HALF_W, ROAD_Y,
+    SIDEWALK_OUTER, SIDEWALK_Y, TAMBANG_POS, WARUNG_POS, WORLD_MAX, WORLD_MIN,
+    build_district_colliders, ground_height,
 };
 use crate::sfx::{SfxKind, SfxQueue};
 use crate::state::{GamePhase, GameSession, Interact};
@@ -34,6 +35,14 @@ pub struct Player;
 
 #[derive(Component)]
 pub struct PlayerAngkot;
+
+#[derive(Component)]
+pub struct PlayerAmbulans;
+
+#[derive(Component)]
+pub struct SirenLight {
+    pub is_red: bool,
+}
 
 #[derive(Component)]
 pub struct AmbientTraffic {
@@ -130,13 +139,18 @@ pub fn setup_world(
     // 3. Pohon kelapa, pohon rindang, semak & rambu CC0 Quaternius
     spawn_tropical_foliage(&mut commands, &asset_server);
 
-    // 4. Kendaraan: Angkot biru yang bisa dikendarai (`[F]`), lalu lintas ambient, dan 3 motor job Tukang Parkir!
+    // 4. Kendaraan: Angkot biru (`[F]`), Ambulans (`[F]`/`[G]` sirene), 3 warna motor matic!
     let angkot_scene =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kit/angkot.glb"));
     let amb_scene =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kit/ambulans.glb"));
-    let motor_scene =
+    let motor_red =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kit/motor_matic.glb"));
+    let motor_white =
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kit/motor_matic_white.glb"));
+    let motor_teal =
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kit/motor_matic_teal.glb"));
+    let motor_variants = [motor_red, motor_white, motor_teal];
 
     let angkot_decal_mat = materials.add(StandardMaterial {
         base_color_texture: Some(asset_server.load("textures/angkot_rear.png")),
@@ -162,22 +176,60 @@ pub fn setup_world(
             ));
         });
 
-    // Ambulans parkir rapi di depan Klinik Harapan
+    // Ambulans interaktif di depan Klinik Harapan (dilengkapi lampu sirene merah/biru!)
     let ky = ground_height(KLINIK_POS.x, -8.5);
-    commands.spawn((
-        WorldAssetRoot(amb_scene),
-        Transform::from_xyz(KLINIK_POS.x, ky, -8.6)
-            .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
-    ));
+    commands
+        .spawn((
+            PlayerAmbulans,
+            WorldAssetRoot(amb_scene),
+            Transform::from_xyz(KLINIK_POS.x, ky, -8.6)
+                .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+        ))
+        .with_children(|r| {
+            r.spawn((
+                SirenLight { is_red: true },
+                PointLight {
+                    color: Color::srgb(1.0, 0.12, 0.12),
+                    intensity: 0.0,
+                    range: 16.0,
+                    ..default()
+                },
+                Transform::from_xyz(-0.45, 2.55, 0.0),
+            ));
+            r.spawn((
+                SirenLight { is_red: false },
+                PointLight {
+                    color: Color::srgb(0.14, 0.42, 1.0),
+                    intensity: 0.0,
+                    range: 16.0,
+                    ..default()
+                },
+                Transform::from_xyz(0.45, 2.55, 0.0),
+            ));
+            let red_cross = materials.add(Color::srgb(0.84, 0.14, 0.14));
+            r.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.18, 0.62, 0.04))),
+                MeshMaterial3d(red_cross.clone()),
+                Transform::from_xyz(0.0, 1.48, 2.02),
+            ));
+            r.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.62, 0.18, 0.04))),
+                MeshMaterial3d(red_cross),
+                Transform::from_xyz(0.0, 1.48, 2.02),
+            ));
+        });
 
-    // Motor parkir hiasan di depan Warung Kopi & Kos Mawar
-    for &(mx, mz, yaw) in &[
-        (-21.8_f32, -9.8_f32, 0.3_f32),
-        (-23.2, -9.8, 0.1),
-        (-27.8, -8.8, -0.4),
-    ] {
+    // Motor parkir hiasan beragam warna (merah, putih, teal) di depan Warung Bu Sari & Kos Putra
+    for (idx, &(mx, mz, yaw)) in [
+        (-15.2_f32, -8.8_f32, 0.35_f32),
+        (-16.4, -8.9, 0.15),
+        (-21.2, -9.8, -0.35),
+    ]
+    .iter()
+    .enumerate()
+    {
         commands.spawn((
-            WorldAssetRoot(motor_scene.clone()),
+            WorldAssetRoot(motor_variants[idx % motor_variants.len()].clone()),
             Transform::from_xyz(mx, ground_height(mx, mz), mz)
                 .with_rotation(Quat::from_rotation_y(yaw)),
         ));
@@ -221,7 +273,7 @@ pub fn setup_world(
                 target_pos: bay_pos,
                 target_yaw: bay_yaw,
             },
-            WorldAssetRoot(motor_scene.clone()),
+            WorldAssetRoot(motor_variants[i % motor_variants.len()].clone()),
             Transform::from_xyz(pos.x, ground_height(pos.x, pos.y), pos.y)
                 .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
         ));
@@ -309,12 +361,12 @@ pub fn setup_world(
             ..default()
         },
         FollowCamera {
-            yaw: -std::f32::consts::FRAC_PI_2,
-            pitch: 0.22,
-            distance: 6.2,
+            yaw: -1.32,
+            pitch: 0.15,
+            distance: 5.5,
         },
-        Transform::from_xyz(sp.x - 5.8, py + 2.9, sp.y + 0.6)
-            .looking_at(Vec3::new(sp.x + 2.0, py + 1.35, sp.y), Vec3::Y),
+        Transform::from_xyz(sp.x - 5.4, py + 2.3, sp.y + 1.4)
+            .looking_at(Vec3::new(sp.x + 4.8, py + 1.55, sp.y - 1.5), Vec3::Y),
     ));
 }
 
@@ -616,10 +668,10 @@ fn spawn_sculta_district(
     ));
     commands.spawn((WorldAssetRoot(kos), Transform::from_xyz(-41.0, 0.0, -14.0)));
 
-    // Warung Kopi Bu Sari (NW) & Pos Parkir (SE)
+    // Warung Bu Sari (tepat di sebelah Kos Putra agar terbingkai hero shot!) & Pos Parkir (SE)
     commands.spawn((
         WorldAssetRoot(warung.clone()),
-        Transform::from_xyz(-29.0, 0.0, -11.5),
+        Transform::from_xyz(WARUNG_POS.x, 0.0, WARUNG_POS.y),
     ));
     commands.spawn((
         WorldAssetRoot(warung),
@@ -627,11 +679,26 @@ fn spawn_sculta_district(
             .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
     ));
 
-    // Papan Info Loker 3D (tepat di pinggir trotoar Utara menghadap pemain!)
-    commands.spawn((
-        WorldAssetRoot(board),
-        Transform::from_xyz(BOARD_POS.x, SIDEWALK_Y, BOARD_POS.y),
-    ));
+    // Papan Info Loker 3D (dimiringkan agar muka brosur menghadap pemain di koridor hero shot!)
+    let board_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/papan_loker_face.png")),
+        emissive: LinearRgba::new(0.12, 0.10, 0.06, 1.0),
+        perceptual_roughness: 0.78,
+        ..default()
+    });
+    commands
+        .spawn((
+            WorldAssetRoot(board),
+            Transform::from_xyz(BOARD_POS.x, SIDEWALK_Y, BOARD_POS.y)
+                .with_rotation(Quat::from_rotation_y(BOARD_YAW)),
+        ))
+        .with_children(|r| {
+            r.spawn((
+                Mesh3d(meshes.add(Rectangle::new(2.38, 1.46))),
+                MeshMaterial3d(board_mat),
+                Transform::from_xyz(0.0, 1.80, 0.088),
+            ));
+        });
 
     // Deretan Ruko 2 lantai NE (menghadap Selatan +Z) + Klinik Harapan
     for &rx in &[14.0_f32, 21.0, 28.0, KLINIK_POS.x] {
@@ -710,24 +777,16 @@ fn spawn_signage_and_life_props(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) {
-    // 1. Papan Info Loker 3D: tekstur corkboard "INFO LOKER" + 4 brosur warna terbaca langsung!
-    let board_mat = materials.add(StandardMaterial {
-        base_color_texture: Some(asset_server.load("textures/papan_loker_face.png")),
-        emissive: LinearRgba::new(0.10, 0.08, 0.05, 1.0),
-        perceptual_roughness: 0.78,
-        ..default()
-    });
-    commands.spawn((
-        Mesh3d(meshes.add(Rectangle::new(2.38, 1.46))),
-        MeshMaterial3d(board_mat),
-        Transform::from_xyz(BOARD_POS.x, SIDEWALK_Y + 1.80, BOARD_POS.y + 0.088),
-    ));
-
-    // 2. Signage "WARUNG BU SARI" + awning garis teal + meja & bangku plastik biru/merah!
+    // 1. Signage "WARUNG BU SARI" + awning garis teal + etalase gorengan + meja & bangku plastik!
     let warung_mat = materials.add(StandardMaterial {
         base_color_texture: Some(asset_server.load("textures/warung_sign.png")),
         emissive: LinearRgba::new(0.08, 0.06, 0.02, 1.0),
         perceptual_roughness: 0.65,
+        ..default()
+    });
+    let etalase_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/etalase_gorengan.png")),
+        perceptual_roughness: 0.25,
         ..default()
     });
     let awning_teal = materials.add(StandardMaterial {
@@ -751,12 +810,18 @@ fn spawn_signage_and_life_props(
     commands.spawn((
         Mesh3d(meshes.add(Rectangle::new(2.85, 1.02))),
         MeshMaterial3d(warung_mat),
-        Transform::from_xyz(-29.0, 2.75, -10.12),
+        Transform::from_xyz(WARUNG_POS.x, 3.05, WARUNG_POS.y + 1.65),
     ));
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(4.85, 0.08, 1.65))),
         MeshMaterial3d(awning_teal.clone()),
-        Transform::from_xyz(-29.0, 2.28, -9.62).with_rotation(Quat::from_rotation_x(0.26)),
+        Transform::from_xyz(WARUNG_POS.x, 2.28, WARUNG_POS.y + 1.88)
+            .with_rotation(Quat::from_rotation_x(0.26)),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Rectangle::new(1.12, 0.56))),
+        MeshMaterial3d(etalase_mat),
+        Transform::from_xyz(WARUNG_POS.x - 0.92, 1.43, WARUNG_POS.y + 1.02),
     ));
     // Meja + bangku plastik khas warung Indonesia
     let wood_mat = materials.add(Color::srgb(0.46, 0.28, 0.14));
@@ -765,21 +830,16 @@ fn spawn_signage_and_life_props(
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(1.30, 0.07, 0.76))),
         MeshMaterial3d(wood_mat.clone()),
-        Transform::from_xyz(-26.8, 0.76, -9.3),
+        Transform::from_xyz(WARUNG_POS.x + 1.45, 0.76, WARUNG_POS.y + 2.15),
     ));
-    for &(sx, sz) in &[
-        (-27.3, -9.55),
-        (-26.3, -9.55),
-        (-27.3, -9.05),
-        (-26.3, -9.05),
-    ] {
+    for &(sx, sz) in &[(0.95, 1.90), (1.95, 1.90), (0.95, 2.40), (1.95, 2.40)] {
         commands.spawn((
             Mesh3d(meshes.add(Cuboid::new(0.06, 0.74, 0.06))),
             MeshMaterial3d(wood_mat.clone()),
-            Transform::from_xyz(sx, 0.37, sz),
+            Transform::from_xyz(WARUNG_POS.x + sx, 0.37, WARUNG_POS.y + sz),
         ));
     }
-    for (i, &(sx, sz)) in [(-27.7, -9.3), (-25.9, -9.3)].iter().enumerate() {
+    for (i, &(sx, sz)) in [(0.55_f32, 2.15_f32), (2.35, 2.15)].iter().enumerate() {
         commands.spawn((
             Mesh3d(meshes.add(Cuboid::new(0.36, 0.44, 0.36))),
             MeshMaterial3d(if i == 0 {
@@ -787,7 +847,44 @@ fn spawn_signage_and_life_props(
             } else {
                 stool_red.clone()
             }),
-            Transform::from_xyz(sx, 0.22, sz),
+            Transform::from_xyz(WARUNG_POS.x + sx, 0.22, WARUNG_POS.y + sz),
+        ));
+    }
+
+    // 2. Signage "KLINIK HARAPAN", "KANTOR TAMBANG", dan poster tiang listrik!
+    let klinik_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/klinik_sign.png")),
+        emissive: LinearRgba::new(0.08, 0.06, 0.06, 1.0),
+        perceptual_roughness: 0.68,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Rectangle::new(3.10, 0.96))),
+        MeshMaterial3d(klinik_mat),
+        Transform::from_xyz(KLINIK_POS.x, 3.65, -9.90),
+    ));
+    let tambang_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/tambang_sign.png")),
+        emissive: LinearRgba::new(0.08, 0.06, 0.02, 1.0),
+        perceptual_roughness: 0.68,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Rectangle::new(3.10, 0.96))),
+        MeshMaterial3d(tambang_mat),
+        Transform::from_xyz(TAMBANG_POS.x, 3.65, 9.90)
+            .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+    ));
+    let poster_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/poster_tiang.png")),
+        perceptual_roughness: 0.85,
+        ..default()
+    });
+    for &px in &[-6.5_f32, 11.5, 29.5] {
+        commands.spawn((
+            Mesh3d(meshes.add(Rectangle::new(0.32, 0.44))),
+            MeshMaterial3d(poster_mat.clone()),
+            Transform::from_xyz(px, 2.05, -5.32),
         ));
     }
 
@@ -931,7 +1028,7 @@ fn spawn_tropical_foliage(commands: &mut Commands, asset_server: &AssetServer) {
         asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/props/sign_noparking.glb"));
 
     for (i, &(x, z, kind, scale)) in [
-        (-12.5_f32, -10.5_f32, 0_u8, 1.35_f32),
+        (-22.8_f32, -9.8_f32, 0_u8, 1.35_f32),
         (-35.5, -9.8, 1, 1.45),
         (-8.8, 9.2, 2, 1.15),
         (9.2, -9.0, 0, 1.35),
@@ -1095,9 +1192,17 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
         (
             "man_casual2",
             "models/chars/man_casual2_anim.glb",
-            -28.6,
-            -13.0,
-            0.0,
+            WARUNG_POS.x + 0.55,
+            WARUNG_POS.y + 2.15,
+            -1.57,
+            AnimClip::Sit,
+        ),
+        (
+            "man_worker",
+            "models/chars/man_worker_anim.glb",
+            WARUNG_POS.x + 2.35,
+            WARUNG_POS.y + 2.15,
+            1.57,
             AnimClip::Sit,
         ),
         (
@@ -1142,9 +1247,30 @@ pub fn sync_cursor_grab(
     }
 }
 
-type AngkotFilter = (With<PlayerAngkot>, Without<Player>, Without<Camera3d>);
-type CamFilter = (With<Camera3d>, Without<Player>, Without<PlayerAngkot>);
-type MotorReadFilter = (Without<Player>, Without<Camera3d>, Without<PlayerAngkot>);
+type AngkotFilter = (
+    With<PlayerAngkot>,
+    Without<Player>,
+    Without<Camera3d>,
+    Without<PlayerAmbulans>,
+);
+type AmbFilter = (
+    With<PlayerAmbulans>,
+    Without<Player>,
+    Without<Camera3d>,
+    Without<PlayerAngkot>,
+);
+type CamFilter = (
+    With<Camera3d>,
+    Without<Player>,
+    Without<PlayerAngkot>,
+    Without<PlayerAmbulans>,
+);
+type MotorReadFilter = (
+    Without<Player>,
+    Without<Camera3d>,
+    Without<PlayerAngkot>,
+    Without<PlayerAmbulans>,
+);
 type MotorLifeFilter = (Without<AmbientTraffic>, Without<SidewalkNpc>);
 type BeaconLifeFilter = (
     With<ObjectiveBeacon>,
@@ -1172,6 +1298,7 @@ pub fn move_player_angkot_and_camera(
         With<Player>,
     >,
     mut angkot_q: Query<&mut Transform, AngkotFilter>,
+    mut amb_q: Query<&mut Transform, AmbFilter>,
     mut cam_q: Query<(&mut Transform, &mut FollowCamera), CamFilter>,
     motors_q: Query<(Entity, &Transform, &ParkableMotor), MotorReadFilter>,
 ) {
@@ -1184,14 +1311,38 @@ pub fn move_player_angkot_and_camera(
     let Ok(mut angkot_tf) = angkot_q.single_mut() else {
         return;
     };
+    let Ok(mut amb_tf) = amb_q.single_mut() else {
+        return;
+    };
     let Ok((mut cam_tf, mut cam)) = cam_q.single_mut() else {
         return;
     };
 
-    // Sinkronkan posisi pemain jika baru tidur / debug teleport
-    if !session.driving_angkot && player_tf.translation.xz().distance(session.player_pos) > 3.5 {
+    // Sinkronkan posisi pemain/kendaraan jika baru tidur / debug mode
+    if !session.driving_angkot
+        && !session.driving_ambulans
+        && player_tf.translation.xz().distance(session.player_pos) > 3.5
+    {
         let p = session.player_pos;
         player_tf.translation = Vec3::new(p.x, ground_height(p.x, p.y), p.y);
+    }
+    if session.driving_ambulans {
+        *player_vis = Visibility::Hidden;
+        amb_tf.translation = Vec3::new(
+            session.amb_pos.x,
+            ground_height(session.amb_pos.x, session.amb_pos.y),
+            session.amb_pos.y,
+        );
+        amb_tf.rotation = Quat::from_rotation_y(session.amb_yaw);
+    }
+    if session.driving_angkot {
+        *player_vis = Visibility::Hidden;
+        angkot_tf.translation = Vec3::new(
+            session.angkot_pos.x,
+            ground_height(session.angkot_pos.x, session.angkot_pos.y),
+            session.angkot_pos.y,
+        );
+        angkot_tf.rotation = Quat::from_rotation_y(session.angkot_yaw);
     }
 
     if session.phase == GamePhase::Menu {
@@ -1213,9 +1364,20 @@ pub fn move_player_angkot_and_camera(
             cam.distance = (cam.distance - step).clamp(3.6, 20.0);
         }
 
-        // Masuk / turun angkot dengan [F]
+        // Masuk / turun angkot atau ambulans dengan [F]
         if keys.just_pressed(KeyCode::KeyF) {
-            if session.driving_angkot {
+            if session.driving_ambulans {
+                session.driving_ambulans = false;
+                session.amb_speed = 0.0;
+                session.amb_siren = false;
+                let ex = (session.amb_pos.x + 2.2).clamp(WORLD_MIN + 4.0, WORLD_MAX - 4.0);
+                let ez = (session.amb_pos.y + 1.5).clamp(WORLD_MIN + 4.0, WORLD_MAX - 4.0);
+                player_tf.translation = Vec3::new(ex, ground_height(ex, ez), ez);
+                session.player_pos = Vec2::new(ex, ez);
+                *player_vis = Visibility::Visible;
+                session.toast = "Turun dari ambulans.".into();
+                sfx.0.push(SfxKind::Click);
+            } else if session.driving_angkot {
                 session.driving_angkot = false;
                 session.angkot_speed = 0.0;
                 let exit_off = Vec2::new(session.angkot_yaw.cos(), -session.angkot_yaw.sin()) * 2.2;
@@ -1228,18 +1390,81 @@ pub fn move_player_angkot_and_camera(
                 *player_vis = Visibility::Visible;
                 session.toast = "Turun dari angkot.".into();
                 sfx.0.push(SfxKind::Click);
+            } else if session.player_pos.distance(session.amb_pos) <= 5.0 {
+                session.driving_ambulans = true;
+                *player_vis = Visibility::Hidden;
+                session.toast =
+                    "Mengemudi Ambulans! [G] Sirene, jemput pasien lalu antar ke Klinik Harapan!"
+                        .into();
+                sfx.0.push(SfxKind::Siren);
             } else if session.player_pos.distance(session.angkot_pos) <= 4.8 {
                 session.driving_angkot = true;
                 *player_vis = Visibility::Hidden;
-                session.toast =
-                    "Mengemudi Angkot! WASD gas/rem/belok, berhenti di halte hijau!".into();
+                session.toast = "Mengemudi Angkot! WASD gas/belok, berhenti di halte hijau!".into();
                 sfx.0.push(SfxKind::Whistle);
             }
         }
 
-        if session.driving_angkot {
-            // Fisika mengemudi angkot sederhana & enak dikendalikan!
+        if session.driving_ambulans {
+            if keys.just_pressed(KeyCode::KeyG) {
+                session.amb_siren = !session.amb_siren;
+                if session.amb_siren {
+                    sfx.0.push(SfxKind::Siren);
+                    session.toast = "Sirene ambulans AKTIF!".into();
+                } else {
+                    session.toast = "Sirene ambulans dimatikan.".into();
+                }
+            }
             let accel = if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) {
+                16.0
+            } else if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) {
+                -12.0
+            } else {
+                0.0
+            };
+            if accel != 0.0 {
+                session.amb_speed = (session.amb_speed + accel * dt).clamp(-7.0, 19.0);
+            } else {
+                session.amb_speed *= (1.0 - dt * 3.5).max(0.0);
+            }
+            let steer = if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft) {
+                1.0
+            } else if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) {
+                -1.0
+            } else {
+                0.0
+            };
+            if session.amb_speed.abs() > 0.4 {
+                session.amb_yaw += steer * 2.0 * session.amb_speed.signum() * dt;
+            }
+            let fwd = Vec2::new(-session.amb_yaw.sin(), -session.amb_yaw.cos());
+            let mut next = session.amb_pos + fwd * session.amb_speed * dt;
+            for b in &colliders.boxes {
+                b.push_circle_out(&mut next.x, &mut next.y, 1.6);
+            }
+            next.x = next.x.clamp(WORLD_MIN + 4.0, WORLD_MAX - 4.0);
+            next.y = next.y.clamp(WORLD_MIN + 4.0, WORLD_MAX - 4.0);
+            session.amb_pos = next;
+            session.player_pos = next;
+            amb_tf.translation = Vec3::new(next.x, ground_height(next.x, next.y), next.y);
+            amb_tf.rotation = Quat::from_rotation_y(session.amb_yaw);
+            cam.yaw += (session.amb_yaw - cam.yaw) * (dt * 3.5).min(1.0);
+
+            if !session.amb_has_patient && next.distance(session.amb_call_pos) <= 6.5 {
+                session.amb_has_patient = true;
+                session.toast = "Pasien naik! Segera bawa ke Klinik Harapan!".into();
+                sfx.0.push(SfxKind::Siren);
+            } else if session.amb_has_patient
+                && next.distance(KLINIK_POS + Vec2::new(0.0, 6.0)) <= 7.0
+            {
+                session.complete_ambulans_delivery();
+                sfx.0.push(SfxKind::Cash);
+            }
+        } else if session.driving_angkot {
+            // Fisika mengemudi angkot + konsumsi BBM nyata!
+            let accel = if session.angkot_fuel <= 0.1 {
+                0.0
+            } else if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) {
                 12.0
             } else if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) {
                 -10.0
@@ -1248,6 +1473,7 @@ pub fn move_player_angkot_and_camera(
             };
             if accel != 0.0 {
                 session.angkot_speed = (session.angkot_speed + accel * dt).clamp(-6.0, 14.5);
+                session.angkot_fuel = (session.angkot_fuel - dt * 0.65).max(0.0);
             } else {
                 session.angkot_speed *= (1.0 - dt * 3.5).max(0.0);
                 if session.angkot_speed.abs() < 0.1 {
@@ -1276,26 +1502,33 @@ pub fn move_player_angkot_and_camera(
             session.player_pos = next;
             angkot_tf.translation = Vec3::new(next.x, ground_height(next.x, next.y), next.y);
             angkot_tf.rotation = Quat::from_rotation_y(session.angkot_yaw);
-            cam.yaw = cam.yaw + (session.angkot_yaw - cam.yaw) * (dt * 3.5).min(1.0);
+            cam.yaw += (session.angkot_yaw - cam.yaw) * (dt * 3.5).min(1.0);
 
             // Cek berhenti di halte tujuan!
             let (stop_pos, stop_name) = ANGKOT_STOPS[session.angkot_target_stop];
             if next.distance(stop_pos) <= 5.5 && session.angkot_speed.abs() < 3.5 {
                 let next_stop = (session.angkot_target_stop + 1) % ANGKOT_STOPS.len();
                 session.angkot_target_stop = next_stop;
-                let fare = 5_000_i64;
+                let fare = 5_000_i64 + (session.angkot_passengers.min(4) as i64 * 1_500);
                 session.angkot_passengers = (session.angkot_passengers + 1).min(10);
+                session.angkot_quote = match session.angkot_passengers % 3 {
+                    0 => "\"Kiri di depan, Bang!\"".into(),
+                    1 => "\"Bang, kembaliannya tadi belum!\"".into(),
+                    _ => "\"Udah penuh, Bang, gas terus!\"".into(),
+                };
+                let quote = session.angkot_quote.clone();
                 session.record_angkot_fare(
                     fare,
                     format!(
-                        "Tiba di {stop_name}! Penumpang naik/turun: +Rp 5.000! Lanjut ke {}",
+                        "{stop_name}: +Rp {}! {quote} -> {}",
+                        crate::state::fmt_rp(fare),
                         ANGKOT_STOPS[next_stop].1
                     ),
                 );
                 sfx.0.push(SfxKind::Cash);
             }
         } else {
-            // Jalan kaki normal dengan animasi baked UAL1!
+            // Jalan kaki normal dengan bonus sepatu kerja!
             let forward = Vec3::new(-cam.yaw.sin(), 0.0, -cam.yaw.cos());
             let right = Vec3::new(cam.yaw.cos(), 0.0, -cam.yaw.sin());
             let mut dir = Vec3::ZERO;
@@ -1314,7 +1547,8 @@ pub fn move_player_angkot_and_camera(
             if dir.length_squared() > 0.0 {
                 let sprinting =
                     keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-                let spd = if sprinting { 7.6 } else { 3.8 };
+                let shoe_mul = if session.has_shoes { 1.15 } else { 1.0 };
+                let spd = (if sprinting { 7.6 } else { 3.8 }) * shoe_mul;
                 anim.set_locomotion(if sprinting {
                     AnimClip::Sprint
                 } else {
@@ -1353,20 +1587,28 @@ pub fn move_player_angkot_and_camera(
     // Deteksi interaksi terdekat (motor parkir, angkot, papan loker, kos!)
     nearby.0 = find_nearest_interact(&session, &motors_q);
 
-    // Kamera: dolly/zoom halus langsung ke depan Papan Info Loker saat GamePhase::Board!
+    // Kamera: dolly/zoom halus langsung ke depan muka Papan Info Loker yang miring!
     if session.phase == GamePhase::Board {
-        let board_cam = Vec3::new(BOARD_POS.x, SIDEWALK_Y + 1.85, BOARD_POS.y + 4.3);
-        let board_look = Vec3::new(BOARD_POS.x, SIDEWALK_Y + 1.75, BOARD_POS.y);
+        let board_normal = Vec3::new(BOARD_YAW.sin(), 0.0, BOARD_YAW.cos());
+        let board_center = Vec3::new(BOARD_POS.x, SIDEWALK_Y + 1.80, BOARD_POS.y);
+        let board_cam = board_center + board_normal * 4.2 + Vec3::new(0.0, 0.1, 0.0);
         cam_tf.translation = cam_tf.translation.lerp(board_cam, (dt * 6.0).min(1.0));
-        cam_tf.look_at(board_look, Vec3::Y);
+        cam_tf.look_at(board_center, Vec3::Y);
+    } else if session.phase == GamePhase::Menu {
+        // Sudut sinematik menu utama: menampilkan Kos Putra, Warung Bu Sari, Papan Info Loker, dan Angkot!
+        let sway = (time.elapsed_secs() * 0.18).sin() * 1.1;
+        cam_tf.translation = Vec3::new(-19.5 + sway, 3.0, -2.5);
+        cam_tf.look_at(Vec3::new(-9.6, 2.0, -9.2), Vec3::Y);
     } else {
-        let focus_pos = if session.driving_angkot {
+        let focus_pos = if session.driving_ambulans {
+            amb_tf.translation + Vec3::new(0.0, 1.9, 0.0)
+        } else if session.driving_angkot {
             angkot_tf.translation + Vec3::new(0.0, 1.8, 0.0)
         } else {
             player_tf.translation + Vec3::new(0.0, 1.38, 0.0)
         };
-        let dist = if session.driving_angkot {
-            cam.distance.max(9.0)
+        let dist = if session.driving_angkot || session.driving_ambulans {
+            cam.distance.max(9.2)
         } else {
             cam.distance
         };
@@ -1397,7 +1639,7 @@ fn find_nearest_interact(
     session: &GameSession,
     motors: &Query<(Entity, &Transform, &ParkableMotor), MotorReadFilter>,
 ) -> Option<(Interact, String, Option<Entity>)> {
-    if session.driving_angkot {
+    if session.driving_angkot || session.driving_ambulans {
         return None;
     }
     let p = session.player_pos;
@@ -1442,10 +1684,45 @@ fn find_nearest_interact(
     );
     consider(
         Interact::Home,
-        "Kos Mawar (Tidur & Gajian)".into(),
+        "Kos Putra (Tidur & Gajian)".into(),
         None,
         HOME_INTERACT_POS,
         3.2,
+    );
+    consider(
+        Interact::WarungMeal,
+        "Makan Warung Bu Sari (Rp 10rb)".into(),
+        None,
+        WARUNG_POS + Vec2::new(0.0, 2.2),
+        3.6,
+    );
+    consider(
+        Interact::RefuelStation,
+        "Isi BBM Angkot (Rp 15rb)".into(),
+        None,
+        ANGKOT_BAY_POS + Vec2::new(-3.0, -3.2),
+        3.6,
+    );
+    consider(
+        Interact::KlinikCheckIn,
+        "Absen Shift Klinik".into(),
+        None,
+        KLINIK_POS + Vec2::new(0.0, 5.2),
+        3.5,
+    );
+    consider(
+        Interact::TambangShift,
+        "Inspeksi Kantor Tambang".into(),
+        None,
+        TAMBANG_POS + Vec2::new(0.0, -5.2),
+        4.2,
+    );
+    consider(
+        Interact::EnterAmbulans,
+        "Naik Ambulans [F]".into(),
+        None,
+        session.amb_pos,
+        4.8,
     );
     consider(
         Interact::EnterAngkot,
@@ -1471,14 +1748,25 @@ fn find_nearest_interact(
 #[allow(clippy::too_many_arguments)]
 pub fn update_world_life(
     time: Res<Time>,
-    session: Res<GameSession>,
+    mut session: ResMut<GameSession>,
     mut traffic_q: Query<(&mut Transform, &AmbientTraffic), Without<SidewalkNpc>>,
     mut npcs_q: Query<(&mut Transform, &mut SidewalkNpc), Without<AmbientTraffic>>,
     mut motors_q: Query<(&mut Transform, &mut ParkableMotor), MotorLifeFilter>,
     mut beacon_q: Query<&mut Transform, BeaconLifeFilter>,
+    mut siren_q: Query<(&mut PointLight, &SirenLight)>,
 ) {
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
+
+    // Lampu sirene ambulans merah/biru berkedip!
+    let flash = (t * 8.0).sin() > 0.0;
+    for (mut pl, sl) in &mut siren_q {
+        pl.intensity = if session.amb_siren && (flash == sl.is_red) {
+            85_000.0
+        } else {
+            0.0
+        };
+    }
 
     for (mut tf, tr) in &mut traffic_q {
         tf.translation.x += tr.speed * dt;
@@ -1523,7 +1811,17 @@ pub fn update_world_life(
                     tf.translation = Vec3::new(np.x, ground_height(np.x, np.y), np.y);
                 }
             }
-            ParkState::WaitingToPark | ParkState::WaitingToExit => {}
+            ParkState::WaitingToPark => {}
+            ParkState::WaitingToExit => {
+                m.timer += dt;
+                if m.timer > 42.0 {
+                    m.timer = 0.0;
+                    m.state = ParkState::Leaving;
+                    if session.is_parking_job() {
+                        session.record_parking_complaint();
+                    }
+                }
+            }
             ParkState::MovingIn => {
                 let cur = tf.translation.xz();
                 let diff = m.target_pos - cur;
