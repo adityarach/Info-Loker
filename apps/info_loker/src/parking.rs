@@ -20,6 +20,10 @@ const BACK_Z: f32 = 9.;
 const MERGE_Z: f32 = BACK_Z - REVERSE;
 const EXIT_TURN: f32 = REVERSE * FRAC_PI_2;
 const FAR: f32 = 205.;
+pub const YIELD_X: f32 = 40.;
+pub fn merging(m: &ParkableMotor, tf: &Transform) -> bool {
+    m.state == ParkState::Leaving && m.trip.distance > 0. && tf.translation.z > LANE + 0.05
+}
 
 pub fn start_distance(i: usize) -> f32 {
     PARKING_BAYS[i].0.x + R - [40., 107., 138., 178., 78., 201.][i]
@@ -72,6 +76,7 @@ fn departure(bay: Vec2, s: f32) -> (Vec2, f32) {
 #[derive(Component, Default)]
 pub struct Customer {
     pub on_foot: bool,
+    pub doorstep: Option<Vec2>,
     velocity: Vec2,
 }
 
@@ -113,7 +118,7 @@ impl Trip {
     pub fn new(i: usize, customer: Entity, state: ParkState) -> Self {
         let mut trip = Self::start(i, customer);
         if state != ParkState::Arriving {
-            trip.distance = if state == ParkState::WaitingToPark {
+            trip.distance = if matches!(state, ParkState::WaitingToPark | ParkState::MovingIn) {
                 WAIT
             } else {
                 0.
@@ -180,6 +185,7 @@ fn drive(
     game: &mut GameSession,
     contacts: &mut Contacts,
     world: &WorldColliders,
+    yield_lane: bool,
 ) {
     let body = if m.is_car { Body::Van } else { Body::Bike };
     let bay = m.target_pos;
@@ -221,6 +227,9 @@ fn drive(
             (2.9 + (s - shift) * 0.32).min(7.8),
         ),
     };
+    let line = bay.x + R - YIELD_X;
+    let yielding = yield_lane && m.state == ParkState::Arriving && s <= line;
+    let goal = if yielding { line } else { goal };
     let clear = |d: f32| {
         let (p, yaw) = route(d);
         contacts.clear(id, body, p, yaw, &world.boxes)
@@ -250,7 +259,7 @@ fn drive(
     let (p, yaw) = route(trip.distance);
     *tf = body.pose(p, yaw);
     contacts.place(id, body, p, yaw);
-    if trip.distance < goal {
+    if yielding || trip.distance < goal {
         return;
     }
     trip.speed = 0.;
@@ -316,6 +325,7 @@ fn visit(
     let id = trip.customer;
     let boxes = &world.boxes;
     let side = footpath(m.target_pos, car, true)[0];
+    c.doorstep = None;
     if trip.visit == Visit::Shopping {
         *vis = Visibility::Hidden;
         c.on_foot = false;
@@ -394,6 +404,7 @@ fn visit(
             let step = dt / if car { 2.15 } else { 1.65 };
             trip.progress = (trip.progress + if dismount { step } else { -step }).clamp(0., 1.);
             c.on_foot = true;
+            c.doorstep = Some(side);
             contacts.place(id, Body::Person, side, 0.);
         }
         if trip.progress >= 1. && dismount {
@@ -446,6 +457,10 @@ pub fn update(
     mut game: ResMut<GameSession>,
     mut contacts: ResMut<Contacts>,
     world: Res<WorldColliders>,
+    traffic: Query<
+        (&Transform, &crate::world_view::AmbientTraffic),
+        (Without<ParkableMotor>, Without<Customer>),
+    >,
     mut motors: Query<(Entity, &mut Transform, &mut ParkableMotor, &mut Visibility)>,
     mut customers: Query<
         (
@@ -463,13 +478,15 @@ pub fn update(
     let dt = time.delta_secs().min(0.08);
     // A reversing vehicle sweeps across adjacent exits. Reserve the apron
     // through the gear change and release it once the vehicle reaches its lane.
-    let mut merging = motors.iter().find_map(|(id, tf, m, _)| {
-        (m.state == ParkState::Leaving && m.trip.distance > 0. && tf.translation.z > LANE + 0.05)
-            .then_some(id)
-    });
-    let turning = motors
+    let mut merging = motors
         .iter()
-        .any(|(_, _, m, _)| m.state == ParkState::Arriving && m.trip.distance > -5.);
+        .find_map(|(id, tf, m, _)| merging(m, tf).then_some(id));
+    let turning = traffic
+        .iter()
+        .any(|(tf, tr)| tr.speed < 0. && (-1.0..YIELD_X).contains(&tf.translation.x))
+        || motors.iter().any(|(_, _, m, _)| {
+            m.state == ParkState::Arriving && m.trip.distance > m.target_pos.x + R - YIELD_X
+        });
     for (id, mut tf, mut m, mut visibility) in &mut motors {
         m.speech_timer = (m.speech_timer - dt).max(0.);
         if m.state == ParkState::Leaving && m.trip.distance == 0. && merging.is_none() && !turning {
@@ -477,11 +494,6 @@ pub fn update(
         }
         match m.state {
             ParkState::Leaving if m.trip.distance == 0. && merging != Some(id) => {}
-            ParkState::Arriving
-                if merging.is_some() && m.trip.distance >= -6. && m.trip.distance < -5. =>
-            {
-                m.trip.speed = 0.;
-            }
             ParkState::WaitingToPark | ParkState::WaitingToExit => wait(&mut m, &mut game, dt),
             ParkState::Parked => {}
             _ => drive(
@@ -493,6 +505,7 @@ pub fn update(
                 &mut game,
                 &mut contacts,
                 &world,
+                merging.is_some(),
             ),
         }
         if let Ok((mut c, mut driver, mut vis, mut anim)) = customers.get_mut(m.trip.customer) {
@@ -520,7 +533,9 @@ pub enum Door {
 
 type HelmetFilter = (With<Helmet>, Without<Customer>, Without<Door>);
 
+#[allow(clippy::too_many_arguments)]
 pub fn animate_doors(
+    game: Res<GameSession>,
     mut commands: Commands,
     time: Res<Time>,
     parents: Query<&ChildOf>,
@@ -543,9 +558,13 @@ pub fn animate_doors(
         };
         commands.entity(id).insert(door);
     }
-    let open = walkers.iter().any(|(c, tf)| {
-        c.on_foot && tf.translation.xz().distance_squared(Vec2::new(22., 27.4)) < 2.1 * 2.1
-    });
+    if game.phase != GamePhase::Playing {
+        return;
+    }
+    let open = game.player_pos.distance_squared(Vec2::new(22., 27.4)) < 2.1 * 2.1
+        || walkers.iter().any(|(c, tf)| {
+            c.on_foot && tf.translation.xz().distance_squared(Vec2::new(22., 27.4)) < 2.1 * 2.1
+        });
     for (door, mut tf) in &mut doors {
         match door {
             Door::Shop(sign) => {

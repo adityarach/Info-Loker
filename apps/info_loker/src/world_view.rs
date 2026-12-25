@@ -59,6 +59,8 @@ pub struct SidewalkNpc {
     pub z_walk: f32,
     pub velocity: Vec2,
     pub blocked_time: f32,
+    pub stroll_timer: f32,
+    pub pause: f32,
     pub speed: f32,
     pub dir: f32,
     pub min_x: f32,
@@ -318,7 +320,9 @@ pub fn setup_world(
         let mut speech = String::new();
         let mut speech_timer = 0.0_f32;
         let mut angry = false;
-        if matches!(
+        if matches!(dbg_park.as_str(), "pelanggan" | "pintu") && (i == 4 || i == 3) {
+            state = ParkState::MovingIn;
+        } else if matches!(
             dbg_park.as_str(),
             "parkir" | "parkir_malam" | "parkir_angry"
         ) {
@@ -386,7 +390,7 @@ pub fn setup_world(
             state = initial;
         }
         let body = if is_car { Body::Van } else { Body::Bike };
-        if state == ParkState::WaitingToPark {
+        if matches!(state, ParkState::WaitingToPark | ParkState::MovingIn) {
             transform = body.pose(Vec2::new(bay_pos.x, 11.4), bay_yaw);
         }
         let (key, path) = CHAR_MODELS[[0, 1, 3, 0, 4, 1][i]];
@@ -723,6 +727,10 @@ fn spawn_roads_and_ground(
             MeshMaterial3d(mat.clone()),
             Transform::from_xyz(x, SIDEWALK_Y * 0.5, -ROAD_HALF_W - 0.12),
         ));
+        if (9.3..=35.2).contains(&x) {
+            // Lowered entrance. Keep the painted kerb clear of the turning path.
+            continue;
+        }
         commands.spawn((
             Mesh3d(curb_seg.clone()),
             MeshMaterial3d(mat),
@@ -925,6 +933,15 @@ fn spawn_sculta_district(
             .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
     ));
 
+    commands.spawn((
+        PointLight {
+            color: Color::srgb(1., 0.89, 0.72),
+            intensity: 2800.,
+            range: 4.45,
+            ..default()
+        },
+        Transform::from_xyz(22., 2.78, 27.9),
+    ));
     // Tiang listrik beton + kabel melintang khas jalanan Indonesia!
     let cable_mat = materials.add(Color::srgb(0.08, 0.08, 0.09));
     let pole_xs = POLES;
@@ -953,6 +970,8 @@ fn spawn_sculta_district(
         (-15., 9.46),
         (-29., 9.46),
         (KIOSK_POS.x, 27.1),
+        (32.16, 21.3),
+        (11.48, 20.85),
         (16., 26.8),
         (22., 26.8),
         (28., 26.8),
@@ -1000,6 +1019,58 @@ fn spawn_signage_and_life_props(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) {
+    let facing_road =
+        |z: f32| Quat::from_rotation_y(if z > 0. { std::f32::consts::PI } else { 0. });
+    let board = |name: &str| StandardMaterial {
+        base_color_texture: Some(asset_server.load(format!("textures/lokal_{name}.png"))),
+        perceptual_roughness: 0.75,
+        ..default()
+    };
+    for (x, z, name) in [
+        (21., -9.88, "sembako"),
+        (28., -9.88, "apotek"),
+        (-15., 9.88, "bengkel"),
+        (-22., 9.88, "padang"),
+        (-29., 9.88, "laundry"),
+    ] {
+        commands.spawn((
+            Mesh3d(meshes.add(Rectangle::new(4.45, 1.10))),
+            MeshMaterial3d(materials.add(board(name))),
+            Transform::from_xyz(x, 3.65, z).with_rotation(facing_road(z)),
+        ));
+    }
+    for &(x, z, name) in crate::district::CARTS {
+        commands
+            .spawn((
+                WorldAssetRoot(asset_server.load(
+                    GltfAssetLabel::Scene(0).from_asset(format!("models/kota/gerobak_{name}.glb")),
+                )),
+                Transform::from_xyz(x, ground_height(x, z), z).with_rotation(facing_road(z)),
+            ))
+            .with_children(|cart| {
+                cart.spawn((
+                    Mesh3d(meshes.add(Rectangle::new(1.21, 0.324))),
+                    MeshMaterial3d(materials.add(board(name))),
+                    Transform::from_xyz(0., 0.748, 0.401),
+                ));
+            });
+    }
+    for &(x, z) in crate::district::FLAGS {
+        commands.spawn((
+            WorldAssetRoot(
+                asset_server
+                    .load(GltfAssetLabel::Scene(0).from_asset("models/kota/merah_putih.glb")),
+            ),
+            Transform::from_xyz(x, ground_height(x, z), z).with_rotation(facing_road(z)),
+        ));
+    }
+    // Papan tarif menempel pada pagar, di luar jalur mundur dan area belanja.
+    commands.spawn((
+        Mesh3d(meshes.add(Rectangle::new(3.03, 0.77))),
+        MeshMaterial3d(materials.add(board("parkir"))),
+        Transform::from_xyz(33.989, 0.68, 13.4)
+            .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
+    ));
     // 1. Signage "WARUNG BU SARI" + awning garis teal + etalase gorengan + meja & bangku plastik!
     let warung_mat = materials.add(StandardMaterial {
         base_color_texture: Some(asset_server.load("textures/warung_sign.png")),
@@ -1379,6 +1450,8 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
                     z_walk: z,
                     velocity: Vec2::X * dir * spd,
                     blocked_time: 0.,
+                    stroll_timer: 5.3 + i as f32 * 2.41,
+                    pause: 0.,
                     speed: spd,
                     dir,
                     min_x: -48.0,
@@ -1401,7 +1474,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
             });
     }
 
-    // 8 warga khas Indonesia (Pak Darto ber-peci, Bu Sari ber-hijab, Bang Ujang, dll!)
+    // Warga di depan toko, pangkalan angkot dan gerobak.
     let face_shot = std::env::var("INFO_LOKER_DEBUG").as_deref() == Ok("faces");
     let idle_defs: &[(&str, &str, f32, f32, f32, AnimClip)] = &[
         (
@@ -1469,11 +1542,39 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
             AnimClip::IdleTalk,
         ),
     ];
-    for &(key, path, x, z, yaw, clip) in idle_defs {
+    let vendors = crate::district::CARTS
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, z, _))| {
+            let (key, path) = CHAR_MODELS[[6, 7, 1, 4][i]];
+            let (x, z, yaw) = if i < 2 {
+                (x, z + 1.01, 0.)
+            } else if z > 0. {
+                (x + 1.38, z, std::f32::consts::FRAC_PI_2)
+            } else {
+                (x - 1.38, z, -std::f32::consts::FRAC_PI_2)
+            };
+            (key, path, x, z, yaw, AnimClip::IdleTalk)
+        });
+    for (key, path, x, z, yaw, clip) in idle_defs.iter().copied().chain(vendors) {
         commands
             .spawn((
                 Body::Person,
-                CharAnimState::new(key, clip),
+                {
+                    let mut idle = CharAnimState::new(
+                        key,
+                        if clip == AnimClip::Wave {
+                            AnimClip::Idle
+                        } else {
+                            clip
+                        },
+                    );
+                    if clip == AnimClip::Wave {
+                        idle.greeting_at = Some(Vec2::new(x, z));
+                    }
+                    idle.pace = 0.88 + 0.11 * (x + z).sin();
+                    idle
+                },
                 Transform::from_xyz(x, ground_height(x, z), z)
                     .with_rotation(Quat::from_rotation_y(yaw)),
                 Visibility::Visible,
@@ -1854,6 +1955,12 @@ pub fn move_player_angkot_and_camera(
     } else if dbg_cam == "faces" {
         cam_tf.translation = Vec3::new(-12.8, 1.72, -5.8);
         cam_tf.look_at(Vec3::new(-14.6, 1.44, -8.8), Vec3::Y);
+    } else if dbg_cam == "pelanggan" {
+        cam_tf.translation = Vec3::new(20.25, 2.45, 10.5);
+        cam_tf.look_at(Vec3::new(23.5, 1.18, 14.8), Vec3::Y);
+    } else if dbg_cam == "pintu" {
+        cam_tf.translation = Vec3::new(23.7, 2.7, 19.75);
+        cam_tf.look_at(Vec3::new(21.9, 1.53, 27.3), Vec3::Y);
     } else if dbg_cam == "kedatangan" {
         cam_tf.translation = Vec3::new(35., 6.6, 16.);
         cam_tf.look_at(Vec3::new(21., 1., 6.), Vec3::Y);
@@ -2026,12 +2133,20 @@ fn find_nearest_interact(
 }
 
 /// Sistem gameplay nyata Tukang Parkir + lalu lintas jalan + NPC trotoar + beacon misi!
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_world_life(
     time: Res<Time>,
     session: Res<GameSession>,
     mut contacts: ResMut<Contacts>,
     colliders: Res<WorldColliders>,
+    parked: Query<
+        (&ParkableMotor, &Transform),
+        (
+            Without<AmbientTraffic>,
+            Without<SidewalkNpc>,
+            Without<ObjectiveBeacon>,
+        ),
+    >,
     mut traffic_q: Query<(Entity, &mut Transform, &mut AmbientTraffic), Without<SidewalkNpc>>,
     mut npcs_q: Query<
         (Entity, &mut CharAnimState, &mut Transform, &mut SidewalkNpc),
@@ -2073,6 +2188,7 @@ pub fn update_world_life(
         return;
     }
     let boxes = &colliders.boxes;
+    let merge = parked.iter().any(|(m, tf)| crate::parking::merging(m, tf));
     for (id, mut tf, mut tr) in &mut traffic_q {
         let yaw = -tr.speed.signum() * std::f32::consts::FRAC_PI_2;
         let p = tf.translation.xz();
@@ -2089,8 +2205,15 @@ pub fn update_world_life(
                 break;
             }
         }
+        let yield_lane = merge && tr.speed < 0. && p.x >= crate::parking::YIELD_X;
+        if yield_lane {
+            target = target.max(-(p.x - crate::parking::YIELD_X) * 1.9);
+        }
         tr.velocity += (target - tr.velocity).clamp(-7.5 * dt, 7.5 * dt);
         let mut x = tf.translation.x + tr.velocity * dt;
+        if yield_lane {
+            x = x.max(crate::parking::YIELD_X);
+        }
         if x > tr.max_x {
             x = tr.min_x
         } else if x < tr.min_x {
@@ -2111,7 +2234,16 @@ pub fn update_world_life(
         } else if p.x < n.min_x {
             n.dir = 1.
         }
-        let step = n.speed * dt;
+        // Look into shops occasionally, never pause on the zebra crossing
+        // or in the apron shared with reversing vehicles.
+        n.stroll_timer -= dt;
+        if n.stroll_timer <= 0. && p.x.abs() > 11. && !(p.y > 0. && (8.0..36.0).contains(&p.x)) {
+            n.pause = 1.25 + 0.64 * (p.x * 0.91).sin();
+            n.stroll_timer = 13.3 + 3.2 * p.x.cos();
+        }
+        n.pause = (n.pause - dt).max(0.);
+        let pace = n.speed * (1. + 0.046 * (t * 1.37 + n.min_x + n.speed * 19.).sin());
+        let step = pace * dt;
         let desired = Vec2::new(n.dir, (n.z_walk - p.y).clamp(-0.55, 0.55)).normalize();
         let mut heading = desired;
         // Look ahead and go around occupied parts of the pavement, staying out of traffic.
@@ -2130,10 +2262,17 @@ pub fn update_world_life(
                 heading = d
             }
         }
-        n.velocity = n.velocity.lerp(heading * n.speed, 1. - (-9. * dt).exp());
+        let speed = if n.pause > 0. { 0. } else { pace };
+        n.velocity = n.velocity.lerp(heading * speed, 1. - (-5.8 * dt).exp());
         let q = contacts.walk(id, p, n.velocity * dt, boxes);
         let dist = q.distance(p);
-        if dist < step * 0.08 {
+        if n.pause > 0. {
+            let look = Vec2::new(n.dir * 0.38, p.y.signum());
+            tf.rotation = tf
+                .rotation
+                .slerp(Quat::from_rotation_y(angle(look)), 1. - (-3.6 * dt).exp());
+            n.blocked_time = 0.;
+        } else if dist < step * 0.08 {
             n.blocked_time += dt;
             if n.blocked_time > 0.64 {
                 n.dir = -n.dir;
@@ -2141,9 +2280,10 @@ pub fn update_world_life(
             }
         } else if dist > 0.00001 {
             n.blocked_time = 0.;
-            tf.rotation = tf
-                .rotation
-                .slerp(Quat::from_rotation_y(angle(q - p)), 1. - (-10. * dt).exp());
+            tf.rotation = tf.rotation.slerp(
+                Quat::from_rotation_y(angle(heading)),
+                1. - (-6.5 * dt).exp(),
+            );
         }
         anim.stride(dist / dt.max(0.0001));
         tf.translation = Vec3::new(q.x, ground_height(q.x, q.y), q.y);

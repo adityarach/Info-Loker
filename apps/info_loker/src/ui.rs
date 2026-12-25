@@ -907,7 +907,7 @@ pub fn handle_game_input(
                             sfx.0.push(SfxKind::Click);
                         }
                         _ => {
-                            session.toast = "Dekati motor parkir, Papan Info Loker, Warung, Angkot [F], atau Kos Putra.".into();
+                            session.toast = "Dekati kendaraan yang menunggu, Papan Info Loker, Warung, Angkot [F], atau Kos Putra.".into();
                             sfx.0.push(SfxKind::Click);
                         }
                     }

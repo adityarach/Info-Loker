@@ -64,6 +64,8 @@ pub struct CharAnimState {
     pub one_shot_timer: f32,
     pub loop_clip: bool,
     pub pace: f32,
+    pub greeting_at: Option<Vec2>,
+    greeted: bool,
 }
 
 impl CharAnimState {
@@ -75,6 +77,8 @@ impl CharAnimState {
             one_shot_timer: 0.0,
             loop_clip: true,
             pace: 1.,
+            greeting_at: None,
+            greeted: false,
         }
     }
 
@@ -204,6 +208,7 @@ pub fn link_char_anim_players(
 /// Crossfade mulus antar klip animasi asli (`Idle`, `Walk`, `Jog`, `Sprint`, `Wave`, `Give`, `Interact`, `Drive`, `Sit`).
 pub fn update_char_animations(
     time: Res<Time>,
+    session: Res<crate::state::GameSession>,
     bank: Option<Res<CharAnimBank>>,
     mut states: Query<&mut CharAnimState>,
     mut players: Query<(
@@ -217,6 +222,18 @@ pub fn update_char_animations(
     };
     let dt = time.delta_secs();
     for mut st in &mut states {
+        if let Some(pos) = st.greeting_at {
+            let dist = session.player_pos.distance(pos);
+            if dist > 6. {
+                st.greeted = false;
+            }
+            if dist < 3.6 && !st.greeted && session.phase == crate::state::GamePhase::Playing {
+                st.play_one_shot(AnimClip::Wave, 1.65);
+                st.greeted = true;
+            } else if st.one_shot_timer <= 0. {
+                st.set_locomotion(AnimClip::Idle);
+            }
+        }
         if st.one_shot_timer > 0.0 {
             st.one_shot_timer = (st.one_shot_timer - dt).max(0.0);
         }

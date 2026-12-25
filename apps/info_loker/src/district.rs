@@ -43,6 +43,13 @@ pub const PARKING_BAYS: [(Vec2, f32, bool); 6] = [
 ];
 
 pub const POLES: [f32; 6] = [-42., -24., -8.2, 11.5, 29.5, 47.5];
+pub const CARTS: &[(f32, f32, &str)] = &[
+    (32.16, 22.05, "bakso"),
+    (11.48, 21.6, "gorengan"),
+    (-21.60, 8.85, "bakso"),
+    (27.32, -8.86, "gorengan"),
+];
+pub const FLAGS: &[(f32, f32)] = &[(30.85, 25.75), (13.28, 25.75), (35.92, -8.6)];
 pub const POTS: &[(f32, f32)] = &[
     (-16.2_f32, -10.06_f32),
     (-19.8, -10.06),
@@ -62,6 +69,9 @@ pub const PLANTS: &[(f32, f32, u8, f32)] = &[
     (-9.2, 9.45, 2, 1.10),
     (9.2, -9.6, 0, 1.24),
     (32.94, -9.44, 1, 1.26),
+    (32.30, 18.8, 0, 1.07),
+    (10.49, 23.78, 1, 1.15),
+    (32.46, 25.45, 2, 0.93),
     (51.2, 11.4, 2, 1.05),
     (42.6, 20.1, 0, 1.18),
     (-42.7, 9.46, 1, 1.14),
@@ -180,6 +190,12 @@ pub fn build_district_colliders() -> Vec<ColliderBox> {
         ColliderBox::from_center(9.2, 6.2, 0.15, 0.15, 2.5),
         ColliderBox::from_center(-11.0, -8.98, 1.20, 0.4, 0.81),
     ];
+    for &(x, z, _) in CARTS {
+        boxes.push(ColliderBox::from_center(x, z, 0.94, 0.5, 2.28));
+    }
+    for &(x, z) in FLAGS {
+        boxes.push(ColliderBox::from_center(x, z, 0.16, 0.16, 4.));
+    }
     let mut add = |x, z, r, h| boxes.push(ColliderBox::from_center(x, z, r, r, h));
     let axis = Vec2::new(BOARD_YAW.cos(), -BOARD_YAW.sin());
     for i in -4..=4 {

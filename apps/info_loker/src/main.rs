@@ -86,6 +86,20 @@ fn main() {
     session.apply_debug_env();
 
     let mut app = App::new();
+    if std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
+        // Deterministic trip checkpoints, independent of shader compilation time.
+        let seconds = match std::env::var("INFO_LOKER_DEBUG").as_deref() {
+            Ok("pelanggan") => Some(3.90),
+            Ok("pintu") => Some(13.24),
+            Ok("kedatangan") => Some(5.93),
+            _ => None,
+        };
+        if let Some(t) = seconds {
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f64(t / 239.),
+            ));
+        }
+    }
     if session.debug_mode && std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
         app.add_systems(Update, capture_debug_frame);
     }

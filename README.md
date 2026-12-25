@@ -16,7 +16,7 @@ Launcher memeriksa perubahan kode dengan Cargo. Untuk membangun tanpa membuka je
 Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_loker.exe`.
 
 **Alur satu hari (kerja GTA/RPG nyata + investigasi loker):** bangun jam **07:00** di **Kos Putra** → ikuti panah emas ke **Papan Info Loker** (`[E]`, papan 3D + 4 brosur warna): **Chat perekrut (`[C]`)**, **Cek lokasi (`[I]`)**, **Lapor loker palsu (`[Q]`)**, atau **Lamar (`[Enter]`)**.
-- **Tukang Parkir KOPDUS**: datangi **4 motor + 2 mobil** (jumlah motor lebih banyak, waktu datang acak) di parkiran **KOPDUS (Koperasi Dusun Merah Burgundi)** → countdown **60 detik** melayang di atas kendaraan → `[E]` (`Wave` + peluit, motor `+Rp 2.000` masuk / `+Rp 1.000` keluar, mobil `+Rp 5.000` masuk / `+Rp 2.000` keluar). Jika dibiarkan melewati 60 detik, pelanggan marah dengan kalimat acak Indonesia (`"woi tukang parkir pea mana ini??"`, dll.) dan parkir/pergi **tanpa membayar**.
+- **Tukang Parkir KOPDUS**: datangi **4 motor + 2 mobil** (jumlah motor lebih banyak, jeda antarkunjungan acak) di parkiran **KOPDUS (Koperasi Dusun Merah Burgundi)** → countdown **60 detik** melayang di atas kendaraan → `[E]` (`Wave` + peluit, motor `+Rp 2.000` masuk / `+Rp 1.000` keluar, mobil `+Rp 5.000` masuk / `+Rp 2.000` keluar). Jika dibiarkan melewati 60 detik, pelanggan marah dengan kalimat acak Indonesia (`"woi tukang parkir pea mana ini??"`, dll.) dan parkir/pergi **tanpa membayar**.
 - **Supir Angkot**: `[F]` naik/turun angkot biru (ada **BBM**, kutipan penumpang `"Kiri di depan, Bang!"`, halte hijau, setoran `Rp 25.000`/shift, isi BBM `[E]` dekat pangkalan `-Rp 15.000`).
 - **Supir Ambulans**: `[F]` naik Ambulans depan **Klinik Harapan** → `[G]` nyalakan **Sirene** (lampu merah/biru berkedip + SFX), jemput pasien darurat & antar ke Klinik (`+Rp 50.000`).
 - **Tambang**: setelah promosi atau rekomendasi kerja tambang, tekan `[E]` di **Kantor Tambang** untuk inspeksi (+Rp 60.000, 2,5 jam). Mulai paling lambat pukul 20.30.
@@ -42,9 +42,11 @@ Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_lo
 
 Kota Gemah Ripah memadukan pusat misi fiktif dengan 103 tapak bangunan dan 21 segmen jalan dari paket Maluku yang telah dianonimkan dan disederhanakan. Ada jalan penghubung serta rumah tambahan yang ditata untuk permainan. Bentuk fasad dan kendaraan merupakan desain orisinal. Sebagian tapak berada di latar, di luar batas jelajah. Data turunan di [neighbourhood.rs](apps/info_loker/src/neighbourhood.rs) bersumber dari [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright).
 
-Motor matik, listrik, bebek klasik dan cruiser hadir di KOPDUS bersama dua mobil keluarga. Bebek modern diparkir di halaman kos. Pengendara masuk atas aba-aba dan mundur ketika jalur aman. Kendaraan yang bisa dikemudikan pemain adalah angkot dan ambulans. Lampu depan kendaraan aktif menyala otomatis saat gelap. Motor listrik memakai efek suara berbeda dan tidak mengeluarkan asap.
+Motor matik, listrik, bebek klasik dan cruiser hadir di KOPDUS bersama dua mobil keluarga. Bebek modern diparkir di halaman kos. Pengendara datang dari jalur kiri, berbelok ke halaman, dan menunggu aba-aba. Setelah parkir, pelanggan turun lalu berjalan melewati pintu geser Kopdus. Mereka kembali ke kendaraan masing-masing, mundur bergiliran dan bergabung lagi dengan arus lalu lintas. Pedagang bakso dan gorengan menempati tepi halaman. Di deretan ruko ada toko sembako, apotek, bengkel, rumah makan dan laundry. Kendaraan yang bisa dikemudikan pemain adalah angkot dan ambulans. Lampu depan kendaraan aktif menyala otomatis saat gelap. Motor listrik memakai efek suara berbeda dan tidak mengeluarkan asap.
 
 [Suasana dekat kos](screenshots/02_playing_hero.png) · [KOPDUS siang](screenshots/03_parkir.png) · [KOPDUS malam](screenshots/13_parkir_malam.png)
+
+[Belok ke parkiran](screenshots/14_kedatangan.png) · [Turun kendaraan](screenshots/15_pelanggan.png) · [Masuk Kopdus](screenshots/16_pintu.png) · [Wajah karakter](screenshots/12_faces.png)
 
 Aset siap pakai ada di `apps/info_loker/assets/models/kota/`. Blender dan Python hanya diperlukan bila ingin membuat ulang aset. [Cara produksi dan pemeriksaan model](tools/art/README.md).
 
@@ -52,7 +54,7 @@ Aset siap pakai ada di `apps/info_loker/assets/models/kota/`. Blender dan Python
 
 Tiga slot tersimpan di `%LOCALAPPDATA%\InfoLoker\saves\`. **Buku Nasib** dibagi antar-slot. Game menyimpan progres saat transaksi, investigasi, pergantian hari, kembali ke menu dan menutup jendela permainan secara normal. Simpan dengan `F5` sebelum menghentikan proses secara paksa.
 
-Save lama `slot_0.json` dan `world_0.json` dibaca sebagai slot 1. Setelah penyimpanan berikutnya, satu file per slot menyimpan karakter dan dunia bersama, termasuk BBM, kendaraan, barang, empat pesan terakhir, status investigasi, dan event yang belum dijawab. Informasi yang tidak pernah dicatat oleh versi lama memakai nilai awal. Kendaraan berhenti saat dimuat. Antrean motor, lalu lintas, dan animasi NPC dimulai ulang saat memuat slot. Jumlah motor yang sudah diparkir dan pendapatan tetap tersimpan.
+Save lama `slot_0.json` dan `world_0.json` dibaca sebagai slot 1. Setelah penyimpanan berikutnya, satu file per slot menyimpan karakter dan dunia bersama, termasuk BBM, kendaraan, barang, empat pesan terakhir, status investigasi, dan event yang belum dijawab. Informasi yang tidak pernah dicatat oleh versi lama memakai nilai awal. Kendaraan berhenti saat dimuat. Antrean parkir, lalu lintas, dan animasi NPC dimulai ulang saat memuat slot. Jumlah kendaraan yang sudah diparkir dan pendapatan tetap tersimpan.
 
 Papan menampilkan empat posisi berbeda jika tersedia. Chat dan cek lokasi mengungkap petunjuk pada brosur yang diperiksa. Membuka kembali papan kosong tidak menambah jatah brosur. Upah ambulans memerlukan pengantaran pasien. Pekerjaan interaktif kini melatih keterampilan pendukung untuk promosi.
 
@@ -64,7 +66,7 @@ cargo test --locked --manifest-path apps/info_loker/Cargo.toml
 cargo run --locked --release -p balance-sim
 ```
 
-Untuk uji render, set `INFO_LOKER_DEBUG` ke `menu`, `playing`, `board_chat`, `parkir`, `parkir_angry`, `parkir_malam`, `angkot`, `ambulans`, `phone_broke`, `phone_sultan`, `pause`, `map`, atau `faces` dan `INFO_LOKER_CAPTURE` ke lokasi PNG sebelum membuka game. Set `INFO_LOKER_SHOW_FPS=1` bila ingin menampilkan angka FPS di HUD. Game menyimpan satu frame lalu keluar. Mode debug tidak menulis save atau Buku Nasib. Hapus kedua variabel dari sesi terminal untuk bermain normal.
+Untuk uji render, set `INFO_LOKER_DEBUG` ke `menu`, `playing`, `board_chat`, `parkir`, `parkir_angry`, `parkir_malam`, `kedatangan`, `pelanggan`, `pintu`, `angkot`, `ambulans`, `phone_broke`, `phone_sultan`, `pause`, `map`, atau `faces` dan `INFO_LOKER_CAPTURE` ke lokasi PNG sebelum membuka game. Set `INFO_LOKER_SHOW_FPS=1` bila ingin menampilkan angka FPS di HUD. Game menyimpan satu frame lalu keluar. Mode debug tidak menulis save atau Buku Nasib. Hapus kedua variabel dari sesi terminal untuk bermain normal.
 
 ## Daftar Dokumen
 

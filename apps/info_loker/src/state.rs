@@ -278,7 +278,7 @@ impl GameSession {
                 self.toast = "Warga Kota Gemah Ripah (peci, hijab, helm, wajah berbeda).".into();
                 self.phase = GamePhase::Playing;
             }
-            "parkir" | "parkir_malam" | "parkir_angry" | "kedatangan" => {
+            "parkir" | "parkir_malam" | "parkir_angry" | "kedatangan" | "pelanggan" | "pintu" => {
                 if mode == "parkir_malam" {
                     self.clock_h = 19.5;
                 }
@@ -376,7 +376,7 @@ impl GameSession {
                     self.parked_today,
                     dist(PARKING_DUTY_POS)
                 ),
-                hint: "Hampiri motor di Lahan Parkir Pasar lalu tekan [E].".into(),
+                hint: "Hampiri motor atau mobil yang menunggu di Kopdus lalu tekan [E].".into(),
                 target_pos: Some(PARKING_DUTY_POS),
             }
         } else if self.is_angkot_job() && self.angkot_stops_today < 3 {
@@ -1448,6 +1448,11 @@ mod tests {
 
     #[test]
     fn six_visitors_park_walk_to_shop_and_rejoin_traffic() {
+        for seed in [52, 1, 119, 324, 823, 775, 94, 98] {
+            run_parking_shift(seed);
+        }
+    }
+    fn run_parking_shift(seed: u64) {
         use crate::anims::{AnimClip, CharAnimState};
         use crate::district::{PARKING_BAYS, build_district_colliders};
         use crate::motion::{Body, Contacts, collect_contacts};
@@ -1455,7 +1460,7 @@ mod tests {
         use crate::world_view::{ParkState, ParkableMotor, Player, WorldColliders};
         let mut game = session();
         game.phase = GamePhase::Playing;
-        game.rng = Rng::new(52);
+        game.rng = Rng::new(seed);
         let entry = Vec2::new(PARKING_BAYS[4].0.x, 8.9);
         game.player_pos = entry;
         let mut app = App::new();
@@ -1467,8 +1472,48 @@ mod tests {
             .insert_resource(WorldColliders {
                 boxes: build_district_colliders(),
             })
-            .add_systems(Update, (collect_contacts, parking::update).chain());
+            .add_systems(
+                Update,
+                (
+                    collect_contacts,
+                    crate::world_view::update_world_life,
+                    parking::update,
+                )
+                    .chain(),
+            );
         app.world_mut().spawn(Player);
+        app.world_mut().spawn((
+            Body::Van,
+            Body::Van.pose(Vec2::new(56., parking::LANE), std::f32::consts::FRAC_PI_2),
+            crate::world_view::AmbientTraffic {
+                z_lane: parking::LANE,
+                velocity: -6.4,
+                speed: -6.4,
+                min_x: -204.,
+                max_x: 204.,
+            },
+        ));
+        // Include the entrance bystander and opposing foot traffic at the kerb.
+        app.world_mut()
+            .spawn((Body::Person, Transform::from_xyz(19.4, 0.12, 26.2)));
+        for (x, z, dir) in [(9.8, 6.1, 1.), (34.1, 6.75, -1.)] {
+            app.world_mut().spawn((
+                Body::Person,
+                Transform::from_xyz(x, 0.12, z),
+                CharAnimState::new("man_worker", AnimClip::Walk),
+                crate::world_view::SidewalkNpc {
+                    z_walk: z,
+                    velocity: Vec2::X * dir * 1.4,
+                    blocked_time: 0.,
+                    stroll_timer: 8.,
+                    pause: 0.,
+                    speed: 1.4,
+                    dir,
+                    min_x: -48.,
+                    max_x: 48.,
+                },
+            ));
+        }
         let mut actors = vec![];
         for (i, &(target_pos, _, is_car)) in PARKING_BAYS.iter().enumerate() {
             let customer = app
@@ -1560,7 +1605,7 @@ mod tests {
                 }
                 if frame == 4199 {
                     panic!(
-                        "stuck {i} {:?} {p:?} {q:?} {walked:?} {returned:?}",
+                        "seed {seed} stuck {i} {:?} {p:?} {q:?} {walked:?} {returned:?}",
                         m.state
                     );
                 }

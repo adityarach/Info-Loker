@@ -5,18 +5,20 @@ Game membaca GLB dari `apps/info_loker/assets/models/kota/` serta papan loker da
 ## Kendaraan, bangunan dan tanaman
 
 ```powershell
-python tools/art/build_district.py --only mobil_city_silver mobil_city_burgundy kopdus pot
+python tools/art/build_district.py --only mobil_city_silver mobil_city_burgundy kopdus pot helm gerobak_bakso gerobak_gorengan merah_putih
+python tools/art/shopfronts.py
 ```
 
 Opsi `--only` membatasi berkas yang diganti. Tanpa opsi ini, skrip mengekspor seluruh model dari resep Blender tersebut. Satu unit sama dengan satu meter. Arah depan kendaraan di Blender adalah +Y dan menjadi −Z dalam GLB. Bangunan menghadap +Z dalam GLB.
 
-Saat mengubah rangka kendaraan, sesuaikan posisi lensa dan knalpot di `effects.rs`, serta posisi sumbu roda dan batas tabrakan di `motion.rs`. Nama simpul `Wheel_` menandai titik putar roda. Simpul `Stand` mengatur standar tengah motor. Kedua mobil memakai jarak sumbu roda 2,64 m.
+Saat mengubah rangka kendaraan, sesuaikan posisi lensa dan knalpot di `effects.rs`, serta posisi sumbu roda dan batas tabrakan di `motion.rs`. Nama simpul `Wheel_` menandai titik putar roda. Simpul `Stand` mengatur standar tengah motor. Kedua mobil memakai jarak sumbu roda 2,64 m. Pintu kanan mobil memakai engsel `DriverDoor`. Pintu geser Kopdus memakai `ShopL` dan `ShopR`. Pertahankan nama ini ketika mengekspor ulang. Skrip papan toko memakai Pillow dan Poppins dari direktori aset.
 
 ## Karakter
 
 ```powershell
 python tools/art/ground_cast.py
 python tools/art/ground_cast.py --finish
+python tools/art/street_cast.py
 python tools/art/ground_cast.py --verify
 ```
 
@@ -24,10 +26,12 @@ Perintah pertama memproses delapan model dari `models/chars/` ke `target/art-sta
 
 Perintah kedua memproses model lokal yang sudah diekspor ke `models/kota/`. Perintah ini melenturkan sendi jari dan mengukur tinggi sol tiap klip untuk menyesuaikan panggul. Model yang sudah memiliki penanda `grounded_cast` dilewati. Pada rig dengan tulang paha terpisah dari panggul, kedua paha mengikuti perpindahan panggul. Klip mengemudi mempertahankan pose kursi. Klip berlari mempertahankan fase melayang di antara pijakan.
 
-Perintah ketiga mengukur ulang delapan GLB tanpa menulis aset. Toleransi kontak pada sampel animasi datar sebesar 1 mm, atau 3 mm untuk posisi duduk. Pengukuran ini tidak mencakup transisi antarklip, permukaan bertingkat atau gerakan kamera.
+Perintah ketiga memakai Pillow, NumPy dan SciPy untuk menghaluskan rahang dan pipi, menggambar fitur wajah pada tekstur kulit, mengatur arah pandang, serta menambahkan pose motor `Ride` di indeks 10. Sumber tahap ini adalah delapan GLB lokal hasil `--finish` sebelum penambahan `Ride`. Untuk menyetel ulang, gunakan `--source` dengan direktori salinan GLB tahap tersebut (tersedia pada commit `5241662`, direktori `apps/info_loker/assets/models/kota/`). GLB dengan penanda `street_cast` dilewati.
+
+Perintah keempat mengukur ulang delapan GLB tanpa menulis aset. Toleransi kontak pada sampel animasi datar sebesar 1 mm, atau 3 mm untuk posisi duduk. Pengukuran ini tidak mencakup transisi antarklip, permukaan bertingkat atau gerakan kamera.
 
 ## Peta
 
 `python tools/art/neighbourhood.py` memerlukan berkas lokal `packs/p1_real_ri/out/chunk*.json`. Hasilnya tersedia di `apps/info_loker/src/neighbourhood.rs`. Jalan penghubung serta lokasi misi berada di `district.rs`. Data peta berasal dari [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright).
 
-Untuk melihat hasil render, ikuti [petunjuk game](../../README.md) dan gunakan mode `playing`, `faces`, `parkir` dan `parkir_malam`.
+Untuk melihat hasil render, ikuti [petunjuk game](../../README.md) dan gunakan mode `playing`, `faces`, `parkir` dan `parkir_malam`. Untuk memeriksa tahapan kunjungan, gunakan `kedatangan` (belok dari jalan), `pelanggan` (membuka pintu mobil dan turun), atau `pintu` (masuk toko). Dua mode terakhir memulai kendaraan uji sesudah aba-aba masuk. Waktu simulasi untuk ketiga gambar dikunci hanya saat perekaman PNG.

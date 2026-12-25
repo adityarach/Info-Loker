@@ -255,7 +255,12 @@ pub fn collect_contacts(
         let (p, yaw) = match body {
             Body::Angkot => (session.angkot_pos, session.angkot_yaw),
             Body::Ambulance => (session.amb_pos, session.amb_yaw),
-            _ => (tf.translation.xz(), tf.rotation.to_euler(EulerRot::YXZ).0),
+            _ => (
+                customer
+                    .and_then(|c| c.doorstep)
+                    .unwrap_or_else(|| tf.translation.xz()),
+                tf.rotation.to_euler(EulerRot::YXZ).0,
+            ),
         };
         contacts.place(id, *body, p, yaw);
     }
