@@ -211,7 +211,7 @@ fn road_elevation(r: &RawRoad) -> f32 {
     } else if r.tags.get("tunnel").map(String::as_str) == Some("yes") {
         -0.2
     } else {
-        0.04
+        0.08
     }
 }
 
@@ -241,26 +241,38 @@ fn extrude_building(mesh: &mut MeshData, outer: &[Vec2], holes: &[Vec<Vec2>], he
         return false;
     }
 
-    // Atap
+    // Atap: di sistem right-handed Y-up Bevy, winding harus menghadap +Y (bukan terbalik/culled!)
     for tri in tri_idx.as_chunks::<3>().0 {
         let a = [flat[tri[0] * 2] as f32, height, flat[tri[0] * 2 + 1] as f32];
         let b = [flat[tri[1] * 2] as f32, height, flat[tri[1] * 2 + 1] as f32];
         let c = [flat[tri[2] * 2] as f32, height, flat[tri[2] * 2 + 1] as f32];
-        mesh.push_tri(a, b, c);
+        let ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+        if ny >= 0.0 {
+            mesh.push_tri(a, b, c);
+        } else {
+            mesh.push_tri(a, c, b);
+        }
     }
 
-    // Dinding luar
-    push_ring_walls(mesh, outer, height);
+    // Dinding luar (pastikan menghadap keluar poligon)
+    push_ring_walls(mesh, outer, height, false);
     for h in valid_holes {
-        push_ring_walls(mesh, h, height);
+        push_ring_walls(mesh, h, height, true);
     }
     true
 }
 
-fn push_ring_walls(mesh: &mut MeshData, ring: &[Vec2], height: f32) {
-    for i in 0..ring.len() {
-        let a = ring[i];
-        let b = ring[(i + 1) % ring.len()];
+fn push_ring_walls(mesh: &mut MeshData, ring: &[Vec2], height: f32, is_hole: bool) {
+    // signed_area > 0 pada (x, z) berarti CCW di bidang XZ -> saat dilihat dari +Y normal keluar butuh orientasi terbalik.
+    let area = polygon_area(ring);
+    let reverse = if is_hole { area < 0.0 } else { area > 0.0 };
+    let n = ring.len();
+    for i in 0..n {
+        let (a, b) = if reverse {
+            (ring[(i + 1) % n], ring[i])
+        } else {
+            (ring[i], ring[(i + 1) % n])
+        };
         mesh.push_quad(
             [a.x as f32, 0.0, a.y as f32],
             [b.x as f32, 0.0, b.y as f32],
@@ -279,12 +291,17 @@ fn append_road_ribbon(mesh: &mut MeshData, a: Vec2, b: Vec2, width: f32, y: f32)
     }
     let nx = -dy / len * (width as f64 * 0.5);
     let ny = dx / len * (width as f64 * 0.5);
-    mesh.push_quad(
-        [(a.x + nx) as f32, y, (a.y + ny) as f32],
-        [(a.x - nx) as f32, y, (a.y - ny) as f32],
-        [(b.x - nx) as f32, y, (b.y - ny) as f32],
-        [(b.x + nx) as f32, y, (b.y + ny) as f32],
-    );
+    let p0 = [(a.x + nx) as f32, y, (a.y + ny) as f32];
+    let p1 = [(a.x - nx) as f32, y, (a.y - ny) as f32];
+    let p2 = [(b.x - nx) as f32, y, (b.y - ny) as f32];
+    let p3 = [(b.x + nx) as f32, y, (b.y + ny) as f32];
+    // Pastikan normal menghadap +Y agar jalan aspal tidak pernah di-cull dari atas
+    let normal_y = (p1[2] - p0[2]) * (p2[0] - p0[0]) - (p1[0] - p0[0]) * (p2[2] - p0[2]);
+    if normal_y >= 0.0 {
+        mesh.push_quad(p0, p1, p2, p3);
+    } else {
+        mesh.push_quad(p0, p3, p2, p1);
+    }
     true
 }
 

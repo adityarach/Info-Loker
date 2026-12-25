@@ -21,8 +21,8 @@ use std::path::Path;
 pub const WORK_START_H: f32 = 6.0;
 pub const SHIFT_HOURS: f32 = 6.0;
 pub const WORK_CLOSE_H: f32 = 19.0;
-/// Detik nyata untuk satu jam di dalam game (24 jam = 10 menit).
-pub const REAL_SECONDS_PER_GAME_HOUR: f32 = 25.0;
+/// Detik nyata untuk satu jam di dalam game (1 hari penuh = 30 menit, agar pemain santai eksplorasi).
+pub const REAL_SECONDS_PER_GAME_HOUR: f32 = 75.0;
 pub const INTERACT_RADIUS: f32 = 7.5;
 
 pub struct ObjectiveInfo {
@@ -67,6 +67,7 @@ pub struct GameSession {
     pub listings: Vec<Listing>,
     pub board_selected: usize,
     pub board_seen: bool,
+    pub board_notice: String,
     pub active_event: Option<Event>,
     pub shift: Option<ShiftMinigame>,
     pub toast: String,
@@ -111,6 +112,7 @@ impl GameSession {
             listings: Vec::new(),
             board_selected: 0,
             board_seen: false,
+            board_notice: String::new(),
             active_event: None,
             shift: None,
             toast: "Selamat datang di Kota Gemah Ripah! Pilih latar belakangmu.".into(),
@@ -261,6 +263,7 @@ impl GameSession {
         self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
         self.board_selected = 0;
         self.board_seen = false;
+        self.board_notice.clear();
         self.active_event = None;
         self.shift = None;
         self.clock_h = WORK_START_H;
@@ -356,10 +359,46 @@ impl GameSession {
             self.refresh_listings();
         }
         self.board_seen = true;
+        self.board_notice.clear();
         self.board_selected = self
             .board_selected
             .min(self.listings.len().saturating_sub(1));
         self.phase = GamePhase::Board;
+    }
+
+    pub fn listing_details(&self, idx: usize) -> Option<(f32, String, String, f32)> {
+        let l = self.listings.get(idx)?;
+        let (chance, reqs) = if l.scam.is_some() {
+            (0.92, "Tanpa syarat (langsung masuk?!)".to_string())
+        } else if let Some(job) = self.content.job(&l.job_id) {
+            let ch = il_core::loker::accept_chance(job, &self.run, l.source);
+            let mut r = Vec::new();
+            if job.requires.ijazah {
+                r.push("Ijazah".to_string());
+            }
+            if job.requires.nama_baik > 0 {
+                r.push(format!("Nama baik >={}", job.requires.nama_baik));
+            }
+            if job.requires.relasi > 0 {
+                r.push(format!("Relasi >={}", job.requires.relasi));
+            }
+            for s in &job.requires.skills {
+                r.push(format!("{:?} >={}", s.skill, s.min));
+            }
+            (
+                ch,
+                if r.is_empty() {
+                    "Tanpa syarat khusus".to_string()
+                } else {
+                    r.join(", ")
+                },
+            )
+        } else {
+            (0.5, "Belum diketahui".to_string())
+        };
+        let (wp, wl) = self.workplace_for(&l.job_id);
+        let dist = wp.distance(self.player_pos);
+        Some((chance, reqs, wl, dist))
     }
 
     pub fn apply_to_listing(&mut self, idx: usize) {
@@ -367,7 +406,7 @@ impl GameSession {
             return;
         };
         let outcome = apply_listing(&mut self.run, &listing, &self.content, &mut self.rng);
-        self.toast = match outcome {
+        let msg = match outcome {
             ApplyOutcome::Accepted { job_id } => {
                 let nama = self
                     .content
@@ -376,7 +415,7 @@ impl GameSession {
                     .unwrap_or(&job_id);
                 self.worked_today = false;
                 format!(
-                    "DITERIMA! Mulai besok kamu bekerja sebagai {nama}. Cek lokasi kerja baru di peta [M]."
+                    "DITERIMA! Kamu resmi jadi {nama}. Ikuti titik biru di peta [M] untuk bekerja."
                 )
             }
             ApplyOutcome::Rejected { reason, chance } => {
@@ -401,6 +440,8 @@ impl GameSession {
                 }
             }
         };
+        self.board_notice = msg.clone();
+        self.toast = msg;
         self.listings.remove(idx);
         self.board_selected = self
             .board_selected

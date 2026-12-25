@@ -15,18 +15,24 @@ pub struct ProceduralTextures {
     pub ruko_sage: Handle<Image>,
     pub ruko_peach: Handle<Image>,
     pub ruko_normal: Handle<Image>,
+    pub house_cream: Handle<Image>,
+    pub house_warm: Handle<Image>,
     pub roof_tile_albedo: Handle<Image>,
     pub roof_tile_normal: Handle<Image>,
+    pub rooftop_concrete: Handle<Image>,
     pub ground_albedo: Handle<Image>,
     pub conblock_albedo: Handle<Image>,
 }
 
 pub fn build_textures(images: &mut Assets<Image>) -> ProceduralTextures {
     let (asph_col, asph_nrm) = gen_asphalt(256);
-    let (rc_col, r_nrm) = gen_ruko_facade(256, [238, 224, 198], [62, 78, 92]);
-    let (rs_col, _) = gen_ruko_facade(256, [212, 226, 206], [56, 74, 86]);
-    let (rp_col, _) = gen_ruko_facade(256, [236, 200, 174], [64, 72, 84]);
+    let (rc_col, r_nrm) = gen_ruko_facade(256, [232, 218, 192], [62, 78, 92]);
+    let (rs_col, _) = gen_ruko_facade(256, [206, 220, 200], [56, 74, 86]);
+    let (rp_col, _) = gen_ruko_facade(256, [230, 196, 170], [64, 72, 84]);
+    let hc_col = gen_house_facade(256, [242, 232, 212], [116, 86, 56]);
+    let hw_col = gen_house_facade(256, [236, 212, 184], [92, 68, 48]);
     let (roof_col, roof_nrm) = gen_genteng_roof(256);
+    let rt_col = gen_rooftop_concrete(256);
     let ground_col = gen_tropical_ground(256);
     let conblock_col = gen_conblock(256);
 
@@ -37,8 +43,11 @@ pub fn build_textures(images: &mut Assets<Image>) -> ProceduralTextures {
         ruko_sage: images.add(make_image(256, rs_col, true)),
         ruko_peach: images.add(make_image(256, rp_col, true)),
         ruko_normal: images.add(make_image(256, r_nrm, false)),
+        house_cream: images.add(make_image(256, hc_col, true)),
+        house_warm: images.add(make_image(256, hw_col, true)),
         roof_tile_albedo: images.add(make_image(256, roof_col, true)),
         roof_tile_normal: images.add(make_image(256, roof_nrm, false)),
+        rooftop_concrete: images.add(make_image(256, rt_col, true)),
         ground_albedo: images.add(make_image(256, ground_col, true)),
         conblock_albedo: images.add(make_image(256, conblock_col, true)),
     }
@@ -275,6 +284,68 @@ fn gen_conblock(size: usize) -> Vec<u8> {
             let n = hash2(x as i32, y as i32, 701) * 18.0;
             let vcol = if mortar { 112.0 } else { 166.0 + n };
             rgba.extend_from_slice(&[vcol as u8, (vcol - 2.0) as u8, (vcol - 8.0) as u8, 255]);
+        }
+    }
+    rgba
+}
+
+/// Fasad rumah/kos khas Indonesia: dinding plester hangat, lis bawah batu alam,
+/// jendela kayu/kaca berventilasi (bukan rolling door di semua rumah!).
+fn gen_house_facade(size: usize, wall_rgb: [u8; 3], trim_rgb: [u8; 3]) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(size * size * 4);
+    for y in 0..size {
+        for x in 0..size {
+            let u = x as f32 / size as f32;
+            let v = y as f32 / size as f32;
+            let stucco = fbm(u, v, 8, 307);
+            let stain = (0.86 + stucco * 0.22).clamp(0.78, 1.04);
+            let lu = (u * 2.0) % 1.0;
+            let lv = (v * 2.0) % 1.0;
+            let is_plinth = v > 0.86;
+            let is_win = lv > 0.30 && lv < 0.68 && lu > 0.26 && lu < 0.74;
+            let rgb = if is_plinth {
+                let stone = (88.0 + hash2(x as i32, y as i32, 601) * 26.0) as u8;
+                [stone, stone.saturating_sub(4), stone.saturating_sub(10)]
+            } else if is_win {
+                let frame =
+                    lu < 0.31 || lu > 0.69 || lv < 0.35 || lv > 0.63 || (lu - 0.5).abs() < 0.025;
+                if frame {
+                    trim_rgb
+                } else {
+                    let refl = ((1.0 - lv) * 32.0) as u8;
+                    [52 + refl / 2, 74 + refl / 2, 92 + refl / 2]
+                }
+            } else if (v - 0.50).abs() < 0.022 || v < 0.04 {
+                trim_rgb
+            } else {
+                [
+                    (wall_rgb[0] as f32 * stain).clamp(0.0, 255.0) as u8,
+                    (wall_rgb[1] as f32 * stain).clamp(0.0, 255.0) as u8,
+                    (wall_rgb[2] as f32 * stain).clamp(0.0, 255.0) as u8,
+                ]
+            };
+            rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+        }
+    }
+    rgba
+}
+
+/// Dak beton/atap datar kota Indonesia (abu hangat bertekstur pelapukan hujan tropis).
+fn gen_rooftop_concrete(size: usize) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(size * size * 4);
+    for y in 0..size {
+        for x in 0..size {
+            let u = x as f32 / size as f32;
+            let v = y as f32 / size as f32;
+            let m = fbm(u, v, 6, 409);
+            let grain = hash2(x as i32, y as i32, 947) * 14.0;
+            let base = (132.0 + m * 30.0 + grain).clamp(88.0, 185.0);
+            rgba.extend_from_slice(&[
+                (base + 10.0).min(200.0) as u8,
+                (base + 2.0).min(190.0) as u8,
+                (base - 8.0).max(70.0) as u8,
+                255,
+            ]);
         }
     }
     rgba

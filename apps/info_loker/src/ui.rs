@@ -63,6 +63,7 @@ pub enum UiAction {
     SetPhase(GamePhase),
     OpenBoard,
     SelectBoardFlyer(usize),
+    ApplySelectedListing,
     ApplyListing(usize),
     RefreshListings,
     TakePinjol,
@@ -131,6 +132,16 @@ pub struct BoardFlyerCard {
     pub idx: usize,
     pub base_deg: f32,
 }
+#[derive(Component)]
+pub struct BoardDetailTitle;
+#[derive(Component)]
+pub struct BoardDetailMeta;
+#[derive(Component)]
+pub struct BoardDetailWarnBox;
+#[derive(Component)]
+pub struct BoardDetailWarnText;
+#[derive(Component)]
+pub struct BoardNoticeText;
 
 #[derive(Resource, Default)]
 pub struct UiCache {
@@ -490,7 +501,7 @@ pub fn setup_ui(mut commands: Commands, session: Res<GameSession>, asset_server:
                     },
                     BackgroundColor(Color::srgba(0.06, 0.07, 0.09, 0.80)),
                     children![(
-                        Text::new("WASD Jalan · Mouse Lihat · Scroll Zoom · [E] Interaksi (Papan / Kerja / Kos) · [M] Peta · [Tab] HP · [H] Panduan · [Esc] Menu"),
+                        Text::new("WASD Jalan · Shift Lari · Mouse Lihat · Scroll Zoom · [E] Interaksi (Papan / Kerja / Kos) · [M] Peta · [Tab] HP · [H] Panduan · [Esc] Menu"),
                         tf(&fonts.body, 11.0),
                         TextColor(C_MUTED),
                     )],
@@ -1048,6 +1059,21 @@ fn apply_action(
                 sfx.0.push(SfxKind::Click);
             }
         }
+        UiAction::ApplySelectedListing => {
+            if !session.listings.is_empty() {
+                let idx = session.board_selected.min(session.listings.len() - 1);
+                let before_scam = session.run.flag("kena_scam");
+                let before_job = session.run.job_id.clone();
+                session.apply_to_listing(idx);
+                if session.run.flag("kena_scam") > before_scam {
+                    sfx.0.push(SfxKind::Scam);
+                } else if session.run.job_id != before_job {
+                    sfx.0.push(SfxKind::Promo);
+                } else {
+                    sfx.0.push(SfxKind::Click);
+                }
+            }
+        }
         UiAction::ApplyListing(idx) => {
             let before_scam = session.run.flag("kena_scam");
             let before_job = session.run.job_id.clone();
@@ -1062,7 +1088,8 @@ fn apply_action(
         }
         UiAction::RefreshListings => {
             session.refresh_listings();
-            session.toast = "Brosur baru baru saja ditempel di Papan Info Loker!".into();
+            session.board_notice = "Brosur baru baru saja ditempel di Papan Info Loker.".into();
+            session.toast = session.board_notice.clone();
             sfx.0.push(SfxKind::Notif);
         }
         UiAction::TakePinjol => {
@@ -1345,6 +1372,106 @@ pub fn animate_board_flyers(
     }
 }
 
+/// Perbarui sorotan brosur & detail papan klip di tempat (tanpa rebuild DOM -> bebas glitch!).
+#[allow(clippy::type_complexity)]
+pub fn update_board_selection_ui(
+    session: Res<GameSession>,
+    mut cards_q: Query<(&BoardFlyerCard, &mut BorderColor)>,
+    mut title_q: Query<
+        &mut Text,
+        (
+            With<BoardDetailTitle>,
+            Without<BoardDetailMeta>,
+            Without<BoardDetailWarnText>,
+            Without<BoardNoticeText>,
+        ),
+    >,
+    mut meta_q: Query<
+        &mut Text,
+        (
+            With<BoardDetailMeta>,
+            Without<BoardDetailTitle>,
+            Without<BoardDetailWarnText>,
+            Without<BoardNoticeText>,
+        ),
+    >,
+    mut warn_box_q: Query<
+        (&mut BackgroundColor, &mut BorderColor),
+        (With<BoardDetailWarnBox>, Without<BoardFlyerCard>),
+    >,
+    mut warn_txt_q: Query<
+        (&mut Text, &mut TextColor),
+        (
+            With<BoardDetailWarnText>,
+            Without<BoardDetailTitle>,
+            Without<BoardDetailMeta>,
+            Without<BoardNoticeText>,
+        ),
+    >,
+    mut notice_q: Query<
+        &mut Text,
+        (
+            With<BoardNoticeText>,
+            Without<BoardDetailTitle>,
+            Without<BoardDetailMeta>,
+            Without<BoardDetailWarnText>,
+        ),
+    >,
+) {
+    if session.phase != GamePhase::Board {
+        return;
+    }
+    for (card, mut border) in &mut cards_q {
+        *border = if card.idx == session.board_selected {
+            BorderColor::all(C_GOLD)
+        } else {
+            BorderColor::all(Color::srgba(0.20, 0.16, 0.12, 0.45))
+        };
+    }
+
+    if let Some(l) = session.listings.get(session.board_selected) {
+        let (stamp_txt, _) = source_stamp(l.source);
+        if let Ok(mut t) = title_q.single_mut() {
+            **t = l.title.clone();
+        }
+        if let Ok(mut t) = meta_q.single_mut() {
+            let (chance, reqs, wp_name, dist) = session
+                .listing_details(session.board_selected)
+                .unwrap_or((0.5, "Standar".into(), "Kota Gemah Ripah".into(), 0.0));
+            **t = format!(
+                "Sumber   : {stamp_txt}\nUpah/hr  : Rp {}\nShift    : 6 jam (buka 06:00 - 19:00)\nPeluang  : {:.0}%\nSyarat   : {reqs}\nLokasi   : {wp_name} ({dist:.0} m)\nDompetmu : Rp {}  |  Utang: Rp {}",
+                fmt_rp(l.advertised_wage),
+                chance * 100.0,
+                fmt_rp(session.run.uang),
+                fmt_rp(session.run.utang)
+            );
+        }
+        if let Some(hint) = &l.visible_hint {
+            if let Ok((mut bg, mut bd)) = warn_box_q.single_mut() {
+                *bg = BackgroundColor(Color::srgba(0.92, 0.24, 0.22, 0.18));
+                *bd = BorderColor::all(C_RED);
+            }
+            if let Ok((mut t, mut col)) = warn_txt_q.single_mut() {
+                **t = format!("PERINGATAN INSTING JELI:\n{hint}");
+                *col = TextColor(Color::srgb(1.0, 0.68, 0.66));
+            }
+        } else {
+            if let Ok((mut bg, mut bd)) = warn_box_q.single_mut() {
+                *bg = BackgroundColor(Color::srgba(0.24, 0.76, 0.45, 0.14));
+                *bd = BorderColor::all(C_GREEN);
+            }
+            if let Ok((mut t, mut col)) = warn_txt_q.single_mut() {
+                **t = "Belum terlihat tanda penipuan. Tetap cek syarat & lokasi sebelum melamar."
+                    .into();
+                *col = TextColor(Color::srgb(0.80, 0.96, 0.84));
+            }
+        }
+    }
+    if let Ok(mut n) = notice_q.single_mut() {
+        **n = session.board_notice.clone();
+    }
+}
+
 pub fn rebuild_modal_ui(
     mut commands: Commands,
     session: Res<GameSession>,
@@ -1353,13 +1480,13 @@ pub fn rebuild_modal_ui(
     modal_q: Query<(Entity, Option<&Children>), With<ModalHost>>,
     mut bg_q: Query<&mut BackgroundColor, With<ModalHost>>,
 ) {
+    // Jangan masukkan `board_selected` agar klik brosur tidak membangun ulang DOM (bebas glitch!).
     let rev = (session.selected_bg_idx as u64)
         ^ ((session.listings.len() as u64) << 8)
-        ^ ((session.board_selected as u64) << 12)
         ^ ((session.run.day as u64) << 16)
         ^ ((session.run.uang as u64).wrapping_mul(31))
         ^ ((session.run.utang as u64).wrapping_mul(17))
-        ^ ((session.toast.len() as u64) << 24)
+        ^ ((session.board_notice.len() as u64) << 24)
         ^ ((session.buku_nasib.unlocked_endings.len() as u64) << 40);
 
     if cache.last_phase == Some(session.phase) && cache.last_revision == rev {
@@ -1972,71 +2099,79 @@ fn build_corkboard_card(root: &mut ChildSpawnerCommands, session: &GameSession, 
                         ));
                         if let Some(l) = session.listings.get(session.board_selected) {
                             let (stamp_txt, _) = source_stamp(l.source);
+                            let (chance, reqs, wp_name, dist) = session
+                                .listing_details(session.board_selected)
+                                .unwrap_or((0.5, "Standar".into(), "Kota Gemah Ripah".into(), 0.0));
                             top.spawn((
+                                BoardDetailTitle,
                                 Text::new(l.title.clone()),
                                 tf(&fonts.bold, 17.5),
                                 TextColor(C_TEXT),
                             ));
                             top.spawn((
+                                BoardDetailMeta,
                                 Text::new(format!(
-                                    "Sumber   : {stamp_txt}\nGaji/hr  : Rp {}\nDompetmu : Rp {}\nUtang    : Rp {}",
+                                    "Sumber   : {stamp_txt}\nUpah/hr  : Rp {}\nShift    : 6 jam (buka 06:00 - 19:00)\nPeluang  : {:.0}%\nSyarat   : {reqs}\nLokasi   : {wp_name} ({dist:.0} m)\nDompetmu : Rp {}  |  Utang: Rp {}",
                                     fmt_rp(l.advertised_wage),
+                                    chance * 100.0,
                                     fmt_rp(session.run.uang),
                                     fmt_rp(session.run.utang)
                                 )),
-                                tf(&fonts.typewriter, 12.0),
+                                tf(&fonts.typewriter, 11.2),
                                 TextColor(C_MUTED),
                             ));
-                            if let Some(hint) = &l.visible_hint {
-                                top.spawn((
-                                    Node {
-                                        width: Val::Percent(100.0),
-                                        padding: UiRect::all(Val::Px(10.0)),
-                                        border: UiRect::all(Val::Px(1.5)),
-                                        border_radius: BorderRadius::all(Val::Px(6.0)),
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba(0.92, 0.24, 0.22, 0.18)),
-                                    BorderColor::all(C_RED),
-                                    children![(
-                                        Text::new(format!("PERINGATAN INSTING JELI:\n{hint}")),
-                                        tf(&fonts.body, 11.5),
-                                        TextColor(Color::srgb(1.0, 0.68, 0.66)),
-                                    )],
-                                ));
-                            } else {
-                                top.spawn((
-                                    Node {
-                                        width: Val::Percent(100.0),
-                                        padding: UiRect::all(Val::Px(10.0)),
-                                        border: UiRect::all(Val::Px(1.0)),
-                                        border_radius: BorderRadius::all(Val::Px(6.0)),
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba(0.24, 0.76, 0.45, 0.14)),
-                                    BorderColor::all(C_GREEN),
-                                    children![(
-                                        Text::new("Belum terlihat tanda penipuan. Tetap hati-hati — loker palsu kadang terlihat meyakinkan!"),
-                                        tf(&fonts.body, 11.0),
-                                        TextColor(Color::srgb(0.80, 0.96, 0.84)),
-                                    )],
-                                ));
-                            }
+                            let is_warn = l.visible_hint.is_some();
+                            top.spawn((
+                                BoardDetailWarnBox,
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    padding: UiRect::all(Val::Px(9.0)),
+                                    border: UiRect::all(Val::Px(1.5)),
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(if is_warn {
+                                    Color::srgba(0.92, 0.24, 0.22, 0.18)
+                                } else {
+                                    Color::srgba(0.24, 0.76, 0.45, 0.14)
+                                }),
+                                BorderColor::all(if is_warn { C_RED } else { C_GREEN }),
+                                children![(
+                                    BoardDetailWarnText,
+                                    Text::new(if let Some(hint) = &l.visible_hint {
+                                        format!("PERINGATAN INSTING JELI:\n{hint}")
+                                    } else {
+                                        "Belum terlihat tanda penipuan. Tetap cek syarat & lokasi sebelum melamar.".into()
+                                    }),
+                                    tf(&fonts.body, 11.0),
+                                    TextColor(if is_warn {
+                                        Color::srgb(1.0, 0.68, 0.66)
+                                    } else {
+                                        Color::srgb(0.80, 0.96, 0.84)
+                                    }),
+                                )],
+                            ));
                         } else {
                             top.spawn((
-                                Text::new("Pilih brosur di papan gabus atau tekan Segarkan."),
-                                tf(&fonts.body, 12.5),
+                                BoardDetailTitle,
+                                Text::new("Papan kosong"),
+                                tf(&fonts.bold, 16.0),
+                                TextColor(C_TEXT),
+                            ));
+                            top.spawn((
+                                BoardDetailMeta,
+                                Text::new("Pilih brosur di papan gabus atau klik Ganti Brosur."),
+                                tf(&fonts.body, 12.0),
                                 TextColor(C_MUTED),
                             ));
                         }
 
-                        if !session.toast.is_empty() {
-                            top.spawn((
-                                Text::new(session.toast.clone()),
-                                tf(&fonts.hand, 16.5),
-                                TextColor(C_GOLD),
-                            ));
-                        }
+                        top.spawn((
+                            BoardNoticeText,
+                            Text::new(session.board_notice.clone()),
+                            tf(&fonts.hand, 16.0),
+                            TextColor(C_GOLD),
+                        ));
                     });
 
                     // Tombol aksi kanan bawah
@@ -2047,16 +2182,13 @@ fn build_corkboard_card(root: &mut ChildSpawnerCommands, session: &GameSession, 
                     })
                     .with_children(|btns| {
                         if !session.listings.is_empty() {
-                            let idx = session
-                                .board_selected
-                                .min(session.listings.len().saturating_sub(1));
                             spawn_action_button(
                                 btns,
                                 fonts,
                                 "LAMAR KERJA INI  [Enter]",
                                 C_GREEN,
                                 Color::WHITE,
-                                UiAction::ApplyListing(idx),
+                                UiAction::ApplySelectedListing,
                             );
                         }
                         btns.spawn(Node {
@@ -2514,7 +2646,7 @@ fn build_credits_card(root: &mut ChildSpawnerCommands, session: &GameSession, fo
         ));
         c.spawn((
             Text::new(format!(
-                "INFO LOKER — Vertical Slice v0.5\nEngine: Rust + Bevy 0.20.1 (Vulkan)\nPeta: {}\n\nAtribusi Peta (ODbL 1.0):\n{}\nLisensi: {}\n\nModel 3D Karakter:\nCesiumMan.glb — © 2017 Cesium (CC BY 4.0)\nSumber: KhronosGroup/glTF-Sample-Assets\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh di dalam game 100% fiktif.",
+                "INFO LOKER: Vertical Slice v0.6\nEngine: Rust + Bevy 0.20.1 (Vulkan)\nPeta: {}\n\nAtribusi Peta (ODbL 1.0):\n{}\nLisensi: {}\n\nModel 3D Karakter, Pohon & Properti Jalan:\nQuaternius (modular_men, modular_women, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh di dalam game 100% fiktif.",
                 session.world.manifest.display_name,
                 session.world.manifest.attribution,
                 session.world.manifest.license

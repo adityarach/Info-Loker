@@ -43,7 +43,7 @@ fn main() {
             DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: "INFO LOKER — Kota Gemah Ripah".into(),
+                        title: "INFO LOKER: Kota Gemah Ripah".into(),
                         resolution: (1280, 720).into(),
                         focused: true,
                         ..default()
@@ -59,7 +59,7 @@ fn main() {
         .insert_resource(ClearColor(Color::srgb(0.68, 0.82, 0.94)))
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(1.0, 0.96, 0.88),
-            brightness: 720.0,
+            brightness: 760.0,
             ..default()
         })
         .insert_resource(session)
@@ -70,16 +70,17 @@ fn main() {
         .add_systems(
             Update,
             (
-                world_view::link_player_animations,
+                world_view::tag_character_bones,
                 ui::handle_game_input,
                 world_view::sync_cursor_grab,
                 world_view::move_player_and_camera,
                 world_view::update_ambient_traffic,
+                world_view::animate_human_bones,
                 world_view::update_daylight,
-                world_view::sync_player_uniform_color,
                 ui::update_minimap_dots,
                 ui::update_hud,
                 ui::rebuild_modal_ui,
+                ui::update_board_selection_ui,
                 ui::animate_board_flyers,
                 ui::animate_shift_gauge,
                 sfx::flush_sfx,
