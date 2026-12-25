@@ -121,8 +121,10 @@ pub fn setup_world(
     // 1. Permukaan kota presisi (ground, aspal, trotoar kanstin hitam-putih, conblock parkir!)
     spawn_roads_and_ground(&mut commands, &mut meshes, &mut materials, &tex);
 
-    // 2. Bangunan & properti Sculta `.glb` + pagar lingkungan + siluet kota latar belakang
+    // 2. Bangunan & properti Sculta `.glb` + signage nyata + properti hidup + awan + siluet kota
     spawn_sculta_district(&mut commands, &asset_server, &mut meshes, &mut materials);
+    spawn_signage_and_life_props(&mut commands, &asset_server, &mut meshes, &mut materials);
+    spawn_lowpoly_clouds(&mut commands, &mut meshes, &mut materials);
     spawn_horizon_backdrop(&mut commands, &mut meshes, &mut materials, &tex);
 
     // 3. Pohon kelapa, pohon rindang, semak & rambu CC0 Quaternius
@@ -136,13 +138,29 @@ pub fn setup_world(
     let motor_scene =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kit/motor_matic.glb"));
 
+    let angkot_decal_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/angkot_rear.png")),
+        emissive: LinearRgba::new(0.04, 0.12, 0.14, 1.0),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    let angkot_decal_mesh = meshes.add(Rectangle::new(1.18, 0.36));
+
     let ay = ground_height(ANGKOT_BAY_POS.x, ANGKOT_BAY_POS.y);
-    commands.spawn((
-        PlayerAngkot,
-        WorldAssetRoot(angkot_scene.clone()),
-        Transform::from_xyz(ANGKOT_BAY_POS.x, ay, ANGKOT_BAY_POS.y)
-            .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
-    ));
+    commands
+        .spawn((
+            PlayerAngkot,
+            WorldAssetRoot(angkot_scene.clone()),
+            Transform::from_xyz(ANGKOT_BAY_POS.x, ay, ANGKOT_BAY_POS.y)
+                .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
+        ))
+        .with_children(|r| {
+            r.spawn((
+                Mesh3d(angkot_decal_mesh.clone()),
+                MeshMaterial3d(angkot_decal_mat.clone()),
+                Transform::from_xyz(0.0, 1.60, 1.995),
+            ));
+        });
 
     // Ambulans parkir rapi di depan Klinik Harapan
     let ky = ground_height(KLINIK_POS.x, -8.5);
@@ -165,18 +183,26 @@ pub fn setup_world(
         ));
     }
 
-    // 2 kendaraan lalu lintas ambient di Jalan Utama (saling berlawanan arah!)
-    commands.spawn((
-        AmbientTraffic {
-            z_lane: 2.5,
-            speed: 7.5,
-            min_x: -95.0,
-            max_x: 95.0,
-        },
-        WorldAssetRoot(angkot_scene),
-        Transform::from_xyz(-32.0, ROAD_Y, 2.5)
-            .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
-    ));
+    // 2 kendaraan lalu lintas ambient di Jalan Utama
+    commands
+        .spawn((
+            AmbientTraffic {
+                z_lane: 2.5,
+                speed: 7.5,
+                min_x: -95.0,
+                max_x: 95.0,
+            },
+            WorldAssetRoot(angkot_scene),
+            Transform::from_xyz(-32.0, ROAD_Y, 2.5)
+                .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
+        ))
+        .with_children(|r| {
+            r.spawn((
+                Mesh3d(angkot_decal_mesh),
+                MeshMaterial3d(angkot_decal_mat),
+                Transform::from_xyz(0.0, 1.60, 1.995),
+            ));
+        });
 
     // 3 motor aktif untuk misi GTA-style Tukang Parkir di Lahan Parkir Pasar!
     for (i, &(bay_pos, bay_yaw)) in PARKING_BAYS.iter().take(3).enumerate() {
@@ -258,16 +284,16 @@ pub fn setup_world(
             ));
         });
 
-    // Matahari tropis cerah + kamera third-person pas di belakang pemain mengarah ke Papan Info Loker!
+    // Matahari pagi tropis hangat keemasan + bayangan lembut kebiruan!
     commands.spawn((
         SunLight,
         DirectionalLight {
-            illuminance: 18_500.0,
+            illuminance: 20_000.0,
             shadow_maps_enabled: true,
-            color: Color::srgb(1.0, 0.95, 0.86),
+            color: Color::srgb(1.0, 0.92, 0.78),
             ..default()
         },
-        Transform::from_xyz(32.0, 56.0, 36.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(34.0, 48.0, 38.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
     commands.spawn((
@@ -275,10 +301,10 @@ pub fn setup_world(
         Hdr,
         Tonemapping::AcesFitted,
         DistanceFog {
-            color: Color::srgb(0.64, 0.79, 0.92),
+            color: Color::srgb(0.68, 0.82, 0.96),
             falloff: FogFalloff::Linear {
-                start: 42.0,
-                end: 118.0,
+                start: 46.0,
+                end: 132.0,
             },
             ..default()
         },
@@ -652,17 +678,247 @@ fn spawn_sculta_district(
             Transform::from_xyz(px, 5.1, -4.5),
         ));
     }
+    // Kabel listrik MELENGKUNG (catenary 8 segmen!) antar tiang listrik
     for pair in pole_xs.windows(2) {
-        let len = pair[1] - pair[0];
-        let mid_x = (pair[0] + pair[1]) * 0.5;
+        let x0 = pair[0];
+        let x1 = pair[1];
+        let segs = 8_usize;
+        let sag = 0.62_f32;
         for &cz in &[-6.26_f32, -5.5, -4.74] {
-            commands.spawn((
-                Mesh3d(meshes.add(Cylinder::new(0.022, len))),
-                MeshMaterial3d(cable_mat.clone()),
-                Transform::from_xyz(mid_x, 7.04, cz)
-                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
-            ));
+            for s in 0..segs {
+                let u0 = s as f32 / segs as f32;
+                let u1 = (s + 1) as f32 / segs as f32;
+                let p0 = Vec3::new(x0 + (x1 - x0) * u0, 7.04 - sag * 4.0 * u0 * (1.0 - u0), cz);
+                let p1 = Vec3::new(x0 + (x1 - x0) * u1, 7.04 - sag * 4.0 * u1 * (1.0 - u1), cz);
+                let delta = p1 - p0;
+                let len = delta.length();
+                let mid = (p0 + p1) * 0.5;
+                let rot = Quat::from_rotation_arc(Vec3::Y, delta.normalize());
+                commands.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(0.022, len + 0.02))),
+                    MeshMaterial3d(cable_mat.clone()),
+                    Transform::from_translation(mid).with_rotation(rot),
+                ));
+            }
         }
+    }
+}
+
+fn spawn_signage_and_life_props(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    // 1. Papan Info Loker 3D: tekstur corkboard "INFO LOKER" + 4 brosur warna terbaca langsung!
+    let board_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/papan_loker_face.png")),
+        emissive: LinearRgba::new(0.10, 0.08, 0.05, 1.0),
+        perceptual_roughness: 0.78,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Rectangle::new(2.38, 1.46))),
+        MeshMaterial3d(board_mat),
+        Transform::from_xyz(BOARD_POS.x, SIDEWALK_Y + 1.80, BOARD_POS.y + 0.088),
+    ));
+
+    // 2. Signage "WARUNG BU SARI" + awning garis teal + meja & bangku plastik biru/merah!
+    let warung_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/warung_sign.png")),
+        emissive: LinearRgba::new(0.08, 0.06, 0.02, 1.0),
+        perceptual_roughness: 0.65,
+        ..default()
+    });
+    let awning_teal = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/awning_teal.png")),
+        perceptual_roughness: 0.80,
+        cull_mode: None,
+        ..default()
+    });
+    let awning_red = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/awning_red.png")),
+        perceptual_roughness: 0.80,
+        cull_mode: None,
+        ..default()
+    });
+    let awning_amber = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/awning_amber.png")),
+        perceptual_roughness: 0.80,
+        cull_mode: None,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Rectangle::new(2.85, 1.02))),
+        MeshMaterial3d(warung_mat),
+        Transform::from_xyz(-29.0, 2.75, -10.12),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(4.85, 0.08, 1.65))),
+        MeshMaterial3d(awning_teal.clone()),
+        Transform::from_xyz(-29.0, 2.28, -9.62).with_rotation(Quat::from_rotation_x(0.26)),
+    ));
+    // Meja + bangku plastik khas warung Indonesia
+    let wood_mat = materials.add(Color::srgb(0.46, 0.28, 0.14));
+    let stool_blue = materials.add(Color::srgb(0.16, 0.48, 0.72));
+    let stool_red = materials.add(Color::srgb(0.78, 0.22, 0.20));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(1.30, 0.07, 0.76))),
+        MeshMaterial3d(wood_mat.clone()),
+        Transform::from_xyz(-26.8, 0.76, -9.3),
+    ));
+    for &(sx, sz) in &[
+        (-27.3, -9.55),
+        (-26.3, -9.55),
+        (-27.3, -9.05),
+        (-26.3, -9.05),
+    ] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.06, 0.74, 0.06))),
+            MeshMaterial3d(wood_mat.clone()),
+            Transform::from_xyz(sx, 0.37, sz),
+        ));
+    }
+    for (i, &(sx, sz)) in [(-27.7, -9.3), (-25.9, -9.3)].iter().enumerate() {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.36, 0.44, 0.36))),
+            MeshMaterial3d(if i == 0 {
+                stool_blue.clone()
+            } else {
+                stool_red.clone()
+            }),
+            Transform::from_xyz(sx, 0.22, sz),
+        ));
+    }
+
+    // 3. Signage "KOS PUTRA ->" + tali jemuran baju warna-warni di teras Kos!
+    let kos_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/kos_sign.png")),
+        perceptual_roughness: 0.78,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Rectangle::new(2.08, 0.84))),
+        MeshMaterial3d(kos_mat),
+        Transform::from_xyz(KOS_POS.x - 1.35, 2.74, KOS_POS.y + 1.86),
+    ));
+    // Tali jemuran + 3 baju digantung di depan teras Kos
+    let rope_mat = materials.add(Color::srgb(0.22, 0.20, 0.18));
+    commands.spawn((
+        Mesh3d(meshes.add(Cylinder::new(0.015, 2.5))),
+        MeshMaterial3d(rope_mat),
+        Transform::from_xyz(KOS_POS.x + 1.4, 2.38, KOS_POS.y + 3.28)
+            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+    ));
+    for (i, col) in [
+        Color::srgb(0.92, 0.88, 0.80),
+        Color::srgb(0.84, 0.34, 0.28),
+        Color::srgb(0.24, 0.56, 0.76),
+    ]
+    .iter()
+    .enumerate()
+    {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.46, 0.62, 0.05))),
+            MeshMaterial3d(materials.add(*col)),
+            Transform::from_xyz(KOS_POS.x + 0.72 + i as f32 * 0.68, 2.05, KOS_POS.y + 3.28),
+        ));
+    }
+
+    // 4. Signage "PASAR" + awning garis warna di deretan ruko NE & SW!
+    let pasar_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/pasar_sign.png")),
+        emissive: LinearRgba::new(0.08, 0.06, 0.04, 1.0),
+        perceptual_roughness: 0.72,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Rectangle::new(3.20, 1.02))),
+        MeshMaterial3d(pasar_mat),
+        Transform::from_xyz(14.0, 3.65, -9.92),
+    ));
+    let awnings = [awning_teal, awning_red, awning_amber];
+    for (i, &rx) in [14.0_f32, 21.0, 28.0, KLINIK_POS.x].iter().enumerate() {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(5.2, 0.09, 1.45))),
+            MeshMaterial3d(awnings[i % awnings.len()].clone()),
+            Transform::from_xyz(rx, 2.75, -9.65).with_rotation(Quat::from_rotation_x(0.24)),
+        ));
+    }
+    for (i, &rx) in [-15.0_f32, -22.0, -29.0, TAMBANG_POS.x].iter().enumerate() {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(5.2, 0.09, 1.45))),
+            MeshMaterial3d(awnings[(i + 1) % awnings.len()].clone()),
+            Transform::from_xyz(rx, 2.75, 9.65).with_rotation(Quat::from_rotation_x(-0.24)),
+        ));
+    }
+
+    // 5. Pot tanaman terakota + daun hijau segar di depan Kos & Warung + bangku kayu trotoar!
+    let pot_mat = materials.add(Color::srgb(0.72, 0.34, 0.20));
+    let leaf_mat = materials.add(Color::srgb(0.32, 0.56, 0.24));
+    for &(px, pz) in &[
+        (-16.2_f32, -10.4_f32),
+        (-19.8, -10.4),
+        (-26.5, -10.2),
+        (-31.4, -10.2),
+        (11.4, -9.4),
+        (16.6, -9.4),
+    ] {
+        let py = ground_height(px, pz);
+        commands.spawn((
+            Mesh3d(meshes.add(Cylinder::new(0.22, 0.38))),
+            MeshMaterial3d(pot_mat.clone()),
+            Transform::from_xyz(px, py + 0.19, pz),
+        ));
+        commands.spawn((
+            Mesh3d(meshes.add(Sphere::new(0.30).mesh().ico(1).unwrap())),
+            MeshMaterial3d(leaf_mat.clone()),
+            Transform::from_xyz(px, py + 0.52, pz),
+        ));
+    }
+    // Bangku kayu trotoar dekat ruko NE
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(1.85, 0.08, 0.50))),
+        MeshMaterial3d(wood_mat.clone()),
+        Transform::from_xyz(9.8, SIDEWALK_Y + 0.44, -6.9),
+    ));
+    for &lx in &[9.1_f32, 10.5_f32] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.10, 0.44, 0.42))),
+            MeshMaterial3d(wood_mat.clone()),
+            Transform::from_xyz(lx, SIDEWALK_Y + 0.22, -6.9),
+        ));
+    }
+}
+
+fn spawn_lowpoly_clouds(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    let cloud_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.98, 0.98, 0.99),
+        emissive: LinearRgba::new(0.28, 0.30, 0.34, 1.0),
+        perceptual_roughness: 0.95,
+        ..default()
+    });
+    for &(cx, cy, cz, sc) in &[
+        (38.0_f32, 34.0_f32, -26.0_f32, 1.2_f32),
+        (68.0, 40.0, 12.0, 1.5),
+        (-28.0, 38.0, -48.0, 1.3),
+        (12.0, 42.0, -72.0, 1.4),
+        (-62.0, 36.0, 18.0, 1.2),
+    ] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(12.0 * sc, 2.2 * sc, 5.2 * sc))),
+            MeshMaterial3d(cloud_mat.clone()),
+            Transform::from_xyz(cx, cy, cz),
+        ));
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(7.2 * sc, 2.8 * sc, 4.4 * sc))),
+            MeshMaterial3d(cloud_mat.clone()),
+            Transform::from_xyz(cx + 0.8 * sc, cy + 1.6 * sc, cz),
+        ));
     }
 }
 
@@ -1159,7 +1415,7 @@ fn find_nearest_interact(
             ParkState::WaitingToPark => {
                 consider(
                     Interact::ParkVehicle,
-                    "Aba-aba Parkir Motor (Peluit! +Rp 2.000)".into(),
+                    "Aba-aba Parkir (+Rp 2.000)".into(),
                     Some(ent),
                     tf.translation.xz(),
                     4.5,
@@ -1316,6 +1572,15 @@ pub fn update_world_life(
     }
 }
 
+fn lerp_color(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
+    let f = t.clamp(0.0, 1.0);
+    Color::srgb(
+        a[0] + (b[0] - a[0]) * f,
+        a[1] + (b[1] - a[1]) * f,
+        a[2] + (b[2] - a[2]) * f,
+    )
+}
+
 pub fn update_daylight(
     session: Res<GameSession>,
     mut clear: ResMut<ClearColor>,
@@ -1325,36 +1590,40 @@ pub fn update_daylight(
     mut lamps_q: Query<&mut PointLight, With<NightLampLight>>,
 ) {
     let h = session.clock_h.rem_euclid(24.0);
-    let (sky, sun_col, sun_lux, amb_lux, lamp_mult) = if h < 10.0 {
+    // Interpolasi halus antar waktu (pagi keemasan -> siang cerah -> sore hangat -> malam biru).
+    let (sky, sun_col, sun_lux, amb_lux, lamp_mult) = if h < 12.0 {
+        let t = ((h - 6.0) / 6.0).clamp(0.0, 1.0);
         (
-            Color::srgb(0.64, 0.79, 0.92),
-            Color::srgb(1.0, 0.95, 0.86),
-            18_500.0,
-            600.0,
-            0.1,
+            lerp_color([0.66, 0.80, 0.94], [0.46, 0.72, 0.95], t),
+            lerp_color([1.0, 0.90, 0.74], [1.0, 0.97, 0.88], t),
+            19_500.0 + 3_500.0 * t,
+            660.0 + 120.0 * t,
+            0.05 * (1.0 - t),
         )
-    } else if h < 16.0 {
+    } else if h < 17.5 {
+        let t = ((h - 12.0) / 5.5).clamp(0.0, 1.0);
         (
-            Color::srgb(0.54, 0.74, 0.92),
-            Color::srgb(1.0, 0.97, 0.90),
-            22_000.0,
-            680.0,
-            0.0,
+            lerp_color([0.46, 0.72, 0.95], [0.84, 0.62, 0.44], t),
+            lerp_color([1.0, 0.97, 0.88], [1.0, 0.72, 0.42], t),
+            23_000.0 - 9_000.0 * t,
+            780.0 - 260.0 * t,
+            0.9 * t * t,
         )
-    } else if h < 19.0 {
+    } else if h < 20.0 {
+        let t = ((h - 17.5) / 2.5).clamp(0.0, 1.0);
         (
-            Color::srgb(0.84, 0.62, 0.45),
-            Color::srgb(1.0, 0.74, 0.46),
-            14_000.0,
-            420.0,
-            0.9,
+            lerp_color([0.84, 0.62, 0.44], [0.14, 0.19, 0.32], t),
+            lerp_color([1.0, 0.72, 0.42], [0.58, 0.68, 0.90], t),
+            14_000.0 - 9_500.0 * t,
+            520.0 - 200.0 * t,
+            0.9 + 1.1 * t,
         )
     } else {
         (
-            Color::srgb(0.14, 0.18, 0.30),
-            Color::srgb(0.62, 0.72, 0.92),
-            4_200.0,
-            260.0,
+            Color::srgb(0.14, 0.19, 0.32),
+            Color::srgb(0.58, 0.68, 0.90),
+            4_500.0,
+            320.0,
             2.0,
         )
     };
@@ -1363,8 +1632,8 @@ pub fn update_daylight(
     if let Ok((mut sun, mut tf)) = sun_q.single_mut() {
         sun.illuminance = sun_lux;
         sun.color = sun_col;
-        let angle = ((h - 4.0) / 16.0).clamp(0.20, 0.82) * std::f32::consts::PI;
-        tf.translation = Vec3::new(angle.cos() * 44.0, (angle.sin() * 62.0).max(28.0), 34.0);
+        let angle = ((h - 4.0) / 16.0).clamp(0.22, 0.80) * std::f32::consts::PI;
+        tf.translation = Vec3::new(angle.cos() * 44.0, (angle.sin() * 58.0).max(28.0), 38.0);
         tf.look_at(Vec3::ZERO, Vec3::Y);
     }
     if let Ok(mut fog) = fog_q.single_mut() {

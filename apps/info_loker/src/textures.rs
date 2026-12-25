@@ -262,9 +262,9 @@ fn gen_tropical_ground(size: usize) -> Vec<u8> {
             let n = fbm(u, v, 6, 809);
             let fine = hash2(x as i32, y as i32, 919);
             let dry = smooth_noise(u, v, 4, 333);
-            let r = (56.0 + n * 28.0 + dry * 22.0 + fine * 8.0).clamp(32.0, 118.0) as u8;
-            let g = (76.0 + n * 32.0 + fine * 10.0).clamp(44.0, 134.0) as u8;
-            let b = (46.0 + n * 18.0 + fine * 6.0).clamp(26.0, 90.0) as u8;
+            let r = (74.0 + n * 30.0 + dry * 22.0 + fine * 8.0).clamp(44.0, 140.0) as u8;
+            let g = (104.0 + n * 34.0 + fine * 10.0).clamp(62.0, 162.0) as u8;
+            let b = (50.0 + n * 18.0 + fine * 6.0).clamp(28.0, 96.0) as u8;
             rgba.extend_from_slice(&[r, g, b, 255]);
         }
     }
@@ -283,8 +283,8 @@ fn gen_conblock(size: usize) -> Vec<u8> {
             let bv = (v * 8.0) % 1.0;
             let mortar = bu < 0.08 || bv < 0.08;
             let n = hash2(x as i32, y as i32, 701) * 18.0;
-            let vcol = if mortar { 68.0 } else { 112.0 + n };
-            rgba.extend_from_slice(&[vcol as u8, (vcol - 3.0) as u8, (vcol - 9.0) as u8, 255]);
+            let vcol = if mortar { 78.0 } else { 134.0 + n };
+            rgba.extend_from_slice(&[vcol as u8, (vcol - 5.0) as u8, (vcol - 15.0) as u8, 255]);
         }
     }
     rgba

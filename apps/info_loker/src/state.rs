@@ -15,10 +15,11 @@ use bevy::prelude::*;
 use il_content::load_vertical_slice;
 use il_core::ending::evaluate_ending;
 use il_core::loker::{ApplyOutcome, Listing, apply_listing, generate_listings};
-use il_core::policy::Strategy;
 use il_core::sim::Sim;
 use il_core::{Content, Event, Rng, RunState, StatKey};
-use il_platform::{BukuNasib, LocalFsStorage, load_run, save_run};
+use il_platform::{
+    BukuNasib, LocalFsStorage, WorldSnapshot, load_run, load_world, save_run, save_world,
+};
 
 pub const WORK_START_H: f32 = 7.0;
 pub const REAL_SECONDS_PER_GAME_HOUR: f32 = 90.0;
@@ -66,6 +67,7 @@ pub struct GameSession {
     pub listings: Vec<Listing>,
     pub board_selected: usize,
     pub board_seen: bool,
+    pub board_refreshes_left: u8,
     pub board_notice: String,
     pub active_event: Option<Event>,
     pub toast: String,
@@ -82,9 +84,11 @@ pub struct GameSession {
     pub angkot_yaw: f32,
     pub angkot_speed: f32,
     pub angkot_passengers: u32,
+    pub angkot_stops_today: u32,
     pub angkot_target_stop: usize,
     pub parked_today: u32,
     pub shift_cash_earned: i64,
+    pub debug_mode: bool,
 }
 
 impl GameSession {
@@ -108,6 +112,7 @@ impl GameSession {
             listings: Vec::new(),
             board_selected: 0,
             board_seen: false,
+            board_refreshes_left: 2,
             board_notice: String::new(),
             active_event: None,
             toast: "Selamat datang di Kota Gemah Ripah! Pilih latar belakangmu.".into(),
@@ -123,9 +128,11 @@ impl GameSession {
             angkot_yaw: -std::f32::consts::FRAC_PI_2,
             angkot_speed: 0.0,
             angkot_passengers: 0,
+            angkot_stops_today: 0,
             angkot_target_stop: 1,
             parked_today: 0,
             shift_cash_earned: 0,
+            debug_mode: std::env::var("INFO_LOKER_DEBUG").is_ok(),
         }
     }
 
@@ -182,45 +189,69 @@ impl GameSession {
         }
         if !self.board_seen && self.run.day == 0 {
             ObjectiveInfo {
-                title: format!("Baca Papan Info Loker{}", dist(BOARD_POS)),
-                hint: "Jalan lurus di trotoar ke papan kayu hijau, lalu tekan [E] untuk melihat lowongan."
-                    .into(),
+                title: "Cari kerja di papan loker".into(),
+                hint: format!("Papan Info Loker{}", dist(BOARD_POS)),
                 target_pos: Some(BOARD_POS),
             }
-        } else if self.parked_today < 3
-            && matches!(
-                self.run.job_id.as_str(),
-                "tukang_parkir" | "juru_parkir_resmi"
-            )
-        {
+        } else if self.is_parking_job() && self.parked_today < 3 {
             ObjectiveInfo {
                 title: format!(
-                    "Parkirkan kendaraan ({}/3){}",
+                    "Parkir motor {}/3{}",
                     self.parked_today,
                     dist(PARKING_DUTY_POS)
                 ),
-                hint: "Hampiri motor di Lahan Parkir Pasar lalu tekan [E] untuk aba-aba peluit & terima uang parkir."
-                    .into(),
+                hint: "Hampiri motor di Lahan Parkir Pasar lalu tekan [E].".into(),
                 target_pos: Some(PARKING_DUTY_POS),
             }
-        } else if matches!(
-            self.run.job_id.as_str(),
-            "kenek_angkot" | "supir_angkot" | "supir_travel" | "pemilik_rental"
-        ) && !self.worked_today
-        {
+        } else if self.is_angkot_job() && self.angkot_stops_today < 3 {
             ObjectiveInfo {
-                title: format!("Naik Angkot di Pangkalan{}", dist(self.angkot_pos)),
-                hint: "Tekan [F] di dekat angkot biru untuk masuk & mengemudi menjemput penumpang."
-                    .into(),
+                title: format!(
+                    "Tarik angkot {}/3 halte{}",
+                    self.angkot_stops_today,
+                    dist(self.angkot_pos)
+                ),
+                hint: "Tekan [F] di dekat angkot biru lalu berhenti di halte hijau.".into(),
                 target_pos: Some(self.angkot_pos),
+            }
+        } else if self.run.job_id == "supir_ambulans" && !self.worked_today {
+            ObjectiveInfo {
+                title: format!("Siaga di Klinik Harapan{}", dist(KLINIK_POS)),
+                hint: "Misi ambulans penuh menyusul; sementara cukup absen shift di depan Klinik."
+                    .into(),
+                target_pos: Some(KLINIK_POS + Vec2::new(0.0, 6.0)),
             }
         } else {
             ObjectiveInfo {
-                title: format!("Pulang ke Kos Mawar{}", dist(HOME_INTERACT_POS)),
-                hint: "Tekan [E] di gerbang Kos Mawar untuk tidur, cairkan upah harian, & lanjut hari."
-                    .into(),
+                title: format!("Pulang ke Kos{}", dist(HOME_INTERACT_POS)),
+                hint: "Tekan [E] di gerbang Kos Putra untuk tidur & cairkan upah shift.".into(),
                 target_pos: Some(HOME_INTERACT_POS),
             }
+        }
+    }
+
+    pub fn is_parking_job(&self) -> bool {
+        matches!(
+            self.run.job_id.as_str(),
+            "tukang_parkir" | "juru_parkir_resmi"
+        )
+    }
+
+    pub fn is_angkot_job(&self) -> bool {
+        matches!(
+            self.run.job_id.as_str(),
+            "kenek_angkot" | "supir_angkot" | "supir_travel" | "pemilik_rental"
+        )
+    }
+
+    pub fn shift_work_fraction(&self) -> f32 {
+        if self.is_parking_job() {
+            (self.parked_today as f32 / 3.0).clamp(0.0, 1.33)
+        } else if self.is_angkot_job() {
+            (self.angkot_stops_today as f32 / 3.0).clamp(0.0, 1.33)
+        } else if self.worked_today {
+            1.0
+        } else {
+            0.0
         }
     }
 
@@ -234,11 +265,13 @@ impl GameSession {
         self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
         self.board_selected = 0;
         self.board_seen = false;
+        self.board_refreshes_left = 2;
         self.board_notice.clear();
         self.active_event = None;
         self.clock_h = WORK_START_H;
         self.worked_today = false;
         self.parked_today = 0;
+        self.angkot_stops_today = 0;
         self.shift_cash_earned = 0;
         self.driving_angkot = false;
         self.angkot_pos = ANGKOT_BAY_POS;
@@ -267,24 +300,44 @@ impl GameSession {
         match load_run(&self.storage, 0) {
             Ok(Some(loaded)) => {
                 self.run = loaded;
-                self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
-                self.board_selected = 0;
-                self.board_seen = true;
                 self.active_event = None;
-                self.clock_h = WORK_START_H;
-                self.worked_today = false;
-                self.parked_today = 0;
                 self.driving_angkot = false;
-                self.player_pos = PLAYER_SPAWN_POS;
+                if let Ok(Some(snap)) = load_world(&self.storage, 0) {
+                    self.player_pos = Vec2::new(snap.player_x, snap.player_z);
+                    self.player_yaw = snap.player_yaw;
+                    self.clock_h = snap.clock_h;
+                    self.worked_today = snap.worked_today;
+                    self.board_seen = snap.board_seen;
+                    self.board_refreshes_left = snap.board_refreshes_left;
+                    self.parked_today = snap.parked_today;
+                    self.angkot_stops_today = snap.angkot_stops_today;
+                    self.shift_cash_earned = snap.shift_cash_earned;
+                    self.angkot_pos = Vec2::new(snap.angkot_x, snap.angkot_z);
+                    self.angkot_yaw = snap.angkot_yaw;
+                    self.angkot_passengers = snap.angkot_passengers;
+                    self.angkot_target_stop = snap.angkot_target_stop;
+                    self.listings = snap.listings;
+                } else {
+                    self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
+                    self.board_seen = true;
+                    self.board_refreshes_left = 2;
+                    self.clock_h = WORK_START_H;
+                    self.worked_today = false;
+                    self.parked_today = 0;
+                    self.angkot_stops_today = 0;
+                    self.player_pos = PLAYER_SPAWN_POS;
+                }
+                self.board_selected = 0;
                 self.phase = if self.run.is_finished() {
                     GamePhase::Ending
                 } else {
                     GamePhase::Playing
                 };
                 self.toast = format!(
-                    "Melanjutkan Hari {} sebagai {}.",
+                    "Melanjutkan Hari {} sebagai {} ({}).",
                     self.run.day + 1,
-                    self.job_name()
+                    self.job_name(),
+                    self.clock_text()
                 );
             }
             _ => {
@@ -334,6 +387,22 @@ impl GameSession {
         self.board_selected = 0;
     }
 
+    pub fn try_refresh_listings(&mut self) -> bool {
+        if self.board_refreshes_left == 0 {
+            self.board_notice = "Belum ada brosur baru hari ini. Cek lagi besok pagi.".into();
+            return false;
+        }
+        self.board_refreshes_left -= 1;
+        self.clock_h = (self.clock_h + 0.75).min(23.5);
+        self.refresh_listings();
+        self.board_notice = format!(
+            "Menunggu brosur baru (+45 mnt). Sisa ganti hari ini: {}.",
+            self.board_refreshes_left
+        );
+        self.persist_save();
+        true
+    }
+
     pub fn open_board(&mut self) {
         if self.listings.is_empty() {
             self.refresh_listings();
@@ -348,9 +417,9 @@ impl GameSession {
 
     pub fn listing_details(&self, idx: usize) -> Option<(f32, String, String, f32)> {
         let l = self.listings.get(idx)?;
-        let (chance, reqs) = if l.scam.is_some() {
-            (0.92, "Tanpa syarat (langsung masuk?!)".to_string())
-        } else if let Some(job) = self.content.job(&l.job_id) {
+        // Tidak lagi membocorkan scam lewat angka peluang 92%!
+        // Pemain memakai pembacaan brosur & petunjuk Jeli (`visible_hint`).
+        let (chance, reqs) = if let Some(job) = self.content.job(&l.job_id) {
             let ch = il_core::loker::accept_chance(job, &self.run, l.source);
             let mut r = Vec::new();
             if job.requires.ijazah {
@@ -374,7 +443,7 @@ impl GameSession {
                 },
             )
         } else {
-            (0.5, "Belum diketahui".to_string())
+            (0.5, "Sesuai wawancara".to_string())
         };
         let (wp, wl) = self.workplace_for(&l.job_id);
         Some((chance, reqs, wl, wp.distance(self.player_pos)))
@@ -428,11 +497,18 @@ impl GameSession {
     }
 
     pub fn record_parking_cash(&mut self, amount: i64, msg: String) {
-        self.run.uang = self.run.uang.saturating_add(amount);
-        self.shift_cash_earned += amount;
-        self.parked_today += 1;
-        if self.parked_today >= 3 {
-            self.worked_today = true;
+        let paid = if self.is_parking_job() {
+            amount
+        } else {
+            amount / 2
+        };
+        self.run.uang = self.run.uang.saturating_add(paid);
+        self.shift_cash_earned += paid;
+        if self.is_parking_job() {
+            self.parked_today += 1;
+            if self.parked_today >= 3 {
+                self.worked_today = true;
+            }
         }
         self.run.stats.add(StatKey::NamaBaik, 1);
         self.toast = msg;
@@ -442,29 +518,38 @@ impl GameSession {
     pub fn record_angkot_fare(&mut self, amount: i64, msg: String) {
         self.run.uang = self.run.uang.saturating_add(amount);
         self.shift_cash_earned += amount;
-        self.worked_today = true;
+        if self.is_angkot_job() {
+            self.angkot_stops_today += 1;
+            if self.angkot_stops_today >= 3 {
+                self.worked_today = true;
+            }
+        }
         self.run.stats.add(StatKey::Relasi, 1);
         self.toast = msg;
         self.persist_save();
     }
 
     pub fn try_sleep(&mut self) {
-        if !self.worked_today && self.clock_h < 13.0 {
-            self.toast = "Masih pagi! Kerja parkir di pasar atau tarik angkot dulu.".into();
+        if self.shift_work_fraction() <= 0.0 && self.clock_h < 18.0 {
+            self.toast =
+                "Belum kerja hari ini! Kerja dulu biar dapat upah, atau tunggu malam (>=18:00)."
+                    .into();
             return;
         }
-        self.sleep_at_home("Tidur di Kos Mawar");
+        self.sleep_at_home("Tidur di Kos Putra");
     }
 
     pub fn sleep_at_home(&mut self, how: &str) {
         let seed = self.rng.next_u64();
         let mut sim = Sim::new(&self.content, seed);
+        let work_frac = self.shift_work_fraction();
         let before = self.run.uang;
-        let report = sim.step_day(&mut self.run, Strategy::Moral);
+        let report = sim.step_day_interactive(&mut self.run, work_frac);
         let net = self.run.uang - before;
         let mut msg = format!(
-            "Hari {} ({how}): upah Rp {} + kerja langsung Rp {} - biaya hidup Rp {} = {}Rp {}",
+            "Hari {} ({how}, kerja {:.0}%): upah Rp {} + tip langsung Rp {} - hidup Rp {} = {}Rp {}",
             self.run.day,
+            work_frac * 100.0,
             fmt_rp(report.wage_earned),
             fmt_rp(self.shift_cash_earned),
             fmt_rp(report.living_cost),
@@ -475,14 +560,13 @@ impl GameSession {
             let nama = self.content.job(p).map(|j| j.nama.as_str()).unwrap_or(p);
             msg.push_str(&format!(" · NAIK JABATAN ke {nama}!"));
         }
-        if report.laid_off {
-            msg.push_str(" · KENA PHK! Kembali serabutan.");
-        }
         self.day_summary = msg.clone();
         self.toast = msg;
         self.worked_today = false;
         self.parked_today = 0;
+        self.angkot_stops_today = 0;
         self.shift_cash_earned = 0;
+        self.board_refreshes_left = 2;
         self.driving_angkot = false;
         self.clock_h = WORK_START_H;
         self.player_pos = PLAYER_SPAWN_POS;
@@ -601,6 +685,25 @@ impl GameSession {
         if save_run(&mut self.storage, 0, &self.run).is_ok() {
             self.has_saved_run = true;
         }
+        let snap = WorldSnapshot {
+            player_x: self.player_pos.x,
+            player_z: self.player_pos.y,
+            player_yaw: self.player_yaw,
+            clock_h: self.clock_h,
+            worked_today: self.worked_today,
+            board_seen: self.board_seen,
+            board_refreshes_left: self.board_refreshes_left,
+            parked_today: self.parked_today,
+            angkot_stops_today: self.angkot_stops_today,
+            shift_cash_earned: self.shift_cash_earned,
+            angkot_x: self.angkot_pos.x,
+            angkot_z: self.angkot_pos.y,
+            angkot_yaw: self.angkot_yaw,
+            angkot_passengers: self.angkot_passengers,
+            angkot_target_stop: self.angkot_target_stop,
+            listings: self.listings.clone(),
+        };
+        let _ = save_world(&mut self.storage, 0, &snap);
     }
 }
 

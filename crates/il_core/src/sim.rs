@@ -365,6 +365,116 @@ impl<'a> Sim<'a> {
         }
     }
 
+    /// Jalankan satu hari penuh dalam mode **interaktif** (untuk pemain manusia).
+    /// - Tidak membayar gaji bila `work_fraction <= 0.0`.
+    /// - Tidak pernah mengambil pinjol, mencicil utang, memilih event, atau melamar kerja otomatis.
+    pub fn step_day_interactive(&mut self, state: &mut RunState, work_fraction: f32) -> DayReport {
+        if state.is_finished() {
+            return DayReport {
+                day: state.day,
+                wage_earned: 0,
+                living_cost: 0,
+                event_triggered: None,
+                promoted_to: None,
+                laid_off: false,
+                ending_id: state.ending_id.clone(),
+            };
+        }
+
+        state.day += 1;
+        let worked = work_fraction > 0.0;
+        if worked {
+            state.tenure_days += 1;
+        }
+        state.stats.energi = 100;
+
+        let (wage_earned, job_tier, energy_cost, stress, main_skill, volatility) =
+            match self.content.job(&state.job_id) {
+                Some(j) => (
+                    j.wage,
+                    j.tier,
+                    j.energy,
+                    j.stress,
+                    j.main_skill,
+                    j.volatility,
+                ),
+                None => (0, 0, 20, 1, Skill::Fisik, 0.0),
+            };
+        if job_tier > state.peak_tier {
+            state.peak_tier = job_tier;
+        }
+
+        let frac = work_fraction.clamp(0.0, 1.35);
+        let actual_wage = if worked {
+            let fluct = if volatility > 0.0 {
+                1.0 + (self.rng.f32() * 2.0 - 1.0) * volatility
+            } else {
+                1.0
+            };
+            let skill_bonus = 1.0 + (state.skill(main_skill) as f32 * 0.005);
+            ((wage_earned as f32) * fluct * skill_bonus * frac).round() as i64
+        } else {
+            0
+        };
+        state.uang += actual_wage;
+
+        if worked {
+            state.stats.add(StatKey::Energi, -((energy_cost as f32 * frac.min(1.0)) as i32));
+            if self.rng.chance(0.45) {
+                state.gain_skill(main_skill, 1);
+            }
+            if self.rng.chance(0.20) {
+                state.stats.add(StatKey::Relasi, 1);
+            }
+            if self.rng.chance(0.20) {
+                state.stats.add(StatKey::Waras, -stress);
+            }
+        } else {
+            // Tidak bekerja membuat gelisah jika uang menipis, tetapi energi pulih penuh.
+            if state.uang < 200_000 {
+                state.stats.add(StatKey::Waras, -2);
+            }
+        }
+
+        // Biaya hidup harian meningkat pelan bersama tier gaya hidup.
+        let lifestyle_mul = 1.0 + (job_tier as f32) * 0.35;
+        let living_cost = (BASE_LIVING_COST_DAILY as f32 * lifestyle_mul).round() as i64;
+        state.uang -= living_cost;
+
+        if state.day.is_multiple_of(7) && state.uang >= 0 && state.utang < 10_000_000 {
+            state.stats.add(StatKey::Waras, 3);
+            state.stats.add(StatKey::Kesehatan, 2);
+        }
+        if state.uang < 0 && state.stats.waras > 0 {
+            state.stats.add(StatKey::Waras, -2);
+        }
+
+        // Bunga utang bulanan & cek promosi jika syarat terpenuhi (tanpa PHK/lamar/pinjol otomatis!).
+        let mut promoted_to = None;
+        if state.day.is_multiple_of(DAYS_PER_MONTH) && state.utang > 0 {
+            let interest = (state.utang as f64 * PINJOL_INTEREST_MONTHLY).round() as i64;
+            state.utang = state.utang.saturating_add(interest);
+        }
+        if worked && !state.is_finished() {
+            promoted_to = self.try_promote(state);
+        }
+
+        let ending_id = evaluate_ending(state, self.content);
+        if let Some(ref eid) = ending_id {
+            state.ending_id = Some(eid.clone());
+        }
+
+        DayReport {
+            day: state.day,
+            wage_earned: actual_wage,
+            living_cost,
+            event_triggered: None,
+            promoted_to,
+            laid_off: false,
+            ending_id,
+        }
+    }
+
     pub fn run_full(&mut self, bg_id: &str, strategy: Strategy, max_days: u32) -> RunState {
         let mut state = self.start_run(bg_id);
         for _ in 0..max_days {
@@ -589,4 +699,92 @@ fn cond_met(c: &Condition, state: &RunState, track: &str, tier: u8) -> bool {
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::ContentData;
+    use crate::model::{Choice, Effect, EndingCategory, EndingDef, Event, JobNode};
+
+    fn minimal_content() -> Content {
+        Content::from_data(ContentData {
+            jobs: vec![JobNode {
+                id: "j0".into(),
+                nama: "Parkir".into(),
+                track: "t".into(),
+                tier: 0,
+                wage: 100_000,
+                volatility: 0.0,
+                energy: 20,
+                stress: 1,
+                main_skill: Skill::Fisik,
+                public: true,
+                layoff_monthly: 0.0,
+                accident_daily: 0.0,
+                requires: Default::default(),
+                leads_to: vec![],
+                entry: true,
+            }],
+            backgrounds: vec![Background {
+                id: "b0".into(),
+                nama: "Perantau".into(),
+                uang: 50_000,
+                utang: 0,
+                skills: vec![],
+                ijazah: false,
+                nama_baik: 50,
+                relasi: 10,
+                nurani: 0,
+            }],
+            events: vec![Event {
+                id: "e0".into(),
+                text: "Ujian".into(),
+                random: true,
+                weight: 10,
+                tags: vec![],
+                when: Condition::default(),
+                choices: vec![Choice {
+                    id: "c0".into(),
+                    text: "Ambil".into(),
+                    effects: vec![Effect::Uang { delta: 999_999 }],
+                    chance: None,
+                    on_fail: vec![],
+                    schedule: vec![],
+                }],
+            }],
+            endings: vec![EndingDef {
+                id: "pensiun".into(),
+                nama: "Pensiun".into(),
+                category: EndingCategory::Biasa,
+                deskripsi: "Selesai".into(),
+            }],
+        })
+        .expect("content valid")
+    }
+
+    #[test]
+    fn interactive_day_pays_zero_when_no_work() {
+        let c = minimal_content();
+        let mut sim = Sim::new(&c, 42);
+        let mut state = sim.start_run("b0");
+        let start_uang = state.uang;
+        let report = sim.step_day_interactive(&mut state, 0.0);
+        assert_eq!(report.wage_earned, 0);
+        assert_eq!(state.tenure_days, 0);
+        assert_eq!(state.uang, start_uang - report.living_cost);
+    }
+
+    #[test]
+    fn interactive_day_scales_pay_and_never_auto_picks_events_or_pinjol() {
+        let c = minimal_content();
+        let mut sim = Sim::new(&c, 77);
+        let mut state = sim.start_run("b0");
+        state.uang = -10_000;
+        let report = sim.step_day_interactive(&mut state, 0.5);
+        assert!(report.wage_earned > 40_000 && report.wage_earned < 70_000);
+        assert!(report.event_triggered.is_none());
+        assert_eq!(state.utang, 0, "interactive mode must never auto-take pinjol");
+        assert!(state.history.is_empty(), "interactive mode must never auto-pick choices");
+    }
 }

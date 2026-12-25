@@ -2,6 +2,7 @@
 //! dan koleksi meta-progres `BukuNasib` (FR-071, FR-080, ADR R-6).
 
 use il_core::RunState;
+use il_core::loker::Listing;
 use il_core::save::{SaveError, load_from_json, save_to_json};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,7 +128,42 @@ impl AchievementsAdapter for NoopAchievements {
 }
 
 pub const SAVE_SLOT_PREFIX: &str = "slot_";
+pub const WORLD_SLOT_PREFIX: &str = "world_";
 pub const BUKU_NASIB_KEY: &str = "buku_nasib";
+
+/// Snapshot state dunia tengah hari agar lanjut save tetap konsisten (v0.8).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorldSnapshot {
+    pub player_x: f32,
+    pub player_z: f32,
+    pub player_yaw: f32,
+    pub clock_h: f32,
+    pub worked_today: bool,
+    pub board_seen: bool,
+    pub board_refreshes_left: u8,
+    pub parked_today: u32,
+    pub angkot_stops_today: u32,
+    pub shift_cash_earned: i64,
+    pub angkot_x: f32,
+    pub angkot_z: f32,
+    pub angkot_yaw: f32,
+    pub angkot_passengers: u32,
+    pub angkot_target_stop: usize,
+    pub listings: Vec<Listing>,
+}
+
+pub fn save_world(storage: &mut dyn Storage, slot: u8, snap: &WorldSnapshot) -> Result<(), String> {
+    let raw = serde_json::to_string(snap).map_err(|e| e.to_string())?;
+    storage.write_string(&format!("{WORLD_SLOT_PREFIX}{slot}"), &raw)
+}
+
+pub fn load_world(storage: &dyn Storage, slot: u8) -> Result<Option<WorldSnapshot>, String> {
+    let raw = storage.read_string(&format!("{WORLD_SLOT_PREFIX}{slot}"))?;
+    match raw {
+        Some(s) => serde_json::from_str(&s).map(Some).map_err(|e| e.to_string()),
+        None => Ok(None),
+    }
+}
 
 pub fn save_run(storage: &mut dyn Storage, slot: u8, state: &RunState) -> Result<(), SaveError> {
     let raw = save_to_json(state)?;

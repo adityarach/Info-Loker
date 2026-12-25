@@ -234,64 +234,93 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
             Visibility::Hidden,
         ))
         .with_children(|root| {
-            // Status kiri atas
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::Px(14.0),
-                    left: Val::Px(14.0),
-                    width: Val::Px(286.0),
-                    padding: UiRect::all(Val::Px(12.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(5.0),
-                    border: UiRect::all(Val::Px(1.5)),
-                    border_radius: BorderRadius::all(Val::Px(12.0)),
-                    ..default()
-                },
-                BackgroundColor(C_BG_CARD),
-                BorderColor::all(Color::srgba(0.98, 0.80, 0.22, 0.45)),
-            ))
-            .with_children(|card| {
-                card.spawn((Text::new("Tukang Parkir (T0)"), tf(&fonts.bold, 14.0), TextColor(C_GOLD), HudJobText));
-                card.spawn((Text::new("07:00"), tf(&fonts.typewriter, 11.5), TextColor(C_HOME), HudClockText));
-                card.spawn((Text::new("Rp 0"), tf(&fonts.body, 11.5), TextColor(C_TEXT), HudMoneyText));
-                spawn_stat_bar(card, &fonts, "Sehat ", StatBarKind::Sehat, C_GREEN);
-                spawn_stat_bar(card, &fonts, "Waras ", StatBarKind::Waras, C_BLUE);
-                spawn_stat_bar(card, &fonts, "Nama  ", StatBarKind::Nama, C_GOLD);
-                spawn_stat_bar(card, &fonts, "Relasi", StatBarKind::Relasi, C_ORANGE);
-            });
+            // HUD kiri atas minimalis ala konsep "Info Loker: Tropical Job Board"
+            root.spawn((Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(14.0),
+                left: Val::Px(16.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(7.0),
+                align_items: AlignItems::FlexStart,
+                ..default()
+            },))
+                .with_children(|col| {
+                    col.spawn((
+                        Node {
+                            min_width: Val::Px(218.0),
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(2.0),
+                            border: UiRect::all(Val::Px(1.8)),
+                            border_radius: BorderRadius::all(Val::Px(12.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.11, 0.25, 0.20, 0.94)),
+                        BorderColor::all(Color::srgba(0.96, 0.79, 0.27, 0.85)),
+                    ))
+                    .with_children(|card| {
+                        card.spawn((
+                            Text::new("Hari 1 · 07.00"),
+                            tf(&fonts.bold, 13.0),
+                            TextColor(Color::srgb(1.0, 0.95, 0.82)),
+                            HudClockText,
+                        ));
+                        card.spawn((
+                            Text::new("Rp450.000"),
+                            tf(&fonts.bold, 17.5),
+                            TextColor(Color::srgb(0.96, 0.79, 0.27)),
+                            HudMoneyText,
+                        ));
+                        card.spawn((
+                            Text::new("Tukang Parkir"),
+                            tf(&fonts.body, 10.5),
+                            TextColor(Color::srgba(0.86, 0.94, 0.88, 0.85)),
+                            HudJobText,
+                        ));
+                    });
 
-            // Kartu misi aktif
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::Px(194.0),
-                    left: Val::Px(14.0),
-                    width: Val::Px(286.0),
-                    padding: UiRect::all(Val::Px(10.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(3.0),
-                    border: UiRect::all(Val::Px(1.5)),
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.14, 0.11, 0.04, 0.92)),
-                BorderColor::all(C_GOLD),
-            ))
-            .with_children(|obj| {
-                obj.spawn((Text::new("MISI AKTIF"), tf(&fonts.bold, 10.0), TextColor(C_ORANGE)));
-                obj.spawn((Text::new("Baca Papan Info Loker"), tf(&fonts.bold, 12.5), TextColor(C_GOLD), HudObjectiveTitle));
-                obj.spawn((Text::new("Ikuti penanda emas."), tf(&fonts.body, 11.0), TextColor(C_TEXT), HudObjectiveHint));
-            });
+                    // Pill tujuan aktif 1 baris (kertas krem hangat)
+                    col.spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(13.0), Val::Px(6.0)),
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(8.0),
+                            border: UiRect::all(Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(99.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(1.0, 0.95, 0.82)),
+                        BorderColor::all(Color::srgb(0.14, 0.33, 0.26)),
+                    ))
+                    .with_children(|obj| {
+                        obj.spawn((
+                            Text::new("Cari kerja di papan loker"),
+                            tf(&fonts.bold, 12.0),
+                            TextColor(Color::srgb(0.12, 0.18, 0.16)),
+                            HudObjectiveTitle,
+                        ));
+                        obj.spawn((
+                            Text::new(""),
+                            tf(&fonts.body, 10.5),
+                            TextColor(Color::srgb(0.28, 0.36, 0.32)),
+                            HudObjectiveHint,
+                            Node {
+                                display: Display::None,
+                                ..default()
+                            },
+                        ));
+                    });
+                });
 
-            // Minimap kanan atas
+            // Minimap BULAT kanan atas (sesuai target konsep!)
             root.spawn(Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(14.0),
-                right: Val::Px(14.0),
+                right: Val::Px(16.0),
                 flex_direction: FlexDirection::Column,
-                align_items: AlignItems::FlexEnd,
-                row_gap: Val::Px(6.0),
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(5.0),
                 ..default()
             })
             .with_children(|col| {
@@ -299,61 +328,71 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
                     Node {
                         width: Val::Px(MINIMAP_PX),
                         height: Val::Px(MINIMAP_PX),
-                        border: UiRect::all(Val::Px(2.0)),
-                        border_radius: BorderRadius::all(Val::Px(12.0)),
+                        border: UiRect::all(Val::Px(3.0)),
+                        border_radius: BorderRadius::all(Val::Percent(50.0)),
                         overflow: Overflow::clip(),
                         ..default()
                     },
-                    BackgroundColor(Color::srgb(0.16, 0.22, 0.16)),
-                    BorderColor::all(C_GOLD),
+                    BackgroundColor(Color::srgb(0.16, 0.28, 0.20)),
+                    BorderColor::all(Color::srgb(1.0, 0.95, 0.82)),
                 ))
                 .with_children(|map| populate_map_canvas(map, MINIMAP_PX, true));
 
                 col.spawn((
                     Node {
-                        padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                        border: UiRect::all(Val::Px(1.0)),
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(3.0)),
+                        border: UiRect::all(Val::Px(1.2)),
                         border_radius: BorderRadius::all(Val::Px(99.0)),
                         ..default()
                     },
-                    BackgroundColor(C_BG_CARD),
-                    BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.16)),
-                    children![(Text::new("PETA [M] · 60 FPS"), tf(&fonts.body, 11.0), TextColor(C_MUTED), HudFpsText)],
+                    BackgroundColor(Color::srgba(0.11, 0.25, 0.20, 0.90)),
+                    BorderColor::all(Color::srgba(1.0, 0.95, 0.82, 0.45)),
+                    children![(
+                        Text::new("[M] Peta · [Tab] HP"),
+                        tf(&fonts.body, 10.5),
+                        TextColor(Color::srgb(1.0, 0.95, 0.82)),
+                        HudFpsText
+                    )],
                 ));
             });
 
-            // Prompt interaksi kontekstual
-            root.spawn((
-                PromptPill,
-                Node {
-                    position_type: PositionType::Absolute,
-                    bottom: Val::Px(82.0),
-                    left: Val::Percent(50.0),
-                    margin: UiRect {
-                        left: Val::Px(-195.0),
-                        ..default()
-                    },
-                    width: Val::Px(390.0),
-                    justify_content: JustifyContent::Center,
-                    padding: UiRect::axes(Val::Px(16.0), Val::Px(9.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.98, 0.82, 0.18, 0.96)),
-                BorderColor::all(C_INK),
-                Visibility::Hidden,
-                children![(Text::new("[E] Interaksi"), tf(&fonts.bold, 13.0), TextColor(C_INK), PromptPillText)],
-            ));
-
-            // Toast & strip kontrol bawah
+            // Prompt interaksi kontekstual (terpusat otomatis di atas toast, satu baris rapi)
             root.spawn(Node {
                 position_type: PositionType::Absolute,
-                bottom: Val::Px(10.0),
-                left: Val::Px(14.0),
-                right: Val::Px(14.0),
+                bottom: Val::Px(56.0),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            })
+            .with_children(|wrap| {
+                wrap.spawn((
+                    PromptPill,
+                    Node {
+                        padding: UiRect::axes(Val::Px(16.0), Val::Px(8.0)),
+                        border: UiRect::all(Val::Px(2.0)),
+                        border_radius: BorderRadius::all(Val::Px(99.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.14, 0.33, 0.26, 0.95)),
+                    BorderColor::all(Color::srgb(0.96, 0.79, 0.27)),
+                    Visibility::Hidden,
+                    children![(
+                        Text::new("[E] Baca lowongan"),
+                        tf(&fonts.bold, 12.5),
+                        TextColor(Color::srgb(1.0, 0.95, 0.82)),
+                        PromptPillText
+                    )],
+                ));
+            });
+
+            // Notifikasi sementara ramping di bawah (tanpa bar tombol panjang yang menutupi dunia 3D)
+            root.spawn(Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Px(14.0),
+                left: Val::Px(16.0),
+                right: Val::Px(16.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(4.0),
                 align_items: AlignItems::Center,
                 ..default()
             })
@@ -361,23 +400,15 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
                 bot.spawn((
                     Node {
                         padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
-                        border_radius: BorderRadius::all(Val::Px(8.0)),
+                        border_radius: BorderRadius::all(Val::Px(99.0)),
                         ..default()
                     },
-                    BackgroundColor(C_BG_CARD),
-                    children![(Text::new(""), tf(&fonts.body, 12.0), TextColor(C_GOLD), ToastText)],
-                ));
-                bot.spawn((
-                    Node {
-                        padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)),
-                        border_radius: BorderRadius::all(Val::Px(8.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.06, 0.07, 0.09, 0.80)),
+                    BackgroundColor(Color::srgba(0.10, 0.16, 0.14, 0.78)),
                     children![(
-                        Text::new("WASD Jalan/Nyetir · Shift Lari · Mouse Lihat · [E] Interaksi (Parkir/Papan/Kos) · [F] Angkot · [M] Peta · [Tab] HP · [H] Panduan"),
-                        tf(&fonts.body, 11.0),
-                        TextColor(C_MUTED),
+                        Text::new(""),
+                        tf(&fonts.body, 11.5),
+                        TextColor(Color::srgb(1.0, 0.95, 0.82)),
+                        ToastText
                     )],
                 ));
             });
@@ -856,9 +887,11 @@ fn apply_action(act: UiAction, session: &mut GameSession, sfx: &mut SfxQueue) {
             }
         }
         UiAction::RefreshListings => {
-            session.refresh_listings();
-            session.board_notice = "Brosur baru ditempel di Papan Info Loker.".into();
-            sfx.0.push(SfxKind::Notif);
+            if session.try_refresh_listings() {
+                sfx.0.push(SfxKind::Notif);
+            } else {
+                sfx.0.push(SfxKind::Click);
+            }
         }
         UiAction::TakePinjol => {
             session.take_pinjol();
@@ -947,58 +980,6 @@ pub fn update_hud(
     mut prompt_text_q: Query<&mut Text, PromptTextFilter>,
     mut toast_q: Query<&mut Text, ToastTextFilter>,
 ) {
-    let playing = session.phase == GamePhase::Playing;
-    if let Ok(mut vis) = hud_vis_q.single_mut() {
-        *vis = if playing {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-    }
-    if !playing {
-        return;
-    }
-
-    let obj = session.current_objective();
-    if let Ok(mut t) = obj_title_q.single_mut() {
-        **t = obj.title;
-    }
-    if let Ok(mut t) = obj_hint_q.single_mut() {
-        **t = obj.hint;
-    }
-    if let Ok(mut t) = job_q.single_mut() {
-        **t = format!(
-            "{} (T{}) · Hr {}",
-            session.job_name(),
-            session.job_tier(),
-            session.run.day + 1
-        );
-    }
-    if let Ok(mut t) = clock_q.single_mut() {
-        let mode = if session.driving_angkot {
-            format!("ANGKOT · {} penumpang", session.angkot_passengers)
-        } else if session.worked_today {
-            "Siap pulang & gajian".into()
-        } else {
-            format!("Parkir: {}/3", session.parked_today)
-        };
-        **t = format!("{} · {mode}", session.clock_text());
-    }
-    if let Ok(mut t) = money_q.single_mut() {
-        **t = format!(
-            "Rp {} | Utang Rp {} | Jeli {}",
-            fmt_rp(session.run.uang),
-            fmt_rp(session.run.utang),
-            session.run.skill(Skill::Jeli)
-        );
-    }
-    let fps = diagnostics
-        .get(&FrameTimeDiagnosticsPlugin::FPS)
-        .and_then(|d| d.smoothed())
-        .unwrap_or(0.0);
-    if let Ok(mut t) = fps_q.single_mut() {
-        **t = format!("PETA [M] · {fps:.0} FPS");
-    }
     for (mut node, fill) in &mut bars_q {
         let pct = match fill.0 {
             StatBarKind::Sehat => session.run.stats.kesehatan,
@@ -1009,12 +990,64 @@ pub fn update_hud(
         .clamp(0, 100);
         node.width = Val::Percent(pct as f32);
     }
+    let playing = session.phase == GamePhase::Playing;
+    if let Ok(mut vis) = hud_vis_q.single_mut() {
+        *vis = if playing {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if !playing {
+        if let Ok(mut pvis) = prompt_vis_q.single_mut() {
+            *pvis = Visibility::Hidden;
+        }
+        return;
+    }
+
+    let obj = session.current_objective();
+    if let Ok(mut t) = obj_title_q.single_mut() {
+        **t = obj.title;
+    }
+    if let Ok(mut t) = obj_hint_q.single_mut() {
+        **t = obj.hint;
+    }
+    if let Ok(mut t) = clock_q.single_mut() {
+        **t = format!(
+            "Hari {}   {}",
+            session.run.day + 1,
+            session.clock_text().replace(':', ".")
+        );
+    }
+    if let Ok(mut t) = money_q.single_mut() {
+        **t = format!("Rp{}", fmt_rp(session.run.uang));
+    }
+    if let Ok(mut t) = job_q.single_mut() {
+        **t = if session.driving_angkot {
+            format!("Angkot · {} penumpang", session.angkot_passengers)
+        } else {
+            format!("{} (T{})", session.job_name(), session.job_tier())
+        };
+    }
+    if let Ok(mut t) = fps_q.single_mut() {
+        if session.debug_mode {
+            let fps = diagnostics
+                .get(&FrameTimeDiagnosticsPlugin::FPS)
+                .and_then(|d| d.smoothed())
+                .unwrap_or(0.0);
+            **t = format!("[M] Peta · {fps:.0} FPS");
+        } else {
+            **t = "[M] Peta · [Tab] HP".into();
+        }
+    }
     let nearby = nearby_q.single().ok().and_then(|n| n.0.clone());
     if let (Ok(mut pvis), Ok(mut ptxt)) = (prompt_vis_q.single_mut(), prompt_text_q.single_mut()) {
         if let Some((kind, lbl, _)) = nearby {
             *pvis = Visibility::Visible;
             **ptxt = match kind {
-                Interact::EnterAngkot => lbl,
+                Interact::Board => "[E] Baca lowongan".into(),
+                Interact::Home => "[E] Masuk Kos Putra".into(),
+                Interact::EnterAngkot => "[F] Naik angkot".into(),
                 _ => format!("[E] {lbl}"),
             };
         } else {
@@ -1808,24 +1841,32 @@ fn build_big_map_card(root: &mut ChildSpawnerCommands, session: &GameSession, fo
 }
 
 fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts: &UiFonts) {
-    spawn_card(root, 460.0, C_GREEN, |c| {
+    spawn_card(root, 480.0, C_GREEN, |c| {
         c.spawn((
-            Text::new("HP: DOMPET & PINJOL"),
+            Text::new("HP: STATUS, DOMPET & PINJOL"),
             tf(&fonts.bold, 16.5),
             TextColor(C_GREEN),
         ));
         c.spawn((
             Text::new(format!(
-                "Hari {} · {} · {}\nDompet: Rp {}\nUtang: Rp {} (bunga 14%/bln)",
+                "Hari {} · {} · {} (T{})\nDompet: Rp {} | Utang: Rp {} (bunga 14%/bln)\nJeli: {} | Kerja hari ini: {:.0}% | Sisa ganti brosur: {}",
                 session.run.day + 1,
                 session.clock_text(),
                 session.job_name(),
+                session.job_tier(),
                 fmt_rp(session.run.uang),
-                fmt_rp(session.run.utang)
+                fmt_rp(session.run.utang),
+                session.run.skill(Skill::Jeli),
+                session.shift_work_fraction() * 100.0,
+                session.board_refreshes_left,
             )),
-            tf(&fonts.typewriter, 12.0),
+            tf(&fonts.typewriter, 11.5),
             TextColor(C_GOLD),
         ));
+        spawn_stat_bar(c, fonts, "Sehat ", StatBarKind::Sehat, C_GREEN);
+        spawn_stat_bar(c, fonts, "Waras ", StatBarKind::Waras, C_BLUE);
+        spawn_stat_bar(c, fonts, "Nama  ", StatBarKind::Nama, C_GOLD);
+        spawn_stat_bar(c, fonts, "Relasi", StatBarKind::Relasi, C_ORANGE);
         if !session.day_summary.is_empty() {
             c.spawn((
                 Text::new(session.day_summary.clone()),
