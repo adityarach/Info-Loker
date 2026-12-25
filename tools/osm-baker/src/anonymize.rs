@@ -47,12 +47,12 @@ const SENSITIVE_TEXT_KEYS: &[&str] = &[
 
 const STREET_PREFIXES: &[&str] = &["Jalan", "Gang", "Lorong", "Simpang"];
 const SYLLABLES_A: &[&str] = &[
-    "Gema", "Mekar", "Surya", "Cakra", "Tirta", "Rimba", "Wana", "Karya", "Daya", "Puri", "Arta",
-    "Lestari", "Sentra", "Bima", "Sakti", "Nusa", "Kencana", "Raga",
+    "Gema", "Cakra", "Tirta", "Rimba", "Wana", "Karya", "Daya", "Puri", "Arta", "Loka", "Sakti",
+    "Nusa", "Kencana", "Raga", "Sinar", "Bintang", "Teras", "Warga",
 ];
 const SYLLABLES_B: &[&str] = &[
-    "Sari", "Wangi", "Jaya", "Loka", "Mulya", "Asri", "Raya", "Makmur", "Indah", "Barokah", "Tama",
-    "Kerta", "Pratama", "Permai", "Sejati", "Utama",
+    "Lestara", "Mulyo", "Rindang", "Teduh", "Subur", "Sejuk", "Damai", "Harap", "Gemah", "Sentosa",
+    "Pustaka", "Tama", "Kerta", "Wibawa", "Karsa", "Bina",
 ];
 const PLACE_TYPES: &[&str] = &["Pasar", "Terminal", "Pelataran", "Pos", "Kios", "Balai"];
 
@@ -164,7 +164,12 @@ fn gen_unique_name(
         };
 
         let norm = normalize_token(&candidate).unwrap_or_default();
-        if !forbidden.contains(&norm) && !used.contains(&norm) && !close_to_any(&norm, forbidden) {
+        let has_forbidden_word = norm.split_whitespace().any(|w| forbidden.contains(w));
+        if !has_forbidden_word
+            && !forbidden.contains(&norm)
+            && !used.contains(&norm)
+            && !close_to_any(&norm, forbidden)
+        {
             used.insert(norm);
             return candidate;
         }

@@ -4,6 +4,7 @@ mod mesh_gen;
 mod minigame;
 mod sfx;
 mod state;
+mod textures;
 mod ui;
 mod world_view;
 

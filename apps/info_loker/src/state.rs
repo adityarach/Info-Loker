@@ -10,7 +10,14 @@ use il_core::sim::Sim;
 use il_core::{Content, Event, Rng, RunState, StatKey};
 use il_platform::{BukuNasib, LocalFsStorage, load_run, save_run};
 use il_world::LoadedWorld;
+use osm_baker::model::SlotKind;
 use std::path::Path;
+
+pub struct ObjectiveInfo {
+    pub title: String,
+    pub hint: String,
+    pub target_pos: Option<Vec2>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum GamePhase {
@@ -43,13 +50,17 @@ pub struct GameSession {
     pub has_saved_run: bool,
     pub player_pos: Vec2,
     pub player_yaw: f32,
+    pub spawn_pos: Vec2,
+    pub tried_apply_listing: bool,
 }
 
 impl GameSession {
     pub fn init() -> Self {
         let content = load_vertical_slice().expect("konten vertical slice valid");
-        let pack_dir = Path::new("packs/p1_kota_padat/out");
-        let world = LoadedWorld::load_from_dir(pack_dir)
+        let real_pack = Path::new("packs/p1_real_ri/out");
+        let p1_pack = Path::new("packs/p1_kota_padat/out");
+        let world = LoadedWorld::load_from_dir(real_pack)
+            .or_else(|_| LoadedWorld::load_from_dir(p1_pack))
             .unwrap_or_else(|_| LoadedWorld::default_demo_in_memory());
         let storage = LocalFsStorage::default_game_dir();
         let buku_nasib = BukuNasib::load(&storage);
@@ -57,6 +68,7 @@ impl GameSession {
         let seed = current_seed();
         let sim = Sim::new(&content, seed);
         let run = sim.start_run(&content.backgrounds()[0].id);
+        let spawn_pos = pick_safe_spawn(&world);
 
         Self {
             phase: GamePhase::Menu,
@@ -72,8 +84,82 @@ impl GameSession {
             shift: None,
             toast: "Selamat datang di Kota Gemah Ripah! Pilih latar belakangmu.".into(),
             has_saved_run,
-            player_pos: Vec2::new(0.0, 12.0),
+            player_pos: spawn_pos,
             player_yaw: 0.0,
+            spawn_pos,
+            tried_apply_listing: false,
+        }
+    }
+
+    pub fn current_objective(&self) -> ObjectiveInfo {
+        let find_slot = |kinds: &[SlotKind]| -> Option<Vec2> {
+            let mut best: Option<(Vec2, f32)> = None;
+            for s in &self.world.slots {
+                if kinds.contains(&s.kind) {
+                    let p = Vec2::new(s.pos[0], s.pos[2]);
+                    let d = p.distance(self.player_pos);
+                    if best.is_none_or(|(_, bd)| d < bd) {
+                        best = Some((p, d));
+                    }
+                }
+            }
+            best.map(|(p, _)| p)
+        };
+
+        let tier = self.job_tier();
+        if self.run.day == 0 && !self.tried_apply_listing {
+            let target = find_slot(&[SlotKind::InfoLokerBoard, SlotKind::Terminal]);
+            let dist = target
+                .map(|t| format!(" ({:.0} m)", t.distance(self.player_pos)))
+                .unwrap_or_default();
+            ObjectiveInfo {
+                title: format!("1/5  Cari Papan Info Loker{dist}"),
+                hint: "Ikuti panah emas di layar · tekan [E] di papan kuning atau [Tab] buka HP"
+                    .into(),
+                target_pos: target,
+            }
+        } else if self.run.day == 0 {
+            let target = find_slot(&[SlotKind::Parking, SlotKind::Terminal, SlotKind::Market]);
+            let dist = target
+                .map(|t| format!(" ({:.0} m)", t.distance(self.player_pos)))
+                .unwrap_or_default();
+            ObjectiveInfo {
+                title: format!("2/5  Selesaikan Shift Pertama{dist}"),
+                hint: "Tekan [Space] di mana saja atau [E] dekat Pos Kerja untuk mulai cari nafkah"
+                    .into(),
+                target_pos: target,
+            }
+        } else if tier == 0 {
+            let target = find_slot(&[SlotKind::InfoLokerBoard, SlotKind::Parking]);
+            ObjectiveInfo {
+                title: "3/5  Naik dari Serabutan -> Tier 1".into(),
+                hint: "Raih Juru Parkir Resmi / Kenek Angkot · waspadai loker palsu di [Tab] HP!"
+                    .into(),
+                target_pos: target,
+            }
+        } else if tier == 1 {
+            let target = find_slot(&[SlotKind::Hospital, SlotKind::Terminal]);
+            ObjectiveInfo {
+                title: "4/5  Tembus Supir Ambulans / Travel".into(),
+                hint: "Jaga Nama Baik & asah Nyetir · hati-hati jerat Pinjol [P]!".into(),
+                target_pos: target,
+            }
+        } else if tier < 4 {
+            let target = find_slot(&[SlotKind::Mine, SlotKind::Industrial]);
+            ObjectiveInfo {
+                title: "5/5  Menuju Bos Tambang Bumi Rata".into(),
+                hint: "Bertahan dari PHK & godaan suap — kejar kursi T4 (atau pensiun mapan)"
+                    .into(),
+                target_pos: target,
+            }
+        } else {
+            let target = find_slot(&[SlotKind::Mine]);
+            ObjectiveInfo {
+                title: "TAHTA BOS TAMBANG  ·  Bertahan 1 Tahun".into(),
+                hint: "Kumpulkan Rp 200 jt & hindari demo warga / audit Komisi Pengawas Dana!"
+                    .into(),
+                target_pos: target,
+            }
         }
     }
 
@@ -143,6 +229,7 @@ impl GameSession {
         let Some(listing) = self.listings.get(idx).cloned() else {
             return;
         };
+        self.tried_apply_listing = true;
         let outcome = apply_listing(&mut self.run, &listing, &self.content, &mut self.rng);
         self.toast = match outcome {
             ApplyOutcome::Accepted { job_id } => {
@@ -366,4 +453,30 @@ fn current_seed() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(20261225)
+}
+
+/// Pilih titik spawn di dekat Papan Info Loker / Terminal yang dijamin bebas dari gedung OSM.
+fn pick_safe_spawn(world: &LoadedWorld) -> Vec2 {
+    let anchor = world
+        .slots
+        .iter()
+        .find(|s| s.kind == SlotKind::InfoLokerBoard)
+        .or_else(|| world.slots.first())
+        .map(|s| Vec2::new(s.pos[0], s.pos[2]))
+        .unwrap_or(Vec2::new(0.0, 12.0));
+
+    for radius in [4.0_f32, 7.0, 10.0, 14.0, 20.0] {
+        for angle_i in 0..12 {
+            let ang = angle_i as f32 * std::f32::consts::TAU / 12.0;
+            let cand = anchor + Vec2::new(ang.cos() * radius, ang.sin() * radius);
+            let blocked = world
+                .colliders
+                .iter()
+                .any(|b| b.contains_point_xz(cand.x, cand.y, 1.2));
+            if !blocked {
+                return cand;
+            }
+        }
+    }
+    anchor
 }

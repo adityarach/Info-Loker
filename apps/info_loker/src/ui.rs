@@ -55,6 +55,10 @@ pub struct HudJobText;
 #[derive(Component)]
 pub struct HudMoneyText;
 #[derive(Component)]
+pub struct HudObjectiveTitle;
+#[derive(Component)]
+pub struct HudObjectiveHint;
+#[derive(Component)]
 pub struct HudFpsText;
 #[derive(Component)]
 pub struct StatFill(pub StatBarKind);
@@ -78,6 +82,8 @@ pub struct ModalHost;
 #[derive(Component)]
 pub struct MinimapPlayerDot;
 #[derive(Component)]
+pub struct MinimapTargetDot;
+#[derive(Component)]
 pub struct BigMapPlayerDot;
 #[derive(Component)]
 pub struct ShiftCursorBar;
@@ -92,12 +98,32 @@ pub struct UiCache {
     last_revision: u64,
 }
 
+type ObjTitleFilter = (
+    With<HudObjectiveTitle>,
+    Without<HudJobText>,
+    Without<HudMoneyText>,
+    Without<HudFpsText>,
+    Without<PromptPillText>,
+    Without<ToastText>,
+    Without<HudObjectiveHint>,
+);
+type ObjHintFilter = (
+    With<HudObjectiveHint>,
+    Without<HudJobText>,
+    Without<HudMoneyText>,
+    Without<HudFpsText>,
+    Without<PromptPillText>,
+    Without<ToastText>,
+    Without<HudObjectiveTitle>,
+);
 type JobTextFilter = (
     With<HudJobText>,
     Without<HudMoneyText>,
     Without<HudFpsText>,
     Without<PromptPillText>,
     Without<ToastText>,
+    Without<HudObjectiveTitle>,
+    Without<HudObjectiveHint>,
 );
 type MoneyTextFilter = (
     With<HudMoneyText>,
@@ -105,6 +131,8 @@ type MoneyTextFilter = (
     Without<HudFpsText>,
     Without<PromptPillText>,
     Without<ToastText>,
+    Without<HudObjectiveTitle>,
+    Without<HudObjectiveHint>,
 );
 type FpsTextFilter = (
     With<HudFpsText>,
@@ -112,6 +140,8 @@ type FpsTextFilter = (
     Without<HudMoneyText>,
     Without<PromptPillText>,
     Without<ToastText>,
+    Without<HudObjectiveTitle>,
+    Without<HudObjectiveHint>,
 );
 type PromptTextFilter = (
     With<PromptPillText>,
@@ -119,6 +149,8 @@ type PromptTextFilter = (
     Without<HudMoneyText>,
     Without<HudFpsText>,
     Without<ToastText>,
+    Without<HudObjectiveTitle>,
+    Without<HudObjectiveHint>,
 );
 type ToastTextFilter = (
     With<ToastText>,
@@ -126,16 +158,26 @@ type ToastTextFilter = (
     Without<HudMoneyText>,
     Without<HudFpsText>,
     Without<PromptPillText>,
+    Without<HudObjectiveTitle>,
+    Without<HudObjectiveHint>,
 );
 type MiniDotFilter = (
     With<MinimapPlayerDot>,
     Without<StatFill>,
     Without<BigMapPlayerDot>,
+    Without<MinimapTargetDot>,
+);
+type MiniTargetFilter = (
+    With<MinimapTargetDot>,
+    Without<StatFill>,
+    Without<BigMapPlayerDot>,
+    Without<MinimapPlayerDot>,
 );
 type BigDotFilter = (
     With<BigMapPlayerDot>,
     Without<StatFill>,
     Without<MinimapPlayerDot>,
+    Without<MinimapTargetDot>,
 );
 
 pub fn setup_ui(mut commands: Commands, session: Res<GameSession>) {
@@ -194,6 +236,52 @@ pub fn setup_ui(mut commands: Commands, session: Res<GameSession>) {
                 spawn_stat_bar(card, "Waras ", StatBarKind::Waras, C_BLUE);
                 spawn_stat_bar(card, "Nama  ", StatBarKind::Nama, C_GOLD);
                 spawn_stat_bar(card, "Relasi", StatBarKind::Relasi, C_ORANGE);
+            });
+
+            // Kartu Misi Sekarang (arah jelas apa yang harus dilakukan!)
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(176.0),
+                    left: Val::Px(14.0),
+                    width: Val::Px(280.0),
+                    padding: UiRect::all(Val::Px(10.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(3.0),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(10.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.14, 0.11, 0.04, 0.90)),
+                BorderColor::all(C_GOLD),
+            ))
+            .with_children(|obj| {
+                obj.spawn((
+                    Text::new("MISI SEKARANG"),
+                    TextFont {
+                        font_size: FontSize::Px(10.5),
+                        ..default()
+                    },
+                    TextColor(C_ORANGE),
+                ));
+                obj.spawn((
+                    Text::new("1/5 Cari Papan Info Loker"),
+                    TextFont {
+                        font_size: FontSize::Px(13.5),
+                        ..default()
+                    },
+                    TextColor(C_GOLD),
+                    HudObjectiveTitle,
+                ));
+                obj.spawn((
+                    Text::new("Ikuti panah emas di layar"),
+                    TextFont {
+                        font_size: FontSize::Px(11.0),
+                        ..default()
+                    },
+                    TextColor(C_TEXT),
+                    HudObjectiveHint,
+                ));
             });
 
             // Minimap + chip FPS pojok kanan atas
@@ -415,8 +503,9 @@ fn populate_map_canvas(
         BackgroundColor(Color::srgba(0.32, 0.34, 0.38, 0.9)),
     ));
 
-    // Kotak bangunan dari collider osm-baker
-    for b in &session.world.colliders {
+    // Gambar hingga 260 bangunan terbesar/tersebar agar Minimap & Peta Penuh tetap tajam & ringan
+    let stride = (session.world.colliders.len() / 260).max(1);
+    for b in session.world.colliders.iter().step_by(stride) {
         let (x0, y0) = world_to_map(b.min_x, b.min_z, size_px, bounds);
         let w = ((b.max_x - b.min_x) * sx).max(2.0);
         let h = ((b.max_z - b.min_z) * sz).max(2.0);
@@ -433,9 +522,10 @@ fn populate_map_canvas(
         ));
     }
 
-    // Penanda warna POI
-    let dot_sz = if is_mini { 7.0 } else { 13.0 };
-    for s in &session.world.slots {
+    // Penanda warna POI (batasi 48 agar tidak penuh sesak di peta OSM padat)
+    let dot_sz = if is_mini { 7.0 } else { 11.0 };
+    let slot_stride = (session.world.slots.len() / 48).max(1);
+    for s in session.world.slots.iter().step_by(slot_stride) {
         let (px, py) = world_to_map(s.pos[0], s.pos[2], size_px, bounds);
         map.spawn((
             Node {
@@ -457,6 +547,21 @@ fn populate_map_canvas(
     let p_sz = if is_mini { 9.0 } else { 14.0 };
     let (ppx, ppy) = world_to_map(session.player_pos.x, session.player_pos.y, size_px, bounds);
     if is_mini {
+        map.spawn((
+            MinimapTargetDot,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(ppx - 7.0),
+                top: Val::Px(ppy - 7.0),
+                width: Val::Px(14.0),
+                height: Val::Px(14.0),
+                border_radius: BorderRadius::all(Val::Px(99.0)),
+                border: UiRect::all(Val::Px(2.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 0.84, 0.12, 0.35)),
+            BorderColor::all(C_GOLD),
+        ));
         map.spawn((
             MinimapPlayerDot,
             Node {
@@ -844,9 +949,12 @@ pub fn update_hud(
     mut hud_vis_q: Query<&mut Visibility, With<HudLayer>>,
     mut job_q: Query<&mut Text, JobTextFilter>,
     mut money_q: Query<&mut Text, MoneyTextFilter>,
+    mut obj_title_q: Query<&mut Text, ObjTitleFilter>,
+    mut obj_hint_q: Query<&mut Text, ObjHintFilter>,
     mut fps_q: Query<&mut Text, FpsTextFilter>,
     mut bars_q: Query<(&mut Node, &StatFill)>,
     mut mini_dot_q: Query<&mut Node, MiniDotFilter>,
+    mut mini_target_q: Query<&mut Node, MiniTargetFilter>,
     mut big_dot_q: Query<&mut Node, BigDotFilter>,
     mut prompt_vis_q: Query<&mut Visibility, (With<PromptPill>, Without<HudLayer>)>,
     mut prompt_text_q: Query<&mut Text, PromptTextFilter>,
@@ -884,6 +992,21 @@ pub fn update_hud(
     }
     if !playing {
         return;
+    }
+
+    let obj = session.current_objective();
+    if let Ok(mut tdot) = mini_target_q.single_mut()
+        && let Some(tp) = obj.target_pos
+    {
+        let (tx, ty) = world_to_map(tp.x, tp.y, MINIMAP_PX, bounds);
+        tdot.left = Val::Px(tx - 7.0);
+        tdot.top = Val::Px(ty - 7.0);
+    }
+    if let Ok(mut t) = obj_title_q.single_mut() {
+        **t = obj.title;
+    }
+    if let Ok(mut t) = obj_hint_q.single_mut() {
+        **t = obj.hint;
     }
 
     if let Ok(mut t) = job_q.single_mut() {

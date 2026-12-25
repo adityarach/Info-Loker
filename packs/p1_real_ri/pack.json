@@ -1,0 +1,36 @@
+{
+  "id": "p1_real_ri",
+  "display_name": "Kota Gemah Ripah (Geometri OSM Indonesia, Nama Fiktif)",
+  "bbox": {
+    "min_lat": -3.702,
+    "min_lon": 128.174,
+    "max_lat": -3.688,
+    "max_lon": 128.188
+  },
+  "seed": 20261225,
+  "chunk_size_m": 128.0,
+  "rotate_deg": 137.0,
+  "mirror_x": true,
+  "mirror_y": false,
+  "shift_x": 0.0,
+  "shift_y": 0.0,
+  "simplify_tolerance_m": 0.7,
+  "max_triangles_per_chunk": 80000,
+  "extra_forbidden_names": [
+    "ambon",
+    "maluku",
+    "indonesia",
+    "jakarta",
+    "surabaya",
+    "pattimura",
+    "merdeka",
+    "sudirman",
+    "diponegoro",
+    "bca",
+    "bri",
+    "mandiri",
+    "pertamina",
+    "indomaret",
+    "alfamart"
+  ]
+}

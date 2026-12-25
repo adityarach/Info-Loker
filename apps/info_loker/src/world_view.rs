@@ -5,8 +5,11 @@
 //! - Angkot & ambulans ambient dengan roda, kaca, lampu depan/belakang, sirene berkedip.
 //! - Free mouse look aman (`window.focused`), scroll zoom, dan anti-nembus pemain & kamera.
 
-use crate::mesh_gen::to_bevy_flat_mesh;
+use crate::mesh_gen::to_bevy_textured_mesh;
 use crate::state::{GamePhase, GameSession};
+use crate::textures::build_textures;
+use bevy::camera::Hdr;
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
@@ -55,6 +58,9 @@ pub struct AmbientVehicle {
 pub struct SirenLight;
 
 #[derive(Component)]
+pub struct ObjectiveBeacon;
+
+#[derive(Component)]
 pub struct NearbySlot(pub Option<(SlotKind, String)>);
 
 #[derive(Resource, Default)]
@@ -70,27 +76,34 @@ pub fn setup_world(
     session: Res<GameSession>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let mut colliders = session.world.colliders.clone();
+    let tex = build_textures(&mut images);
 
-    // Tanah tropis hangat
-    let ground_mesh = meshes.add(Plane3d::default().mesh().size(360.0, 360.0));
+    // Tanah tropis bertekstur (bukan warna datar)
+    let ground_mesh = meshes.add(Plane3d::default().mesh().size(1800.0, 1800.0));
     let ground_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.40, 0.50, 0.34),
-        perceptual_roughness: 0.96,
+        base_color_texture: Some(tex.ground_albedo.clone()),
+        perceptual_roughness: 0.94,
         ..default()
     });
     commands.spawn((Mesh3d(ground_mesh), MeshMaterial3d(ground_mat)));
 
-    // Jalan utama & marka
+    // Jalan bertekstur aspal tropis + normal map!
     let road_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.19, 0.20, 0.24),
-        perceptual_roughness: 0.92,
+        base_color_texture: Some(tex.asphalt_albedo.clone()),
+        normal_map_texture: Some(tex.asphalt_normal.clone()),
+        perceptual_roughness: 0.86,
         ..default()
     });
     let stripe_mat = materials.add(Color::srgb(0.95, 0.80, 0.22));
     let zebra_mat = materials.add(Color::srgb(0.92, 0.92, 0.90));
-    let curb_mat = materials.add(Color::srgb(0.73, 0.72, 0.68));
+    let curb_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(tex.conblock_albedo.clone()),
+        perceptual_roughness: 0.90,
+        ..default()
+    });
 
     let dash_mesh = meshes.add(Cuboid::new(3.2, 0.03, 0.28));
     let zebra_mesh = meshes.add(Cuboid::new(0.85, 0.035, 3.4));
@@ -141,60 +154,66 @@ pub fn setup_world(
         ));
     }
 
-    // Bangunan osm-baker + atap limasan genteng + kanopi + jendela
+    // Bangunan osm-baker bertekstur fasad ruko Indonesia + normal map + atap genteng terakota!
     let bldg_palette = [
         materials.add(StandardMaterial {
-            base_color: Color::srgb(0.95, 0.87, 0.74),
-            perceptual_roughness: 0.88,
+            base_color_texture: Some(tex.ruko_cream.clone()),
+            normal_map_texture: Some(tex.ruko_normal.clone()),
+            perceptual_roughness: 0.80,
             ..default()
         }),
         materials.add(StandardMaterial {
-            base_color: Color::srgb(0.84, 0.90, 0.81),
-            perceptual_roughness: 0.88,
+            base_color_texture: Some(tex.ruko_sage.clone()),
+            normal_map_texture: Some(tex.ruko_normal.clone()),
+            perceptual_roughness: 0.82,
             ..default()
         }),
         materials.add(StandardMaterial {
-            base_color: Color::srgb(0.92, 0.78, 0.68),
-            perceptual_roughness: 0.90,
+            base_color_texture: Some(tex.ruko_peach.clone()),
+            normal_map_texture: Some(tex.ruko_normal.clone()),
+            perceptual_roughness: 0.80,
             ..default()
         }),
     ];
     let roof_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.70, 0.28, 0.18),
-        perceptual_roughness: 0.82,
+        base_color_texture: Some(tex.roof_tile_albedo.clone()),
+        normal_map_texture: Some(tex.roof_tile_normal.clone()),
+        perceptual_roughness: 0.78,
         ..default()
     });
     let industrial_roof_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.32, 0.39, 0.45),
-        perceptual_roughness: 0.58,
-        ..default()
-    });
-    let window_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.20, 0.30, 0.42),
-        emissive: LinearRgba::new(0.22, 0.16, 0.07, 1.0),
-        perceptual_roughness: 0.22,
+        metallic: 0.45,
+        perceptual_roughness: 0.48,
         ..default()
     });
 
     for (i, ch) in session.world.chunks.iter().enumerate() {
-        if let Some(b_mesh) = to_bevy_flat_mesh(&ch.buildings) {
+        if let Some(b_mesh) = to_bevy_textured_mesh(&ch.buildings, 6.5) {
             commands.spawn((
                 Mesh3d(meshes.add(b_mesh)),
                 MeshMaterial3d(bldg_palette[i % bldg_palette.len()].clone()),
             ));
         }
-        if let Some(r_mesh) = to_bevy_flat_mesh(&ch.roads) {
+        if let Some(r_mesh) = to_bevy_textured_mesh(&ch.roads, 5.0) {
             commands.spawn((Mesh3d(meshes.add(r_mesh)), MeshMaterial3d(road_mat.clone())));
         }
-        for b in &ch.building_boxes {
+        // Batasi jumlah mesh atap tambahan pada peta OSM besar agar FPS tetap tajam
+        for (bi, b) in ch.building_boxes.iter().enumerate() {
+            if bi > 220 {
+                break;
+            }
             let cx = (b.min_x + b.max_x) * 0.5;
             let cz = (b.min_z + b.max_z) * 0.5;
             let w = (b.max_x - b.min_x).max(2.0);
             let d = (b.max_z - b.min_z).max(2.0);
             let is_ind = b.kind == "industrial" || b.kind == "warehouse";
-            // Atap limasan (pyramid 4 sisi) alih-alih kotak datar kaku
-            let roof_h = if is_ind { 1.8 } else { 3.2 };
-            let r_mesh = meshes.add(Cone::new(0.76, roof_h));
+            let roof_h = if is_ind {
+                1.8
+            } else {
+                (w.min(d) * 0.28).clamp(1.6, 3.8)
+            };
+            let r_mesh = meshes.add(Cone::new(0.74, roof_h));
             commands.spawn((
                 Mesh3d(r_mesh),
                 MeshMaterial3d(if is_ind {
@@ -204,24 +223,8 @@ pub fn setup_world(
                 }),
                 Transform::from_xyz(cx, b.height + roof_h * 0.5, cz)
                     .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4))
-                    .with_scale(Vec3::new(w + 1.4, 1.0, d + 1.4)),
+                    .with_scale(Vec3::new(w + 1.1, 1.0, d + 1.1)),
             ));
-            let floors = ((b.height / 3.0).floor() as i32).clamp(1, 5);
-            for fl in 0..floors {
-                let wy = 1.9 + fl as f32 * 3.0;
-                if wy + 0.5 < b.height {
-                    commands.spawn((
-                        Mesh3d(meshes.add(Cuboid::new(w + 0.14, 0.85, d * 0.72))),
-                        MeshMaterial3d(window_mat.clone()),
-                        Transform::from_xyz(cx, wy, cz),
-                    ));
-                    commands.spawn((
-                        Mesh3d(meshes.add(Cuboid::new(w * 0.72, 0.85, d + 0.14))),
-                        MeshMaterial3d(window_mat.clone()),
-                        Transform::from_xyz(cx, wy, cz),
-                    ));
-                }
-            }
         }
     }
 
@@ -440,7 +443,57 @@ pub fn setup_world(
         true,
     );
 
-    // Karakter pemain halus (Sphere kepala + Capsule3d torso/lengan/kaki + topi bundar)
+    // Deretan motor matic/bebek terparkir di dekat Pos Parkir
+    let sp = session.spawn_pos;
+    for (mi, &(ox, oz, mc)) in [
+        (3.5_f32, -2.5_f32, Color::srgb(0.84, 0.18, 0.18)),
+        (5.0, -2.5, Color::srgb(0.16, 0.22, 0.34)),
+        (6.5, -2.5, Color::srgb(0.92, 0.92, 0.90)),
+    ]
+    .iter()
+    .enumerate()
+    {
+        spawn_motor(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            sp.x + ox,
+            sp.y + oz,
+            mc,
+            mi as f32 * 0.15,
+        );
+    }
+
+    // Truk tambang kuning-hitam (ciri khas Bumi Rata) di dekat slot Mine bila ada
+    if let Some(mine_slot) = session
+        .world
+        .slots
+        .iter()
+        .find(|s| s.kind == SlotKind::Mine)
+    {
+        spawn_dump_truck(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            mine_slot.pos[0] + 5.5,
+            mine_slot.pos[2] + 3.0,
+        );
+    }
+
+    // Beacon misi 3D berputar di atas target objektif saat ini!
+    commands.spawn((
+        ObjectiveBeacon,
+        Mesh3d(meshes.add(Cone::new(0.85, 2.2))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.84, 0.12),
+            emissive: LinearRgba::new(3.5, 2.4, 0.2, 1.0),
+            ..default()
+        })),
+        Transform::from_xyz(sp.x, 8.0, sp.y)
+            .with_rotation(Quat::from_rotation_x(std::f32::consts::PI)),
+    ));
+
+    // Karakter pemain halus di titik spawn AMAN (tidak pernah di dalam gedung OSM!)
     let skin_mat = materials.add(Color::srgb(0.86, 0.66, 0.50));
     let pants_mat = materials.add(Color::srgb(0.16, 0.20, 0.28));
     let torso_mat = materials.add(StandardMaterial {
@@ -454,7 +507,7 @@ pub fn setup_world(
         .spawn((
             Player,
             NearbySlot(None),
-            Transform::from_xyz(0.0, 0.0, 12.0),
+            Transform::from_xyz(sp.x, 0.0, sp.y),
             Visibility::Visible,
         ))
         .with_children(|root| {
@@ -522,23 +575,138 @@ pub fn setup_world(
 
     commands.spawn((
         Camera3d::default(),
+        Hdr,
+        Tonemapping::AcesFitted,
         DistanceFog {
-            color: Color::srgb(0.88, 0.77, 0.64),
+            color: Color::srgb(0.86, 0.78, 0.68),
             falloff: FogFalloff::Linear {
-                start: 45.0,
-                end: 175.0,
+                start: 55.0,
+                end: 210.0,
             },
             ..default()
         },
         FollowCamera {
             yaw: 0.25,
-            pitch: 0.32,
-            distance: 9.5,
+            pitch: 0.30,
+            distance: 9.0,
         },
-        Transform::from_xyz(2.5, 5.5, 21.0).looking_at(Vec3::new(0.0, 1.4, 12.0), Vec3::Y),
+        Transform::from_xyz(sp.x + 2.5, 5.5, sp.y + 9.0)
+            .looking_at(Vec3::new(sp.x, 1.4, sp.y), Vec3::Y),
     ));
 
     commands.insert_resource(WorldColliders { boxes: colliders });
+}
+
+fn spawn_motor(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    x: f32,
+    z: f32,
+    color: Color,
+    yaw: f32,
+) {
+    let body = materials.add(StandardMaterial {
+        base_color: color,
+        metallic: 0.25,
+        perceptual_roughness: 0.35,
+        ..default()
+    });
+    let dark = materials.add(Color::srgb(0.10, 0.10, 0.12));
+    commands
+        .spawn((
+            Transform::from_xyz(x, 0.0, z).with_rotation(Quat::from_rotation_y(yaw)),
+            Visibility::Visible,
+        ))
+        .with_children(|p| {
+            // Bodi & jok motor matic
+            p.spawn((
+                Mesh3d(meshes.add(Capsule3d::new(0.24, 1.05))),
+                MeshMaterial3d(body),
+                Transform::from_xyz(0.0, 0.62, 0.0)
+                    .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+            ));
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.32, 0.14, 0.65))),
+                MeshMaterial3d(dark.clone()),
+                Transform::from_xyz(0.0, 0.84, -0.1),
+            ));
+            // Stang
+            p.spawn((
+                Mesh3d(meshes.add(Cylinder::new(0.035, 0.68))),
+                MeshMaterial3d(dark.clone()),
+                Transform::from_xyz(0.0, 1.06, 0.42)
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+            ));
+            // Roda depan & belakang
+            for wz in [-0.55_f32, 0.55] {
+                p.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(0.24, 0.12))),
+                    MeshMaterial3d(dark.clone()),
+                    Transform::from_xyz(0.0, 0.24, wz)
+                        .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+                ));
+            }
+        });
+}
+
+fn spawn_dump_truck(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    x: f32,
+    z: f32,
+) {
+    let yellow = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.92, 0.72, 0.12),
+        metallic: 0.30,
+        perceptual_roughness: 0.48,
+        ..default()
+    });
+    let dark = materials.add(Color::srgb(0.11, 0.12, 0.14));
+    let glass = materials.add(Color::srgb(0.16, 0.26, 0.36));
+    commands
+        .spawn((Transform::from_xyz(x, 0.0, z), Visibility::Visible))
+        .with_children(|p| {
+            // Kabin depan truk tambang
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(2.2, 2.0, 2.4))),
+                MeshMaterial3d(yellow.clone()),
+                Transform::from_xyz(2.1, 1.8, 0.0),
+            ));
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(2.26, 0.7, 2.1))),
+                MeshMaterial3d(glass),
+                Transform::from_xyz(2.12, 2.25, 0.0),
+            ));
+            // Bak muatan besar
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(4.6, 1.85, 2.7))),
+                MeshMaterial3d(yellow),
+                Transform::from_xyz(-1.4, 1.95, 0.0),
+            ));
+            // Sasis & 6 roda raksasa
+            p.spawn((
+                Mesh3d(meshes.add(Cuboid::new(6.8, 0.45, 1.8))),
+                MeshMaterial3d(dark.clone()),
+                Transform::from_xyz(0.2, 0.9, 0.0),
+            ));
+            for &(wx, wz) in &[
+                (2.0_f32, -1.25_f32),
+                (2.0, 1.25),
+                (-0.7, -1.25),
+                (-0.7, 1.25),
+                (-2.4, -1.25),
+                (-2.4, 1.25),
+            ] {
+                p.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(0.68, 0.42))),
+                    MeshMaterial3d(dark.clone()),
+                    Transform::from_xyz(wx, 0.68, wz)
+                        .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+                ));
+            }
+        });
 }
 
 fn spawn_npc(
@@ -705,6 +873,12 @@ type LimbFilter = (
     Without<Camera3d>,
     Without<PlayerRig>,
 );
+type NpcFilter = (Without<AmbientVehicle>, Without<ObjectiveBeacon>);
+type BeaconFilter = (
+    With<ObjectiveBeacon>,
+    Without<AmbientVehicle>,
+    Without<NpcBody>,
+);
 
 /// Kunci kursor mouse HANYA saat bermain & window sedang aktif; lepas di seluruh menu/UI.
 pub fn sync_cursor_grab(
@@ -867,8 +1041,10 @@ pub fn move_player_and_camera(
 
 pub fn update_ambient_traffic(
     time: Res<Time>,
+    session: Res<GameSession>,
     mut q: Query<(&mut Transform, &AmbientVehicle)>,
-    mut npcs: Query<(&mut Transform, &NpcBody), Without<AmbientVehicle>>,
+    mut npcs: Query<(&mut Transform, &NpcBody), NpcFilter>,
+    mut beacons: Query<&mut Transform, BeaconFilter>,
     mut sirens: Query<&mut MeshMaterial3d<StandardMaterial>, With<SirenLight>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -885,6 +1061,16 @@ pub fn update_ambient_traffic(
     }
     for (mut tf, npc) in &mut npcs {
         tf.translation.y = npc.base_y + (t * 2.1 + npc.phase).sin().abs() * 0.04;
+    }
+    let obj = session.current_objective();
+    if let Ok(mut btf) = beacons.single_mut() {
+        if let Some(pos) = obj.target_pos {
+            btf.translation = Vec3::new(pos.x, 7.6 + (t * 3.0).sin() * 0.8, pos.y);
+            btf.rotation =
+                Quat::from_rotation_x(std::f32::consts::PI) * Quat::from_rotation_y(t * 2.2);
+        } else {
+            btf.translation = Vec3::new(0.0, -50.0, 0.0);
+        }
     }
     let flash = (t * 7.0).sin() > 0.0;
     for mh in &mut sirens {
