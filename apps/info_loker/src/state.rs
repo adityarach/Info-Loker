@@ -1,11 +1,16 @@
-//! State permainan utama (`GamePhase` & `GameSession`) yang menghubungkan Bevy dengan `il_core`.
+//! State permainan utama INFO LOKER (v0.7 Clean-Slate Rebuild).
 //!
-//! Alur satu hari (dibuat masuk akal seperti kehidupan asli):
-//! pagi 06:00 di kos -> baca Papan Info Loker (opsional, cari kerja lebih baik) ->
-//! jalan ke tempat kerja sesuai profesi -> tekan [E] di sana untuk shift (6 jam) ->
-//! pulang ke kos -> tidur (upah dibayar, biaya hidup dipotong, kejadian muncul) -> hari berikutnya.
+//! Gameplay kerja **GTA / RPG nyata** di distrik terkurasi Kota Gemah Ripah:
+//! - **Tukang Parkir**: kendaraan datang masuk ke Lahan Parkir Pasar -> tekan `[E]` (animasi `Wave` + peluit)
+//!   -> dapat uang parkir langsung + tip saat bantu keluar!
+//! - **Supir Angkot**: naik angkot biru (`[F]`) -> nyetir langsung dengan `WASD` -> berhenti di halte
+//!   untuk jemput penumpang NPC -> antar ke tujuan untuk ongkos!
+//! - **Papan Info Loker 3D**: kamera zoom mendekat ke papan kayu nyata, baca peluang/syarat/risiko.
 
-use crate::minigame::ShiftMinigame;
+use crate::district::{
+    ANGKOT_BAY_POS, BOARD_POS, HOME_INTERACT_POS, KLINIK_POS, PARKING_DUTY_POS, PLAYER_SPAWN_POS,
+    TAMBANG_POS,
+};
 use bevy::prelude::*;
 use il_content::load_vertical_slice;
 use il_core::ending::evaluate_ending;
@@ -14,16 +19,9 @@ use il_core::policy::Strategy;
 use il_core::sim::Sim;
 use il_core::{Content, Event, Rng, RunState, StatKey};
 use il_platform::{BukuNasib, LocalFsStorage, load_run, save_run};
-use il_world::LoadedWorld;
-use osm_baker::model::SlotKind;
-use std::path::Path;
 
-pub const WORK_START_H: f32 = 6.0;
-pub const SHIFT_HOURS: f32 = 6.0;
-pub const WORK_CLOSE_H: f32 = 19.0;
-/// Detik nyata untuk satu jam di dalam game (1 hari penuh = 30 menit, agar pemain santai eksplorasi).
-pub const REAL_SECONDS_PER_GAME_HOUR: f32 = 75.0;
-pub const INTERACT_RADIUS: f32 = 7.5;
+pub const WORK_START_H: f32 = 7.0;
+pub const REAL_SECONDS_PER_GAME_HOUR: f32 = 90.0;
 
 pub struct ObjectiveInfo {
     pub title: String,
@@ -40,7 +38,6 @@ pub enum GamePhase {
     Phone,
     Board,
     Map,
-    Shift,
     Event,
     BukuNasib,
     Credits,
@@ -50,15 +47,17 @@ pub enum GamePhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Interact {
     Board,
-    Work,
     Home,
+    EnterAngkot,
+    ParkVehicle,
+    HelpExitVehicle,
+    StartParkingDuty,
 }
 
 #[derive(Resource)]
 pub struct GameSession {
     pub phase: GamePhase,
     pub content: Content,
-    pub world: LoadedWorld,
     pub storage: LocalFsStorage,
     pub buku_nasib: BukuNasib,
     pub selected_bg_idx: usize,
@@ -69,41 +68,38 @@ pub struct GameSession {
     pub board_seen: bool,
     pub board_notice: String,
     pub active_event: Option<Event>,
-    pub shift: Option<ShiftMinigame>,
     pub toast: String,
     pub has_saved_run: bool,
     pub player_pos: Vec2,
     pub player_yaw: f32,
-    pub home_pos: Vec2,
-    pub player_spawn: Vec2,
     pub clock_h: f32,
     pub worked_today: bool,
-    pub shift_mult: f32,
     pub help_seen: bool,
     pub day_summary: String,
+    // State kerja GTA/RPG aktif
+    pub driving_angkot: bool,
+    pub angkot_pos: Vec2,
+    pub angkot_yaw: f32,
+    pub angkot_speed: f32,
+    pub angkot_passengers: u32,
+    pub angkot_target_stop: usize,
+    pub parked_today: u32,
+    pub shift_cash_earned: i64,
 }
 
 impl GameSession {
     pub fn init() -> Self {
         let content = load_vertical_slice().expect("konten vertical slice valid");
-        let world = load_pack_any(&["packs/p1_real_ri/out", "../../packs/p1_real_ri/out"])
-            .or_else(|| {
-                load_pack_any(&["packs/p1_kota_padat/out", "../../packs/p1_kota_padat/out"])
-            })
-            .unwrap_or_else(LoadedWorld::default_demo_in_memory);
         let storage = LocalFsStorage::default_game_dir();
         let buku_nasib = BukuNasib::load(&storage);
         let has_saved_run = load_run(&storage, 0).ok().flatten().is_some();
         let seed = current_seed();
         let sim = Sim::new(&content, seed);
         let run = sim.start_run(&content.backgrounds()[0].id);
-        let home_pos = pick_home(&world);
-        let player_spawn = free_point_near(&world, home_pos, &[3.0, 4.5, 6.0, 8.0]);
 
         Self {
             phase: GamePhase::Menu,
             content,
-            world,
             storage,
             buku_nasib,
             selected_bg_idx: 0,
@@ -114,22 +110,25 @@ impl GameSession {
             board_seen: false,
             board_notice: String::new(),
             active_event: None,
-            shift: None,
             toast: "Selamat datang di Kota Gemah Ripah! Pilih latar belakangmu.".into(),
             has_saved_run,
-            player_pos: player_spawn,
-            player_yaw: 0.0,
-            home_pos,
-            player_spawn,
+            player_pos: PLAYER_SPAWN_POS,
+            player_yaw: -std::f32::consts::FRAC_PI_2,
             clock_h: WORK_START_H,
             worked_today: false,
-            shift_mult: 1.0,
             help_seen: false,
             day_summary: String::new(),
+            driving_angkot: false,
+            angkot_pos: ANGKOT_BAY_POS,
+            angkot_yaw: -std::f32::consts::FRAC_PI_2,
+            angkot_speed: 0.0,
+            angkot_passengers: 0,
+            angkot_target_stop: 1,
+            parked_today: 0,
+            shift_cash_earned: 0,
         }
     }
 
-    /// Untuk uji visual otomatis: `INFO_LOKER_DEBUG=playing|board|phone|map|help|shift`.
     pub fn apply_debug_env(&mut self) {
         let Ok(mode) = std::env::var("INFO_LOKER_DEBUG") else {
             return;
@@ -141,117 +140,89 @@ impl GameSession {
             "phone" => self.phase = GamePhase::Phone,
             "map" => self.phase = GamePhase::Map,
             "help" => self.phase = GamePhase::Help,
-            "shift" => self.begin_shift(),
+            "parkir" => {
+                self.player_pos = Vec2::new(15.2, 9.6);
+                self.player_yaw = -2.35;
+                self.phase = GamePhase::Playing;
+            }
+            "angkot" => {
+                self.driving_angkot = true;
+                self.player_pos = self.angkot_pos;
+                self.phase = GamePhase::Playing;
+            }
             _ => self.phase = GamePhase::Playing,
         }
     }
 
-    // ---------------------------------------------------------------- lokasi & interaksi
-
-    pub fn board_positions(&self) -> Vec<Vec2> {
-        self.world
-            .slots
-            .iter()
-            .filter(|s| s.kind == SlotKind::InfoLokerBoard)
-            .map(|s| Vec2::new(s.pos[0], s.pos[2]))
-            .collect()
-    }
-
-    /// Papan Info Loker terdekat dari kos (target misi).
-    pub fn main_board_pos(&self) -> Vec2 {
-        let boards = self.board_positions();
-        let nearest = boards.iter().copied().min_by(|a, b| {
-            a.distance(self.home_pos)
-                .partial_cmp(&b.distance(self.home_pos))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        match nearest {
-            Some(p) => free_point_near(&self.world, p, &[2.5, 4.0, 6.0]),
-            None => free_point_near(&self.world, self.home_pos, &[18.0, 24.0]),
-        }
-    }
-
-    /// Posisi & nama tempat kerja untuk sebuah pekerjaan.
     pub fn workplace_for(&self, job_id: &str) -> (Vec2, String) {
-        let (kinds, label, bearing_deg) = workplace_spec(job_id);
-        for kind in kinds {
-            let mut best: Option<(Vec2, f32)> = None;
-            for s in &self.world.slots {
-                if s.kind == *kind {
-                    let p = Vec2::new(s.pos[0], s.pos[2]);
-                    let d = p.distance(self.home_pos);
-                    if (30.0..=260.0).contains(&d) && best.is_none_or(|(_, bd)| d < bd) {
-                        best = Some((p, d));
-                    }
-                }
+        match job_id {
+            "tukang_parkir" | "juru_parkir_resmi" => {
+                (PARKING_DUTY_POS, "Lahan Parkir Pasar".into())
             }
-            if let Some((p, _)) = best {
-                return (
-                    free_point_near(&self.world, p, &[2.5, 4.0, 6.0, 9.0]),
-                    label.to_string(),
-                );
+            "kenek_angkot" | "supir_angkot" | "supir_travel" | "pemilik_rental" => {
+                (ANGKOT_BAY_POS, "Pangkalan Angkot Timur".into())
             }
+            "supir_ambulans" => (KLINIK_POS + Vec2::new(0.0, 6.0), "Klinik Harapan".into()),
+            _ => (TAMBANG_POS + Vec2::new(0.0, -6.0), "Kantor Tambang".into()),
         }
-        let ang = bearing_deg.to_radians();
-        let anchor = self.home_pos + Vec2::new(ang.cos(), ang.sin()) * 55.0;
-        (
-            free_point_near(&self.world, anchor, &[0.0, 3.0, 6.0, 10.0, 15.0]),
-            label.to_string(),
-        )
     }
-
-    pub fn current_workplace(&self) -> (Vec2, String) {
-        self.workplace_for(&self.run.job_id)
-    }
-
-    pub fn interaction_near(&self, pos: Vec2) -> Option<(Interact, String, f32)> {
-        let mut best: Option<(Interact, String, f32)> = None;
-        let mut consider = |kind: Interact, label: String, p: Vec2| {
-            let d = p.distance(pos);
-            if d <= INTERACT_RADIUS && best.as_ref().is_none_or(|(_, _, bd)| d < *bd) {
-                best = Some((kind, label, d));
-            }
-        };
-        for b in self.board_positions() {
-            consider(Interact::Board, "Papan Info Loker".into(), b);
-        }
-        consider(Interact::Home, "Kos Mawar (rumahmu)".into(), self.home_pos);
-        let (wp, wl) = self.current_workplace();
-        consider(Interact::Work, wl, wp);
-        best
-    }
-
-    // ---------------------------------------------------------------- misi
 
     pub fn current_objective(&self) -> ObjectiveInfo {
-        let dist_to = |p: Vec2| format!(" ({:.0} m)", p.distance(self.player_pos));
-        if !self.board_seen && self.run.day == 0 {
-            let p = self.main_board_pos();
-            ObjectiveInfo {
-                title: format!("LANGKAH 1 · Baca Papan Info Loker{}", dist_to(p)),
-                hint: "Ikuti panah emas ke papan pengumuman. Tekan [E] di depannya untuk membaca lowongan & melamar kerja.".into(),
-                target_pos: Some(p),
-            }
-        } else if !self.worked_today && self.clock_h < WORK_CLOSE_H {
-            let (p, label) = self.current_workplace();
-            ObjectiveInfo {
-                title: format!("Pergi kerja · {label}{}", dist_to(p)),
+        let dist = |p: Vec2| format!(" ({:.0} m)", p.distance(self.player_pos));
+        if self.driving_angkot {
+            let (stop_pos, stop_name) = crate::district::ANGKOT_STOPS[self.angkot_target_stop];
+            return ObjectiveInfo {
+                title: format!("Antar penumpang · {stop_name}{}", dist(stop_pos)),
                 hint: format!(
-                    "Kamu {}. Tekan [E] di tempat kerja untuk mulai shift. Upah dihitung saat kamu tidur.",
-                    self.job_name()
+                    "Penumpang: {} orang · WASD nyetir angkot · [F] turun kapan saja.",
+                    self.angkot_passengers
                 ),
-                target_pos: Some(p),
+                target_pos: Some(stop_pos),
+            };
+        }
+        if !self.board_seen && self.run.day == 0 {
+            ObjectiveInfo {
+                title: format!("Baca Papan Info Loker{}", dist(BOARD_POS)),
+                hint: "Jalan lurus di trotoar ke papan kayu hijau, lalu tekan [E] untuk melihat lowongan."
+                    .into(),
+                target_pos: Some(BOARD_POS),
+            }
+        } else if self.parked_today < 3
+            && matches!(
+                self.run.job_id.as_str(),
+                "tukang_parkir" | "juru_parkir_resmi"
+            )
+        {
+            ObjectiveInfo {
+                title: format!(
+                    "Parkirkan kendaraan ({}/3){}",
+                    self.parked_today,
+                    dist(PARKING_DUTY_POS)
+                ),
+                hint: "Hampiri motor di Lahan Parkir Pasar lalu tekan [E] untuk aba-aba peluit & terima uang parkir."
+                    .into(),
+                target_pos: Some(PARKING_DUTY_POS),
+            }
+        } else if matches!(
+            self.run.job_id.as_str(),
+            "kenek_angkot" | "supir_angkot" | "supir_travel" | "pemilik_rental"
+        ) && !self.worked_today
+        {
+            ObjectiveInfo {
+                title: format!("Naik Angkot di Pangkalan{}", dist(self.angkot_pos)),
+                hint: "Tekan [F] di dekat angkot biru untuk masuk & mengemudi menjemput penumpang."
+                    .into(),
+                target_pos: Some(self.angkot_pos),
             }
         } else {
             ObjectiveInfo {
-                title: format!("Pulang ke kos & tidur{}", dist_to(self.home_pos)),
-                hint: "Tekan [E] di gerbang kos. Upah masuk, biaya hidup dipotong, lalu hari berganti.".into(),
-                target_pos: Some(self.home_pos),
+                title: format!("Pulang ke Kos Mawar{}", dist(HOME_INTERACT_POS)),
+                hint: "Tekan [E] di gerbang Kos Mawar untuk tidur, cairkan upah harian, & lanjut hari."
+                    .into(),
+                target_pos: Some(HOME_INTERACT_POS),
             }
         }
     }
-
-    // ---------------------------------------------------------------- siklus run
 
     pub fn start_new_run(&mut self) {
         let seed = current_seed();
@@ -265,12 +236,19 @@ impl GameSession {
         self.board_seen = false;
         self.board_notice.clear();
         self.active_event = None;
-        self.shift = None;
         self.clock_h = WORK_START_H;
         self.worked_today = false;
-        self.shift_mult = 1.0;
+        self.parked_today = 0;
+        self.shift_cash_earned = 0;
+        self.driving_angkot = false;
+        self.angkot_pos = ANGKOT_BAY_POS;
+        self.angkot_yaw = -std::f32::consts::FRAC_PI_2;
+        self.angkot_speed = 0.0;
+        self.angkot_passengers = 0;
+        self.angkot_target_stop = 1;
         self.day_summary.clear();
-        self.player_pos = self.player_spawn;
+        self.player_pos = PLAYER_SPAWN_POS;
+        self.player_yaw = -std::f32::consts::FRAC_PI_2;
         self.phase = if self.help_seen {
             GamePhase::Playing
         } else {
@@ -278,7 +256,7 @@ impl GameSession {
         };
         self.help_seen = true;
         self.toast = format!(
-            "Hari 1 · {} ({}). Ikuti panah emas & kartu MISI di kiri atas.",
+            "Hari 1: {} ({}). Dekati Papan Info Loker [E], Lahan Parkir, atau naik Angkot [F]!",
             self.job_name(),
             bg.nama
         );
@@ -293,10 +271,11 @@ impl GameSession {
                 self.board_selected = 0;
                 self.board_seen = true;
                 self.active_event = None;
-                self.shift = None;
                 self.clock_h = WORK_START_H;
                 self.worked_today = false;
-                self.player_pos = self.player_spawn;
+                self.parked_today = 0;
+                self.driving_angkot = false;
+                self.player_pos = PLAYER_SPAWN_POS;
                 self.phase = if self.run.is_finished() {
                     GamePhase::Ending
                 } else {
@@ -331,12 +310,13 @@ impl GameSession {
 
     pub fn clock_text(&self) -> String {
         let h = self.clock_h.rem_euclid(24.0);
-        let hh = h.floor() as u32;
-        let mm = ((h - h.floor()) * 60.0) as u32;
-        format!("{hh:02}:{mm:02}")
+        format!(
+            "{:02}:{:02}",
+            h.floor() as u32,
+            ((h - h.floor()) * 60.0) as u32
+        )
     }
 
-    /// Dipanggil tiap frame saat bermain bebas; jam berjalan & memaksa tidur lewat tengah malam.
     pub fn tick_clock(&mut self, dt: f32) {
         if self.phase != GamePhase::Playing {
             return;
@@ -397,8 +377,7 @@ impl GameSession {
             (0.5, "Belum diketahui".to_string())
         };
         let (wp, wl) = self.workplace_for(&l.job_id);
-        let dist = wp.distance(self.player_pos);
-        Some((chance, reqs, wl, dist))
+        Some((chance, reqs, wl, wp.distance(self.player_pos)))
     }
 
     pub fn apply_to_listing(&mut self, idx: usize) {
@@ -414,9 +393,7 @@ impl GameSession {
                     .map(|j| j.nama.as_str())
                     .unwrap_or(&job_id);
                 self.worked_today = false;
-                format!(
-                    "DITERIMA! Kamu resmi jadi {nama}. Ikuti titik biru di peta [M] untuk bekerja."
-                )
+                format!("DITERIMA sebagai {nama}! Ikuti penanda biru di peta [M].")
             }
             ApplyOutcome::Rejected { reason, chance } => {
                 format!("Ditolak ({:.0}% peluang): {reason}", chance * 100.0)
@@ -428,7 +405,7 @@ impl GameSession {
             } => {
                 if pinjol_hantu > 0 {
                     format!(
-                        "TERTIPU LOKER PALSU! Rugi Rp {} + KTP dipakai pinjol Rp {}!",
+                        "TERTIPU LOKER PALSU! Rugi Rp {} + pinjol KTP Rp {}!",
                         fmt_rp(uang_hilang),
                         fmt_rp(pinjol_hantu)
                     )
@@ -450,105 +427,65 @@ impl GameSession {
         self.persist_save();
     }
 
-    pub fn try_start_shift(&mut self) {
-        if self.worked_today {
-            self.toast = "Kamu sudah kerja hari ini. Pulang ke kos & istirahat dulu.".into();
-            return;
+    pub fn record_parking_cash(&mut self, amount: i64, msg: String) {
+        self.run.uang = self.run.uang.saturating_add(amount);
+        self.shift_cash_earned += amount;
+        self.parked_today += 1;
+        if self.parked_today >= 3 {
+            self.worked_today = true;
         }
-        if self.clock_h >= WORK_CLOSE_H {
-            self.toast = "Sudah malam, tempat kerja tutup. Pulang & tidur dulu.".into();
-            return;
-        }
-        self.begin_shift();
+        self.run.stats.add(StatKey::NamaBaik, 1);
+        self.toast = msg;
+        self.persist_save();
     }
 
-    pub fn begin_shift(&mut self) {
-        let jname = self.job_name();
-        let jid = self.run.job_id.clone();
-        self.shift = Some(ShiftMinigame::for_job(&jid, &jname));
-        self.phase = GamePhase::Shift;
-    }
-
-    /// Shift selesai: jam maju 6 jam, upah dicatat. Uang dibayar saat tidur.
-    pub fn complete_shift(&mut self, performance_mult: f32) {
-        self.shift = None;
-        self.shift_mult = performance_mult;
+    pub fn record_angkot_fare(&mut self, amount: i64, msg: String) {
+        self.run.uang = self.run.uang.saturating_add(amount);
+        self.shift_cash_earned += amount;
         self.worked_today = true;
-        self.clock_h = (self.clock_h + SHIFT_HOURS).min(23.5);
-        let verdict = match performance_mult {
-            m if m >= 1.4 => "luar biasa, bonus besar!",
-            m if m >= 1.15 => "bagus, ada bonus.",
-            m if m >= 0.9 => "cukup standar.",
-            _ => "kurang rapi, upah dipotong.",
-        };
-        self.toast = format!(
-            "Shift selesai ({}) — {verdict} Sekarang pulang ke kos & tidur agar upah dibayar.",
-            self.clock_text()
-        );
-        self.phase = GamePhase::Playing;
-    }
-
-    pub fn sleep_at_home(&mut self, how: &str) {
-        let mult = if self.worked_today {
-            self.shift_mult
-        } else {
-            0.0
-        };
-        let label = if self.worked_today {
-            how.to_string()
-        } else {
-            format!("{how}, tanpa kerja = tanpa upah")
-        };
-        self.finish_shift_and_advance_day(mult, &label);
-        self.worked_today = false;
-        self.shift_mult = 1.0;
-        self.clock_h = WORK_START_H;
-        self.player_pos = self.player_spawn;
+        self.run.stats.add(StatKey::Relasi, 1);
+        self.toast = msg;
+        self.persist_save();
     }
 
     pub fn try_sleep(&mut self) {
-        if !self.worked_today && self.clock_h < 12.0 {
-            self.toast =
-                "Masih pagi, belum waktunya tidur. Pergi kerja dulu supaya ada upah!".into();
+        if !self.worked_today && self.clock_h < 13.0 {
+            self.toast = "Masih pagi! Kerja parkir di pasar atau tarik angkot dulu.".into();
             return;
         }
-        self.sleep_at_home("Tidur di kos");
+        self.sleep_at_home("Tidur di Kos Mawar");
     }
 
-    /// Pindah hari: upah, biaya hidup, utang, promosi/PHK, lalu kejadian.
-    pub fn finish_shift_and_advance_day(&mut self, performance_mult: f32, source_label: &str) {
+    pub fn sleep_at_home(&mut self, how: &str) {
         let seed = self.rng.next_u64();
         let mut sim = Sim::new(&self.content, seed);
-        let before_uang = self.run.uang;
+        let before = self.run.uang;
         let report = sim.step_day(&mut self.run, Strategy::Moral);
-
-        let delta_bonus = ((report.wage_earned as f32) * (performance_mult - 1.0)).round() as i64;
-        self.run.uang = self.run.uang.saturating_add(delta_bonus);
-        if performance_mult >= 1.2 {
-            self.run.stats.add(StatKey::NamaBaik, 2);
-            self.run.stats.add(StatKey::Relasi, 1);
-        }
-
-        let wage_final = (report.wage_earned + delta_bonus).max(0);
-        let net = self.run.uang - before_uang;
+        let net = self.run.uang - before;
         let mut msg = format!(
-            "Hari {} ({source_label}): upah Rp {} − biaya hidup Rp {} = {}Rp {}",
+            "Hari {} ({how}): upah Rp {} + kerja langsung Rp {} - biaya hidup Rp {} = {}Rp {}",
             self.run.day,
-            fmt_rp(wage_final),
+            fmt_rp(report.wage_earned),
+            fmt_rp(self.shift_cash_earned),
             fmt_rp(report.living_cost),
-            if net >= 0 { "+" } else { "−" },
+            if net >= 0 { "+" } else { "-" },
             fmt_rp(net.abs())
         );
         if let Some(ref p) = report.promoted_to {
             let nama = self.content.job(p).map(|j| j.nama.as_str()).unwrap_or(p);
-            msg.push_str(&format!(" · NAIK JABATAN → {nama}!"));
+            msg.push_str(&format!(" · NAIK JABATAN ke {nama}!"));
         }
         if report.laid_off {
             msg.push_str(" · KENA PHK! Kembali serabutan.");
         }
         self.day_summary = msg.clone();
         self.toast = msg;
-        self.shift = None;
+        self.worked_today = false;
+        self.parked_today = 0;
+        self.shift_cash_earned = 0;
+        self.driving_angkot = false;
+        self.clock_h = WORK_START_H;
+        self.player_pos = PLAYER_SPAWN_POS;
         self.refresh_listings();
 
         if !self.run.is_finished() && self.maybe_trigger_interactive_event() {
@@ -625,19 +562,18 @@ impl GameSession {
         self.run.uang += 2_000_000;
         self.run.utang += 2_500_000;
         self.run.stats.add(StatKey::Waras, -6);
-        self.toast =
-            "Dana Pinjol cair +Rp 2.000.000 (utang +Rp 2.500.000, bunga 14%/bulan!)".into();
+        self.toast = "Dana Pinjol cair +Rp 2.000.000 (utang +Rp 2.500.000, bunga 14%/bln)".into();
         self.check_ending();
         self.persist_save();
     }
 
     pub fn repay_debt(&mut self) {
         if self.run.utang <= 0 {
-            self.toast = "Kamu tidak punya utang. Mantap!".into();
+            self.toast = "Kamu tidak punya utang.".into();
             return;
         }
         if self.run.uang <= 100_000 {
-            self.toast = "Uang belum cukup untuk mencicil utang.".into();
+            self.toast = "Uang belum cukup untuk mencicil.".into();
             return;
         }
         let pay = self.run.utang.min(self.run.uang.min(1_000_000));
@@ -668,44 +604,6 @@ impl GameSession {
     }
 }
 
-/// Spesifikasi tempat kerja per profesi: jenis slot OSM (berurutan), nama, dan arah cadangan (derajat).
-fn workplace_spec(job_id: &str) -> (&'static [SlotKind], &'static str, f32) {
-    match job_id {
-        "tukang_parkir" | "juru_parkir_resmi" => (
-            &[SlotKind::Parking, SlotKind::Market],
-            "Lahan Parkir Pasar",
-            20.0,
-        ),
-        "kenek_angkot" | "supir_angkot" | "supir_travel" | "pemilik_rental" => (
-            &[SlotKind::Terminal, SlotKind::Market],
-            "Pangkalan Angkot",
-            110.0,
-        ),
-        "supir_ambulans" => (
-            &[SlotKind::Hospital, SlotKind::Terminal],
-            "Klinik / Pos Ambulans",
-            200.0,
-        ),
-        _ => (
-            &[SlotKind::Mine, SlotKind::Industrial, SlotKind::Market],
-            "Kantor Tambang Bumi Rata",
-            290.0,
-        ),
-    }
-}
-
-fn load_pack_any(candidates: &[&str]) -> Option<LoadedWorld> {
-    for c in candidates {
-        let p = Path::new(c);
-        if p.exists()
-            && let Ok(w) = LoadedWorld::load_from_dir(p)
-        {
-            return Some(w);
-        }
-    }
-    None
-}
-
 pub fn fmt_rp(val: i64) -> String {
     let s = val.abs().to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
@@ -729,37 +627,4 @@ fn current_seed() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(20261225)
-}
-
-fn is_blocked(world: &LoadedWorld, p: Vec2, pad: f32) -> bool {
-    world
-        .colliders
-        .iter()
-        .any(|b| b.contains_point_xz(p.x, p.y, pad))
-}
-
-/// Titik bebas gedung terdekat dari `anchor` (mencoba radius bertahap, 16 arah).
-pub fn free_point_near(world: &LoadedWorld, anchor: Vec2, radii: &[f32]) -> Vec2 {
-    for &radius in radii {
-        for i in 0..16 {
-            let ang = i as f32 * std::f32::consts::TAU / 16.0;
-            let cand = anchor + Vec2::new(ang.cos(), ang.sin()) * radius;
-            if !is_blocked(world, cand, 1.4) {
-                return cand;
-            }
-        }
-    }
-    anchor
-}
-
-/// Kos berada di dekat papan loker pertama, di titik bebas gedung.
-fn pick_home(world: &LoadedWorld) -> Vec2 {
-    let anchor = world
-        .slots
-        .iter()
-        .find(|s| s.kind == SlotKind::InfoLokerBoard)
-        .or_else(|| world.slots.first())
-        .map(|s| Vec2::new(s.pos[0], s.pos[2]))
-        .unwrap_or(Vec2::new(0.0, 12.0));
-    free_point_near(world, anchor, &[22.0, 28.0, 36.0, 46.0, 14.0])
 }

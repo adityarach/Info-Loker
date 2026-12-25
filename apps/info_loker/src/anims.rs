@@ -1,0 +1,210 @@
+//! Sistem animasi skeletal glTF asli (`AnimationGraph` + `AnimationTransitions`) untuk
+//! pemain dan seluruh NPC manusia hasil retarget `UAL1.glb` di Blender 5.3 headless.
+//!
+//! Urutan klip di setiap `*_anim.glb`:
+//! 0 Idle, 1 IdleTalk, 2 Walk, 3 Jog, 4 Sprint, 5 Interact, 6 Give, 7 Wave, 8 Drive, 9 Sit.
+
+use bevy::gltf::GltfAssetLabel;
+use bevy::prelude::*;
+use std::collections::HashMap;
+use std::time::Duration;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum AnimClip {
+    Idle,
+    IdleTalk,
+    Walk,
+    Jog,
+    Sprint,
+    Interact,
+    Give,
+    Wave,
+    Drive,
+    Sit,
+}
+
+impl AnimClip {
+    pub const ALL: [AnimClip; 10] = [
+        AnimClip::Idle,
+        AnimClip::IdleTalk,
+        AnimClip::Walk,
+        AnimClip::Jog,
+        AnimClip::Sprint,
+        AnimClip::Interact,
+        AnimClip::Give,
+        AnimClip::Wave,
+        AnimClip::Drive,
+        AnimClip::Sit,
+    ];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+#[derive(Clone)]
+pub struct CharAnimSet {
+    pub graph: Handle<AnimationGraph>,
+    pub nodes: [AnimationNodeIndex; 10],
+}
+
+#[derive(Resource, Default)]
+pub struct CharAnimBank {
+    pub sets: HashMap<&'static str, CharAnimSet>,
+}
+
+/// Dipasang pada entity akar karakter (`Player` atau NPC).
+#[derive(Component)]
+pub struct CharAnimState {
+    pub model_key: &'static str,
+    pub desired: AnimClip,
+    pub current: Option<AnimClip>,
+    pub one_shot_timer: f32,
+    pub loop_clip: bool,
+}
+
+impl CharAnimState {
+    pub fn new(model_key: &'static str, initial: AnimClip) -> Self {
+        Self {
+            model_key,
+            desired: initial,
+            current: None,
+            one_shot_timer: 0.0,
+            loop_clip: true,
+        }
+    }
+
+    pub fn play_one_shot(&mut self, clip: AnimClip, duration: f32) {
+        self.desired = clip;
+        self.one_shot_timer = duration;
+        self.loop_clip = false;
+    }
+
+    pub fn set_locomotion(&mut self, clip: AnimClip) {
+        if self.one_shot_timer <= 0.0 {
+            self.desired = clip;
+            self.loop_clip = true;
+        }
+    }
+}
+
+/// Dipasang pada entity `AnimationPlayer` child di dalam hierarchy glTF.
+#[derive(Component)]
+pub struct LinkedAnimPlayer {
+    pub rig_root: Entity,
+    pub model_key: &'static str,
+}
+
+pub fn load_char_anim_bank(
+    asset_server: &AssetServer,
+    graphs: &mut Assets<AnimationGraph>,
+    model_paths: &[(&'static str, &'static str)],
+) -> CharAnimBank {
+    let mut sets = HashMap::new();
+    for &(key, path) in model_paths {
+        let clips: Vec<Handle<AnimationClip>> = AnimClip::ALL
+            .iter()
+            .map(|c| asset_server.load(GltfAssetLabel::Animation(c.index()).from_asset(path)))
+            .collect();
+        let (graph, nodes) = AnimationGraph::from_clips(clips);
+        let handle = graphs.add(graph);
+        let mut arr = [nodes[0]; 10];
+        for (i, n) in nodes.into_iter().enumerate().take(10) {
+            arr[i] = n;
+        }
+        sets.insert(
+            key,
+            CharAnimSet {
+                graph: handle,
+                nodes: arr,
+            },
+        );
+    }
+    CharAnimBank { sets }
+}
+
+/// Hubungkan `AnimationPlayer` yang baru muncul dari scene glTF ke `AnimationGraph` milik karakter induknya.
+pub fn link_char_anim_players(
+    mut commands: Commands,
+    bank: Option<Res<CharAnimBank>>,
+    mut added_q: Query<(Entity, &mut AnimationPlayer), Added<AnimationPlayer>>,
+    parents: Query<&ChildOf>,
+    mut states: Query<&mut CharAnimState>,
+) {
+    let Some(bank) = bank else {
+        return;
+    };
+    for (entity, mut player) in &mut added_q {
+        let mut cur = entity;
+        let mut found = None;
+        while let Ok(child_of) = parents.get(cur) {
+            let p = child_of.parent();
+            if let Ok(st) = states.get(p) {
+                found = Some((p, st.model_key, st.desired));
+                break;
+            }
+            cur = p;
+        }
+        let Some((rig_root, model_key, initial)) = found else {
+            continue;
+        };
+        let Some(set) = bank.sets.get(model_key) else {
+            continue;
+        };
+        let mut transitions = AnimationTransitions::new();
+        transitions
+            .play(&mut player, set.nodes[initial.index()], Duration::ZERO)
+            .repeat();
+        commands.entity(entity).insert((
+            AnimationGraphHandle(set.graph.clone()),
+            transitions,
+            LinkedAnimPlayer {
+                rig_root,
+                model_key,
+            },
+        ));
+        if let Ok(mut st) = states.get_mut(rig_root) {
+            st.current = Some(initial);
+        }
+    }
+}
+
+/// Crossfade mulus antar klip animasi asli (`Idle`, `Walk`, `Jog`, `Sprint`, `Wave`, `Give`, `Interact`, `Drive`, `Sit`).
+pub fn update_char_animations(
+    time: Res<Time>,
+    bank: Option<Res<CharAnimBank>>,
+    mut states: Query<&mut CharAnimState>,
+    mut players: Query<(
+        &LinkedAnimPlayer,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+    )>,
+) {
+    let Some(bank) = bank else {
+        return;
+    };
+    let dt = time.delta_secs();
+    for mut st in &mut states {
+        if st.one_shot_timer > 0.0 {
+            st.one_shot_timer = (st.one_shot_timer - dt).max(0.0);
+        }
+    }
+    for (link, mut player, mut transitions) in &mut players {
+        let Ok(mut st) = states.get_mut(link.rig_root) else {
+            continue;
+        };
+        if st.current == Some(st.desired) {
+            continue;
+        }
+        let Some(set) = bank.sets.get(link.model_key) else {
+            continue;
+        };
+        let node = set.nodes[st.desired.index()];
+        let blend = Duration::from_millis(if st.loop_clip { 180 } else { 110 });
+        let active = transitions.play(&mut player, node, blend);
+        if st.loop_clip {
+            active.repeat();
+        }
+        st.current = Some(st.desired);
+    }
+}

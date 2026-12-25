@@ -1,7 +1,7 @@
-//! INFO LOKER — Entry point game 3D Bevy 0.20.1.
+//! INFO LOKER v0.7 — Clean-slate build (Sculta kit + Blender-retargeted UAL1 humans + GTA-style jobs).
 
-mod mesh_gen;
-mod minigame;
+mod anims;
+mod district;
 mod sfx;
 mod state;
 mod textures;
@@ -13,7 +13,6 @@ use bevy::prelude::*;
 use state::GameSession;
 use std::path::PathBuf;
 
-/// Temukan path absolut folder `assets/` (Bevy menyelesaikan path relatif terhadap lokasi exe!).
 fn resolve_assets_dir() -> String {
     if let Ok(exe) = std::env::current_exe()
         && let Some(p) = exe.ancestors().nth(3)
@@ -70,19 +69,18 @@ fn main() {
         .add_systems(
             Update,
             (
-                world_view::tag_character_bones,
+                anims::link_char_anim_players,
                 ui::handle_game_input,
                 world_view::sync_cursor_grab,
-                world_view::move_player_and_camera,
-                world_view::update_ambient_traffic,
-                world_view::animate_human_bones,
+                world_view::move_player_angkot_and_camera,
+                world_view::update_world_life,
+                anims::update_char_animations,
                 world_view::update_daylight,
                 ui::update_minimap_dots,
                 ui::update_hud,
                 ui::rebuild_modal_ui,
                 ui::update_board_selection_ui,
                 ui::animate_board_flyers,
-                ui::animate_shift_gauge,
                 sfx::flush_sfx,
             )
                 .chain(),

@@ -2,7 +2,8 @@
 
 > *Game simulasi karier 3rd-person bernuansa Indonesia: dari tukang parkir sampai bos tambang... atau bangkrut, terlilit pinjol, kena tipu "loker abal-abal".*
 
-Status: **Vertical Slice v0.6 (Windows Desktop, Bevy 0.20.1)** (25 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
+Status: **Vertical Slice v0.7 (Clean-Slate District, Windows Desktop, Bevy 0.20.1)** (25 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
+(Prototipe peta OSM v0.6 tersimpan aman di branch `archive/v0.6-osm-prototype`.)
 
 ## Cara Main Sekarang (Windows)
 
@@ -12,21 +13,24 @@ Status: **Vertical Slice v0.6 (Windows Desktop, Bevy 0.20.1)** (25 Des 2026) · 
 
 Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_loker.exe`.
 
-**Alur satu hari (realistis):** bangun jam **06:00** di **Kos Mawar** → ikuti panah emas ke **Papan Info Loker** (`[E]`) untuk membaca brosur fotokopi (peluang diterima, syarat, jam kerja, lokasi & jarak) → jalan/lari (`Shift`) ke **Tempat Kerja** sesuai profesimu (titik biru di peta) & tekan `[E]` untuk shift 6 jam → pulang ke **Kos Mawar** (`[E]`) untuk tidur agar upah dibayar, biaya hidup dipotong, dan kejadian kota muncul.
+**Alur satu hari (kerja GTA/RPG nyata):** bangun jam **07:00** di **Kos Mawar** → ikuti panah emas ke **Papan Info Loker** (`[E]`, kamera zoom langsung ke papan kayu 3D) untuk membaca brosur fotokopi (peluang diterima, syarat, jam kerja, lokasi & jarak) → lakukan pekerjaan langsung di dunia:
+- **Tukang Parkir**: datangi motor di **Lahan Parkir Pasar** → tekan `[E]` (animasi `Wave` + peluit) untuk aba-aba parkir (`+Rp 2.000`) dan bantu keluar (`+Rp 1.000`).
+- **Supir Angkot**: dekati angkot biru → tekan `[F]` untuk masuk & menyetir dengan `WASD`, berhenti di halte hijau untuk jemput penumpang (`+Rp 5.000`).
+- **Pulang**: kembali ke **Kos Mawar** (`[E]`) untuk tidur agar upah harian dibayar, biaya hidup dipotong, dan kejadian kota muncul.
 
 | Tombol | Fungsi |
 |---|---|
-| `WASD` / Panah | Jalan third-person di Kota Gemah Ripah (manusia CC0 Quaternius, 16 NPC warga) |
-| `Shift` | Lari cepat (dengan transisi animasi tulang halus) |
+| `WASD` / Panah | Jalan third-person atau mengemudi angkot di Kota Gemah Ripah (karakter manusia CC0 Quaternius + animasi UAL1, 14 NPC aktif) |
+| `Shift` | Lari cepat (dengan transisi crossfade animasi baked) |
 | Gerak `Mouse` | Lihat atas / bawah / kanan / kiri bebas (cursor terkunci saat bermain) |
 | `Scroll Mouse` | Zoom kamera dekat / jauh |
-| `E` | Interaksi di **Papan Info Loker** (buka papan gabus), **Tempat Kerja** (mulai shift), atau **Kos Mawar** (tidur & gajian) |
+| `E` | Interaksi di **Papan Info Loker** (zoom papan gabus 3D), **Motor Parkir** (aba-aba peluit), atau **Kos Mawar** (tidur & gajian) |
+| `F` | Naik / turun **Angkot Biru** yang bisa dikendarai |
 | `1`–`4` / Panah / `Enter` | Di Papan Info Loker: pilih brosur miring & lamar kerja; `R` ganti brosur |
 | `Tab` | Buka/tutup **HP In-Game** (dompet, pinjol, cicil utang, pintasan intip papan) |
-| `M` | Buka/tutup **Peta Kota penuh** (Kos, Tempat Kerja, Papan, POI, posisi live) |
-| `H` / `F1` | Buka/tutup **Panduan 3 Langkah** |
-| `Space` / `Enter` | (Saat minigame Shift) tekan pas jarum di zona hijau; `L` lewati shift |
-| `B` / `K` / `Esc` | Buku Nasib / Kredit & Lisensi (OSM, CC BY 4.0, OFL) / Kembali ke Menu |
+| `M` | Buka/tutup **Peta Distrik penuh** (Kos, Lahan Parkir, Papan, Angkot, Klinik, Tambang) |
+| `H` / `F1` | Buka/tutup **Panduan** |
+| `B` / `K` / `Esc` | Buku Nasib / Kredit & Lisensi (OSM, CC0, OFL) / Kembali ke Menu |
 
 Save otomatis & koleksi **Buku Nasib** tersimpan di `%LOCALAPPDATA%\InfoLoker\saves\`.
 
