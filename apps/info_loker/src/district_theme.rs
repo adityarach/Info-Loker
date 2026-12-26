@@ -5,6 +5,7 @@
 //! - `ArteriMedikaJaya`: kanopi portico IGD 24 JAM merah-putih, bollard darurat & rambu apotek neon.
 use crate::district::{ROAD_HALF_W, ROAD_Y, SIDEWALK_Y};
 use crate::state::{DistrictId, GameSession};
+use crate::world_view::{DistrictCrowd, DistrictHidden, DistrictTraffic};
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -32,6 +33,12 @@ const TOWERS: [(f32, f32, f32, f32, f32); 3] = [
 pub fn district_boxes(id: DistrictId) -> Vec<il_world::ColliderBox> {
     let mut boxes = crate::district::build_district_colliders();
     let mut add = |x, z, w, d, h| boxes.push(il_world::ColliderBox::from_center(x, z, w, d, h));
+    let stop = crate::local::stop(id);
+    add(stop.center.x, stop.center.y, 2.7, 1.83, 4.25);
+    let flag = stop.flag();
+    add(flag.x, flag.y, 0.16, 0.16, 3.95);
+    let host = stop.vendor();
+    add(host.x, host.y, 0.32, 0.32, 1.85);
     match id {
         DistrictId::PasarManggaMuda => {
             for &(x, z) in TENTS {
@@ -382,11 +389,21 @@ pub fn setup_district_themes(
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub fn sync_district_themes(
     session: Res<GameSession>,
     mut previous: Local<Option<DistrictId>>,
     mut world: ResMut<crate::world_view::WorldColliders>,
     mut q: Query<(&DistrictThemeProp, &mut Visibility)>,
+    mut actors: Query<
+        (
+            &mut DistrictHidden,
+            &mut Visibility,
+            Option<&DistrictCrowd>,
+            Option<&DistrictTraffic>,
+        ),
+        Without<DistrictThemeProp>,
+    >,
 ) {
     let cur = session.active_district;
     if *previous == Some(cur) {
@@ -394,6 +411,18 @@ pub fn sync_district_themes(
     }
     *previous = Some(cur);
     world.boxes = district_boxes(cur);
+    // Change visibility and participation in contacts in the same frame,
+    // before player recovery, parking reservations, and walking decisions.
+    let profile = cur.profile();
+    for (mut hidden, mut vis, crowd, traffic) in &mut actors {
+        hidden.0 = crowd.is_some_and(|c| c.min_tier > profile.crowd_tier)
+            || traffic.is_some_and(|t| t.slot >= profile.traffic_limit);
+        *vis = if hidden.0 {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+    }
     for (p, mut vis) in &mut q {
         *vis = if p.0 == cur {
             Visibility::Visible

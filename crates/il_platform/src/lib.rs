@@ -191,6 +191,10 @@ pub struct SessionProgress {
     pub amb_call_pos: [f32; 2],
     pub amb_calls_done: u32,
     pub tambang_shifts_today: u32,
+    #[serde(default)]
+    pub extra_route: bool,
+    #[serde(default)]
+    pub extra_paid: bool,
 }
 
 /// Satu penulisan untuk saldo, inventaris, dan dunia. Format lama tetap dapat dibaca.

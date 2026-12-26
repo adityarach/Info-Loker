@@ -775,3 +775,140 @@ for stripe,col in enumerate(("db222d",white)):
     skin(row,col)
 bake("merah_putih")
 
+
+# Landmark frontage is -Y (+Z in Bevy). The signs are real extruded glyphs
+# packed into the same mesh as the facade, including counters and trim.
+def lettering(text, y, z, width, height, color):
+    font=bpy.data.curves.new("Papan", "FONT")
+    font.font=bpy.data.fonts.load(str(OUT.parents[1]/"fonts/Poppins-Bold.ttf"),check_existing=True)
+    font.body=text
+    font.align_x='CENTER'
+    font.align_y='CENTER'
+    font.resolution_u=4
+    font.extrude=.012
+    obj=bpy.data.objects.new("Papan",font)
+    bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.update()
+    mesh=bpy.data.meshes.new_from_object(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    scale=min(width/obj.dimensions.x,height/obj.dimensions.y)
+    pts=[(v.co.x*scale,y-v.co.z,z+v.co.y*scale) for v in mesh.vertices]
+    shape(pts,[list(f.vertices) for f in mesh.polygons],color)
+    bpy.data.objects.remove(obj,do_unlink=True)
+    bpy.data.meshes.remove(mesh)
+
+
+def corner_kiosk(kind,title,subtitle,paint):
+    market=kind=='lapak_buah'
+    watch=kind=='pos_ronda'
+    ticket=kind=='loket_bus'
+    wall='e6dec1' if watch or market else 'f4f0dc'
+    box((0,0,.11),(5.4,3.6,.22),'978875',.052)
+    box((0,0,.23),(5.32,3.53,.08),'e4d5bb',.022)
+    for x in (-2.42,2.42):
+        for y in (-1.45,1.45):
+            box((x,y,1.66),(.17,.17,2.8),wood if watch else paint)
+            box((x,y,.43),(.27,.27,.32),dark)
+    box((0,1.47,1.61),(4.85,.15,2.70),wall)
+    if watch or market:
+        roof(5.95,4.08,3.19,1.12 if watch else .84)
+    else:
+        box((0,0,3.13),(5.86,4.06,.20),paint,.06)
+        box((0,0,3.29),(5.72,3.90,.17),white,.05)
+        for i in range(-9,10):
+            box((i*.292,0,3.39),(.044,3.74,.06),silver,.012)
+    for side in [-1,1]:
+        x=side*2.42
+        box((x,0,.66),(.15,2.92,.82),paint)
+        if watch or market:
+            for j in range(-5,6):
+                box((x,j*.22,1.48),(.08,.07,.84),wood,.008)
+            box((x,0,1.94),(.15,2.88,.10),tan)
+        else:
+            box((x,0,2.04),(.14,2.91,1.95),wall)
+            for i in range(4):
+                box((x+side*.084,.83,2.12+i*.13),(.038,.85,.072),steel)
+    box((0,-1.61,2.78),(5.34,.19,.71),paint,.048)
+    box((0,-1.718,2.50),(5.22,.036,.035),amber,.006)
+    lettering(title,-1.723,2.86,4.84,.345,white)
+    lettering(subtitle,-1.725,2.62,4.4,.104,'ffe4a0')
+    box((0,-1.47,2.383),(2.65,.10,.06),lamp)
+    # Stepped plinth, porch lamp and an outdoor planter, all inside the apron.
+    for x in [-2.29,2.29]:
+        tube((x,-1.52,2.30),(x,-1.81,2.30),.048,steel)
+        tube((x,-1.8,2.16),(x,-1.8,2.32),.067,lamp)
+        tube((x,-1.8,2.30),(x,-1.8,2.375),.151,dark,12,.061)
+    if not market:
+        x=2.12
+        tube((x,-1.17,.27),(x,-1.17,.67),.151,"904827",16,.231)
+        tube((x,-1.17,.61),(x,-1.17,.683),.246,"c5784f",16)
+        for j in range(13):
+            a=j*2.4
+            b=(x+.28*cos(a),-1.17+.28*sin(a),.94+.18*sin(a*4))
+            tube((x,-1.17,.66),b,.037,"538445",6,.007)
+            oval(b,(.114,.079,.166),["477b3b","659543","7ba940"][j%3])
+    if market:
+        for i in range(-5,6):
+            x=i*.48
+            col='f4db96' if i%2==0 else 'c54b32'
+            box((x,-1.89,2.435),(.48,.80,.045),col,.01,(-.19,0,0))
+            box((x,-2.274,2.29),(.479,.045,.17),col,.02)
+        for row in range(2):
+            y=-1.23+row*.73
+            for i,col in enumerate(['86a03a','ea8126','b83025','f4c248']):
+                x=-1.8+i*1.2
+                z=.83+row*.34
+                box((x,y,(z+.27)/2),(1.10,.68,z-.27),wood)
+                for h in range(3):
+                    box((x,y-.356,z-.08-h*.145),(1.05,.04,.11),tan,.006)
+                for a in range(5):
+                    for b in range(3):
+                        p=(x+(a-2)*.192, y+(b-1)*.19,z+.07+.019*sin(a+b))
+                        # Short rings keep the crates cheap enough for the street scene.
+                        skin([[(p[0]+r*cos(j*tau/8),p[1]+r*sin(j*tau/8),p[2]+h)
+                               for j in range(8)] for h,r in [(-.079,.043),(-.02,.089),(.044,.078),(.081,.028)]],col)
+    elif watch:
+        for j in range(8):
+            box((0,-.28+.204*j,.62),(4.65,.195,.74),wood if j%2 else tan,.01)
+        for x in (-1.75,1.75):
+            box((x,-.93,.50),(.89,.43,.43),tan)
+        box((-.9,1.345,1.98),(2.40,.12,1.38),wood)
+        box((-.9,1.264,1.98),(2.25,.055,1.22),white)
+        for i in range(6):
+            box((-.9,1.23,1.54+i*.17),(2.17,.012,.012),dark,.003)
+        for i in range(5):
+            box((-1.93+i*.51,1.23,1.965),(.012,.012,.85),dark,.003)
+        lettering("JADWAL",1.217,2.49,.78,.102,dark)
+        # A rolled mat on the raised timber floor.
+        tube((-.4,.82,1.12),(1.21,.82,1.12),.126,"697449",16)
+        for x in (-.16,.95):
+            tube((x,.82,1.12),(x+.06,.82,1.12),.134,tan)
+        tube((1.95,-1.36,2.95),(1.95,-1.36,1.93),.012,black)
+        tube((1.95,-1.36,1.93),(1.95,-1.36,1.23),.112,tan,18)
+        box((1.95,-1.47,1.58),(.034,.017,.46),black,.006)
+    else:
+        box((0,-1.40,1.59),(4.84,.12,2.71),wall)
+        for x in (-1.53,0,1.53):
+            window(x,-1.52,1.74,1.38,1.29,paint)
+            box((x,-1.61,.72),(1.38,.075,.54),paint)
+        box((0,-1.74,1.077),(4.52,.39,.09),steel,.035)
+        if ticket:
+            for x in [-1.6,0,1.6]:
+                box((x,-1.69,1.36),(.54,.06,.20),dark)
+                for i in range(4):
+                    box((x-.17+i*.11,-1.73,1.36),(.061,.03,.114),amber)
+            lettering("KASIR",-1.656,1.91,.69,.157,white)
+        else:
+            for i in range(-3,4):
+                box((i*.205,-1.70,1.28),(.15,.11,.30),white if i%2 else paint)
+                box((i*.205,-1.76,1.342),(.14,.018,.052),paint if i%2 else white)
+            for w,h in [(.82,.22),(.22,.82)]:
+                box((0,-.99,3.88),(w,.19,h),paint)
+            tube((0,-.99,3.33),(0,-.99,3.68),.046,steel)
+    bake(kind)
+
+
+corner_kiosk("lapak_buah","BUAH SEGAR","PASAR MANGGA MUDA    /    LOS 07","226043")
+corner_kiosk("loket_bus","LOKET BUS","SIMPANG KEMAKMURAN    /    ANTARKOTA","184472")
+corner_kiosk("pos_ronda","POS RONDA","RT 04    /    RW 09    HARAPAN","82422d")
+corner_kiosk("apotek_jaga","APOTEK JAGA","ARTERI MEDIKA JAYA    /    24 JAM","15705c")
+

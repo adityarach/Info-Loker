@@ -178,6 +178,9 @@ pub struct ObjectiveBeacon;
 pub struct SunLight;
 
 #[derive(Component)]
+pub struct SkyFill;
+
+#[derive(Component)]
 pub struct NightLampLight;
 
 #[derive(Component)]
@@ -211,6 +214,13 @@ pub fn setup_world(
     spawn_roads_and_ground(&mut commands, &mut meshes, &mut materials, &tex);
 
     // 2. Bangunan & properti Sculta `.glb` + signage nyata + properti hidup + awan + siluet kota
+    crate::local::spawn_stops(
+        &mut commands,
+        &asset_server,
+        &mut meshes,
+        &mut materials,
+        &tex,
+    );
     spawn_sculta_district(&mut commands, &asset_server, &mut meshes, &mut materials);
     spawn_signage_and_life_props(&mut commands, &asset_server, &mut meshes, &mut materials);
     spawn_lowpoly_clouds(&mut commands, &mut meshes, &mut materials);
@@ -657,6 +667,18 @@ pub fn setup_world(
         Transform::from_xyz(34.0, 48.0, 38.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
+    // Diffuse sky fill on the shaded side of shop awnings. No second shadow pass.
+    commands.spawn((
+        SkyFill,
+        DirectionalLight {
+            color: Color::srgb(0.84, 0.91, 1.),
+            shadow_maps_enabled: false,
+            illuminance: 0.,
+            ..default()
+        },
+        Transform::from_xyz(-28., 42., 31.).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+
     // Volume kabut dikelola via `VolumetricFog` + `VolumetricLight` pada kamera/matahari
     // agar tidak menimbulkan wall-out pada sudut kamera rendah di Intel Arc Vulkan.
 
@@ -669,6 +691,7 @@ pub fn setup_world(
     });
     commands.insert_resource(SkyDomeMat(sky_mat.clone()));
     commands.spawn((
+        bevy::light::NotShadowCaster,
         Mesh3d(meshes.add(crate::procedural::build_sky_dome())),
         MeshMaterial3d(sky_mat),
         Transform::IDENTITY,
@@ -681,7 +704,7 @@ pub fn setup_world(
         Tonemapping::AcesFitted,
         ColorGrading::default(),
         Bloom {
-            intensity: 0.22,
+            intensity: 0.11,
             low_frequency_boost: 0.58,
             ..Bloom::NATURAL
         },
@@ -709,7 +732,7 @@ pub fn setup_world(
     ));
 }
 
-fn tile_cuboid_uv(sx: f32, sy: f32, sz: f32, tile_m: f32) -> Mesh {
+pub(crate) fn tile_cuboid_uv(sx: f32, sy: f32, sz: f32, tile_m: f32) -> Mesh {
     let mut mesh = Cuboid::new(sx, sy, sz).mesh().build();
     if let (
         Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)),
@@ -1662,6 +1685,7 @@ fn spawn_lowpoly_clouds(
         ] {
             commands.spawn((
                 CloudMesh,
+                bevy::light::NotShadowCaster,
                 Mesh3d(meshes.add(Sphere::new(sc))),
                 MeshMaterial3d(cloud_mat.clone()),
                 Visibility::Visible,
@@ -2275,7 +2299,13 @@ pub fn move_player_angkot_and_camera(
                 session.player_yaw = follow(session.player_yaw, angle(actual), 14., dt);
             }
             player_tf.rotation = Quat::from_rotation_y(session.player_yaw);
-            let y = step_height(player_tf.translation.y, p, dt);
+            let y = if crate::local::stop(session.active_district).paved(p)
+                && ground_height(p.x, p.y) < 0.025
+            {
+                0.027
+            } else {
+                step_height(player_tf.translation.y, p, dt)
+            };
             player_tf.translation = Vec3::new(p.x, y, p.y);
             session.player_pos = p;
             contacts.place(player_id, Body::Person, p, 0.);
@@ -2306,6 +2336,15 @@ pub fn move_player_angkot_and_camera(
         let sway = (time.elapsed_secs() * 0.14).sin() * 0.7;
         cam_tf.translation = Vec3::new(-21.2 + sway, 2.75, -1.2);
         cam_tf.look_at(Vec3::new(-12.6, 1.95, -9.8), Vec3::Y);
+    } else if dbg_cam.starts_with("bonus_") {
+        let place = crate::local::stop(session.active_district);
+        let p = place.center;
+        cam_tf.translation = if place.front < 0. {
+            Vec3::new(p.x + 3.4, 2.05, p.y - 6.30)
+        } else {
+            Vec3::new(p.x - 3.65, 2.37, p.y + place.front * 8.)
+        };
+        cam_tf.look_at(Vec3::new(p.x, 1.69, p.y + place.front), Vec3::Y);
     } else if dbg_cam == "faces" {
         cam_tf.translation = Vec3::new(-12.8, 1.72, -5.8);
         cam_tf.look_at(Vec3::new(-14.6, 1.44, -8.8), Vec3::Y);
@@ -2377,6 +2416,10 @@ fn find_nearest_interact(
 ) -> Option<(Interact, String, Option<Entity>)> {
     if session.driving_angkot || session.driving_ambulans {
         return None;
+    }
+    if session.near_extra() {
+        let task = crate::local::stop(session.active_district).task;
+        return Some((Interact::LocalTask, format!("{task} · +Rp12.000"), None));
     }
     let p = session.player_pos;
     let mut best: Option<(Interact, String, Option<Entity>, f32)> = None;
@@ -2544,8 +2587,7 @@ pub fn update_world_life(
             Entity,
             &mut Transform,
             &mut AmbientTraffic,
-            Option<&DistrictTraffic>,
-            Option<(&mut Visibility, &mut DistrictHidden)>,
+            Option<&DistrictHidden>,
         ),
         Without<SidewalkNpc>,
     >,
@@ -2555,32 +2597,15 @@ pub fn update_world_life(
             &mut CharAnimState,
             &mut Transform,
             &mut SidewalkNpc,
-            Option<&DistrictCrowd>,
-            Option<(&mut Visibility, &mut DistrictHidden)>,
+            Option<&DistrictHidden>,
         ),
         Without<AmbientTraffic>,
-    >,
-    mut extra_crowd_q: Query<
-        (&DistrictCrowd, &mut Visibility, &mut DistrictHidden),
-        (Without<AmbientTraffic>, Without<SidewalkNpc>),
     >,
     mut beacon_q: Query<&mut Transform, BeaconLifeFilter>,
     mut siren_q: Query<(&mut PointLight, &SirenLight)>,
 ) {
     let dt = time.delta_secs().min(0.08);
     let t = time.elapsed_secs();
-    let dprof = session.active_district.profile();
-
-    for (crowd, mut vis, mut hidden) in &mut extra_crowd_q {
-        let show = crowd.min_tier <= dprof.crowd_tier;
-        hidden.0 = !show;
-        *vis = if show {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-    }
-
     // Lampu sirene ambulans merah/biru berkedip!
     let flash = (t * 8.0).sin() > 0.0;
     for (mut pl, sl) in &mut siren_q {
@@ -2618,6 +2643,7 @@ pub fn update_world_life(
     }
     if let Ok(mut btf) = beacon_q.single_mut() {
         if session.phase == GamePhase::Playing
+            && !(session.extra_route && session.near_extra())
             && let Some(pos) = session.current_objective().target_pos
         {
             let by = if session.parking_target.is_some_and(|(p, _)| pos == p) {
@@ -2637,7 +2663,7 @@ pub fn update_world_life(
         session.phase,
         GamePhase::Playing | GamePhase::Opening | GamePhase::Menu
     ) {
-        for (_, mut anim, _, _, _, _) in &mut npcs_q {
+        for (_, mut anim, _, _, _) in &mut npcs_q {
             anim.stride(0.)
         }
         return;
@@ -2648,17 +2674,8 @@ pub fn update_world_life(
     let turning = (session.driving_angkot || session.driving_ambulans)
         && driver.x.abs() > crate::transit::TURN_X - 12.;
     let merge = parked.iter().any(|(m, tf)| crate::parking::merging(m, tf));
-    for (id, mut tf, mut tr, dt_tag, vis_pair) in &mut traffic_q {
-        let active = dt_tag.is_none_or(|d| d.slot < dprof.traffic_limit);
-        if let Some((mut vis, mut hidden)) = vis_pair {
-            hidden.0 = !active;
-            *vis = if active {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            };
-        }
-        if !active {
+    for (id, mut tf, mut tr, hidden) in &mut traffic_q {
+        if hidden.is_some_and(|h| h.0) {
             continue;
         }
         let yaw = -tr.speed.signum() * std::f32::consts::FRAC_PI_2;
@@ -2710,17 +2727,8 @@ pub fn update_world_life(
             tr.velocity = 0.;
         }
     }
-    for (id, mut anim, mut tf, mut n, crowd_tag, vis_pair) in &mut npcs_q {
-        let active = crowd_tag.is_none_or(|c| c.min_tier <= dprof.crowd_tier);
-        if let Some((mut vis, mut hidden)) = vis_pair {
-            hidden.0 = !active;
-            *vis = if active {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            };
-        }
-        if !active {
+    for (id, mut anim, mut tf, mut n, hidden) in &mut npcs_q {
+        if hidden.is_some_and(|h| h.0) {
             anim.stride(0.);
             continue;
         }
@@ -2747,7 +2755,15 @@ pub fn update_world_life(
         } else {
             n.detour.heading(id, p, goal, dt, true, &contacts, boxes)
         };
-        n.velocity = n.velocity.lerp(heading * pace, 1. - (-5.8 * dt).exp());
+        // Anticipate a narrow opening. Slow down through a turn instead of
+        // sliding full speed into an obstacle and changing heading abruptly.
+        let alignment = heading.dot(n.velocity.normalize_or_zero()).clamp(0., 1.);
+        let clearance = contacts.walking_room(id, p, heading, boxes);
+        let speed = pace * (0.62 + 0.38 * alignment) * clearance;
+        let response = if speed < n.velocity.length() { 9. } else { 5.8 };
+        n.velocity = n
+            .velocity
+            .lerp(heading * speed, 1. - (-response * dt).exp());
         let q = contacts.walk(id, p, n.velocity * dt, boxes);
         let dist = q.distance(p);
         if n.pause > 0. {
@@ -2847,6 +2863,7 @@ pub fn update_daylight(
     sky_mat: Option<Res<SkyDomeMat>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut sun_q: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
+    mut fill: Query<&mut DirectionalLight, (With<SkyFill>, Without<SunLight>)>,
     mut cam_q: Query<(&mut DistanceFog, &mut ColorGrading), With<Camera3d>>,
     mut lamps_q: Query<&mut PointLight, With<NightLampLight>>,
     mut clouds_q: Query<&mut Visibility, With<CloudMesh>>,
@@ -2927,6 +2944,9 @@ pub fn update_daylight(
     let wet = (dprof.road_wetness + weather_wet_add).clamp(0.0, 1.0);
     clear.0 = sky;
     ambient.brightness = amb_lux * weather_dim + flash * 900.0;
+    if let Ok(mut light) = fill.single_mut() {
+        light.illuminance = (sun_lux * 0.115) * weather_dim;
+    }
     if let Some(sm) = sky_mat
         && let Some(mut mat) = materials.get_mut(&sm.0)
     {
@@ -2958,7 +2978,8 @@ pub fn update_daylight(
         );
     }
     if let Ok((mut sun, mut tf)) = sun_q.single_mut() {
-        sun.illuminance = sun_lux * weather_dim + flash * 28_000.0;
+        // The sky dome no longer masks the sun. Keep detail in white roofs and skin.
+        sun.illuminance = sun_lux * weather_dim * 0.74 + flash * 28_000.0;
         sun.color = if flash > 0.1 {
             Color::srgb(0.86, 0.92, 1.0)
         } else {

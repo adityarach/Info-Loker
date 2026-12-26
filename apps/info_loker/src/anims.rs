@@ -39,6 +39,22 @@ impl AnimClip {
         AnimClip::Ride,
     ];
 
+    // Duration and phase of the leading left thigh, measured on both UAL rigs.
+    fn cycle(self) -> Option<(f32, f32)> {
+        match self {
+            Self::Walk => Some((33. / 24., 0.845)),
+            Self::Jog => Some((23. / 24., 0.775)),
+            Self::Sprint => Some((17. / 24., 0.706)),
+            _ => None,
+        }
+    }
+
+    fn match_stride(self, next: Self, seconds: f32) -> Option<f32> {
+        let (period, offset) = self.cycle()?;
+        let (next_period, next_offset) = next.cycle()?;
+        Some((seconds / period - offset + next_offset).rem_euclid(1.) * next_period)
+    }
+
     pub fn index(self) -> usize {
         self as usize
     }
@@ -214,9 +230,16 @@ pub fn link_char_anim_players(
             continue;
         };
         let mut transitions = AnimationTransitions::new();
-        transitions
-            .play(&mut player, set.nodes[initial.index()], Duration::ZERO)
-            .repeat();
+        let active = transitions.play(&mut player, set.nodes[initial.index()], Duration::ZERO);
+        active.repeat();
+        // Spread nearby pedestrians across the gait so a crowd never marches in unison.
+        let seed = ((rig_root.to_bits() as u32).wrapping_mul(2654435761) >> 16) as f32 / 65536.;
+        if matches!(
+            initial,
+            AnimClip::Idle | AnimClip::IdleTalk | AnimClip::Walk | AnimClip::Wave
+        ) {
+            active.set_seek_time(seed * initial.cycle().map_or(2., |c| c.0));
+        }
         commands.entity(entity).insert((
             AnimationGraphHandle(set.graph.clone()),
             transitions,
@@ -280,19 +303,45 @@ pub fn update_char_animations(
             }
             continue;
         }
+        let seek = st.current.and_then(|before| {
+            let current = player.animation(set.nodes[before.index()])?;
+            before.match_stride(st.desired, current.seek_time())
+        });
         let seated = |clip| matches!(clip, AnimClip::Ride | AnimClip::Drive | AnimClip::Sit);
         let blend =
             Duration::from_millis(if seated(st.desired) || st.current.is_some_and(seated) {
                 440
+            } else if seek.is_some() {
+                155
             } else if st.loop_clip {
-                245
+                210
             } else {
                 140
             });
         let active = transitions.play(&mut player, node, blend);
+        if let Some(t) = seek {
+            active.set_seek_time(t);
+        }
         if st.loop_clip {
             active.repeat().set_speed(st.pace);
         }
         st.current = Some(st.desired);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AnimClip::*;
+    #[test]
+    fn stride_matches_left_leg_across_speed_changes() {
+        for prev in [Walk, Jog, Sprint] {
+            for next in [Walk, Jog, Sprint] {
+                let (p, phase) = prev.cycle().unwrap();
+                let (q, other) = next.cycle().unwrap();
+                let t = prev.match_stride(next, p * (phase + 2.)).unwrap();
+                assert!((t - q * other).abs() < 0.0001);
+                assert!(Idle.match_stride(next, t).is_none());
+            }
+        }
     }
 }

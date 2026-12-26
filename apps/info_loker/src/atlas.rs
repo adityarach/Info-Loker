@@ -43,9 +43,10 @@ impl Atlas {
 }
 
 pub fn basemap(id: crate::state::DistrictId) -> Image {
+    let place = crate::local::stop(id);
     let mut map = Atlas([38, 66, 62, 255].repeat(SIZE * SIZE));
     for (extra, ink) in [(0.45, [93, 123, 111]), (0., [62, 86, 84])] {
-        for &[x, z, xx, zz, r] in lanes() {
+        for &[x, z, xx, zz, r] in lanes().chain(place.links) {
             map.street(Vec2::new(x, z), Vec2::new(xx, zz), r + extra, ink);
         }
     }
@@ -99,7 +100,9 @@ pub fn basemap(id: crate::state::DistrictId) -> Image {
         if size.min_element() < 1.5 || b.max_y < 2.8 {
             continue;
         }
-        let ink = if p.distance(KOS_POS) < 1. {
+        let ink = if p.distance(place.center) < 0.2 {
+            [77, 184, 231]
+        } else if p.distance(KOS_POS) < 1. {
             [64, 196, 144]
         } else if p.distance(KLINIK_POS) < 1. {
             [221, 87, 85]

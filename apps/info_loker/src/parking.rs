@@ -469,7 +469,11 @@ pub fn update(
     mut contacts: ResMut<Contacts>,
     world: Res<WorldColliders>,
     traffic: Query<
-        (&Transform, &crate::world_view::AmbientTraffic),
+        (
+            &Transform,
+            &crate::world_view::AmbientTraffic,
+            Option<&crate::world_view::DistrictHidden>,
+        ),
         (Without<ParkableMotor>, Without<Customer>),
     >,
     mut motors: Query<(Entity, &mut Transform, &mut ParkableMotor, &mut Visibility)>,
@@ -492,12 +496,11 @@ pub fn update(
     let mut merging = motors
         .iter()
         .find_map(|(id, tf, m, _)| merging(m, tf).then_some(id));
-    let turning = traffic
-        .iter()
-        .any(|(tf, tr)| tr.speed < 0. && (-1.0..YIELD_X).contains(&tf.translation.x))
-        || motors.iter().any(|(_, _, m, _)| {
-            m.state == ParkState::Arriving && m.trip.distance > m.target_pos.x + R - YIELD_X
-        });
+    let turning = traffic.iter().any(|(tf, tr, hidden)| {
+        !hidden.is_some_and(|h| h.0) && tr.speed < 0. && (-1.0..YIELD_X).contains(&tf.translation.x)
+    }) || motors.iter().any(|(_, _, m, _)| {
+        m.state == ParkState::Arriving && m.trip.distance > m.target_pos.x + R - YIELD_X
+    });
     for (id, mut tf, mut m, mut visibility) in &mut motors {
         m.speech_timer = (m.speech_timer - dt).max(0.);
         if m.state == ParkState::Leaving && m.trip.distance == 0. && merging.is_none() && !turning {

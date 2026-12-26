@@ -181,6 +181,18 @@ impl Contacts {
         p
     }
 
+    pub fn walking_room(&self, id: Entity, p: Vec2, heading: Vec2, boxes: &[ColliderBox]) -> f32 {
+        if heading == Vec2::ZERO {
+            return 0.;
+        }
+        for (distance, ratio) in [(0.24, 0.33), (0.52, 0.65), (0.85, 0.86)] {
+            if !self.clear(id, Body::Person, p + heading * distance, 0., boxes) {
+                return ratio;
+            }
+        }
+        1.
+    }
+
     pub fn walk(&self, id: Entity, mut p: Vec2, delta: Vec2, boxes: &[ColliderBox]) -> Vec2 {
         let steps = (delta.length() / 0.13).ceil().max(1.) as u32;
         for _ in 0..steps {

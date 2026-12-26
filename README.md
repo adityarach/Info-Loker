@@ -2,7 +2,9 @@
 
 > *Game simulasi karier 3rd-person bernuansa Indonesia: dari tukang parkir sampai bos tambang... atau bangkrut, terlilit pinjol, kena tipu "loker abal-abal".*
 
-**Vertical Slice v0.23** · 26 Desember 2026 · Windows
+**Vertical Slice v0.24** · 26 Desember 2026 · Windows
+
+[Karakter](screenshots/12_faces.png) · [Pasar](screenshots/29_bonus_pasar.png) · [Simpang](screenshots/30_bonus_simpang.png) · [Gang](screenshots/31_bonus_gang.png) · [Arteri](screenshots/32_bonus_arteri.png)
 
 Peta dan minimap mengikuti geometri distrik. Rute angkot dan ambulans memakai lajur kiri dengan dua titik putar balik. [Lihat contoh rute halte seberang](screenshots/28_map_angkot.png).
 
@@ -27,6 +29,19 @@ Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_lo
 [Panduan](screenshots/17_panduan.png) · [Rute](screenshots/11_map.png) · [Akhir shift](screenshots/18_pulang.png)
 
 Bila ingin pindah pekerjaan, buka papan loker dengan `E`. Pilih brosur, hubungi perekrut dengan `C`, periksa lokasi dengan `I`, laporkan penipuan dengan `Q`, atau lamar dengan Enter.
+
+### Setelah shift utama
+
+Kamu boleh langsung pulang. Untuk menambah penghasilan, turun dari kendaraan dan tekan `T` sebelum pukul 23.45. Ikuti panah ke lokasi berwarna biru di peta. Tekan `E` di dekat petugas untuk menyelesaikan bantuan. Waktu maju 15 menit dan saldo bertambah Rp12.000. Tekan `T` lagi untuk mengarahkan rute ke kos kapan saja.
+
+| Distrik | Lokasi | Bantuan |
+|---|---|---|
+| Pasar Mangga Muda | Lapak Buah di timur Kopdus | Susun peti buah |
+| Simpang Kemakmuran | Loket Bus di belakang ruko barat daya | Rekap tiket bus |
+| Gang Sempit Harapan | Pos Ronda di gang utara kos | Catat jadwal ronda |
+| Arteri Medika Jaya | Apotek Jaga di utara pangkalan | Hitung stok perban |
+
+Pembayaran berlaku satu kali per hari di seluruh distrik, termasuk ketika berpindah distrik atau memuat simpanan. Satu kota ini memakai koridor utama yang sama. Bangunan tambahan, gang, dan tugas masing-masing distrik mengikuti kebutuhan permainan.
 
 ### Pekerjaan dan kegiatan
 
@@ -87,7 +102,7 @@ cargo test --locked --manifest-path apps/info_loker/Cargo.toml
 cargo run --locked --release -p balance-sim
 ```
 
-Untuk uji render, set `INFO_LOKER_DEBUG` ke `menu`, `playing`, `board_chat`, `parkir`, `parkir_angry`, `parkir_malam`, `kedatangan`, `pelanggan`, `pintu`, `angkot`, `map_angkot`, `angkot_turn`, `ambulans`, `phone_broke`, `phone_sultan`, `pause`, `map`, `help`, `pulang`, `jakarta` atau `faces` dan `INFO_LOKER_CAPTURE` ke lokasi PNG sebelum membuka game. Set `INFO_LOKER_SHOW_FPS=1` bila ingin menampilkan angka FPS di HUD. Game menyimpan satu frame lalu keluar. Mode debug tidak menulis save atau Buku Nasib. Hapus kedua variabel dari sesi terminal untuk bermain normal.
+Untuk uji render, set `INFO_LOKER_DEBUG` ke `bonus_pasar`, `bonus_simpang`, `bonus_gang`, `bonus_arteri`, `menu`, `playing`, `board_chat`, `parkir`, `parkir_angry`, `parkir_malam`, `kedatangan`, `pelanggan`, `pintu`, `angkot`, `map_angkot`, `angkot_turn`, `ambulans`, `phone_broke`, `phone_sultan`, `pause`, `map`, `help`, `pulang`, `jakarta` atau `faces` dan `INFO_LOKER_CAPTURE` ke lokasi PNG sebelum membuka game. Set `INFO_LOKER_SHOW_FPS=1` bila ingin menampilkan angka FPS di HUD. Game menyimpan satu frame lalu keluar. Mode debug tidak menulis save atau Buku Nasib. Hapus kedua variabel dari sesi terminal untuk bermain normal.
 
 ## Daftar Dokumen
 

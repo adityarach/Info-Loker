@@ -329,6 +329,11 @@ pub fn spawn_instanced_foliage(
         }) {
             continue;
         }
+        let p=Vec2::new(x,z);
+        if crate::district::ground_height(x,z)>0. || crate::state::ALL_DISTRICTS.iter().any(|&id| {
+            let place=crate::local::stop(id);
+            place.paved(p) || (p-place.center).abs().cmplt(Vec2::new(3.3,2.45)).all()
+        }) {continue;}
         let y = terrain_height(x, z);
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let sc = 0.72 + ((seed >> 16) as f32 / 65535.0) * 0.85;

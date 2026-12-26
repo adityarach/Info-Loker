@@ -15,7 +15,7 @@ from scipy.spatial.transform import Rotation
 from ground_cast import OUT, types
 
 
-def complexion(rgb, female, mature):
+def complexion(rgb, female, mature, variant=0):
     # Coordinates in mm on the front of the bind mesh. Keep the edge at
     # exactly the body's skin colour so the neck remains seamless.
     y, x = np.mgrid[1820:1540:512j, -140:140:512j]
@@ -35,17 +35,38 @@ def complexion(rgb, female, mature):
     blend(.20*oval(36,1686,27,17), [.10,.033,.018])
     blend(.08*oval(0,1725,48,24), [.96,.67,.45])
     # Lash lines follow the upper and lower lids. Cut the iris at the lids.
+    if variant:
+        # Cast shadows at the temples and along the nose. Soft gradients
+        # retain the skin tone through the transition to the unpainted neck.
+        blend(.21*oval(73,1667,16,62), [.11,.038,.021])
+        blend(.22*oval(23,1584,29,12), [.12,.04,.02])
+        blend(.16*oval(14,1660,6,19), [.09,.035,.014])
+        blend(.15*oval(5,1638,13,4), [.12,.026,.014])
+        blend(.16*oval(38,1669,18,4), [.83,.46,.23])
+        blend(.25*oval(34,1696,24,7), [.105,.037,.017])
+        blend(.13*oval(39,1677,20,6), [.15,.036,.012])
+        if mature:
+            blend(.26*oval(17,1590,29,19), [.08,.047,.036])
     t = (u-36)/(17 if female else 16)
     axis = 1686 + (1.9 if female else .75)*t
     upper = axis + (7.3 if female else 6.1)*(1-t*t)
     lower = axis - 4.6*(1-t*t)
     eye = np.clip(np.minimum(upper-y, y-lower)+.5,0,1)
-    blend(eye, [.64,.57,.48])
+    if variant:
+        blend(eye, [.49,.43,.37])
+        blend(eye*oval(36,1684,15,4), [.87,.83,.73])
+    else:
+        blend(eye, [.64,.57,.48])
     r = np.hypot(u-35, y-1687)
     blend(eye*np.clip(7.6-r,0,1), [.017,.008,.005])
     blend(eye*np.clip(6.3-r,0,1), [.099,.038,.011])
     blend(eye*np.clip(4.1-r,0,1), [.006,.004,.003])
     blend(eye*np.exp(-((x-np.sign(x)*35+2)**2+(y-1689)**2)/2.3), [1.,.97,.93])
+    if variant:
+        blend(eye*np.clip(6.9-r,0,1)*.75, [.032,.014,.008])
+        blend(eye*np.clip(4.4-r,0,1), [.004,.002,.001])
+        blend(eye*oval(34,1689,.96,.96)*.87, [1.,1.,.96])
+        blend(eye*oval(38,1684,1.3,1.1), [.11,.044,.016])
     blend(stroke(upper+4, .66)*.43*(abs(t)<.97), [.115,.04,.024])
     blend(stroke(lower,.57)*.55*(abs(t)<1.), [.10,.037,.017])
     blend(stroke(upper,1.2 if female else 1.)*(abs(t)<1.045), [.016,.006,.004])
@@ -69,6 +90,13 @@ def complexion(rgb, female, mature):
     if mature:
         blend(.21*oval(36,1673,16,1.7),[.08,.03,.012])
         blend(.18*oval(27,1629,4,13),[.08,.03,.012])
+    if variant:
+        grain = np.random.default_rng(variant).normal(0,1,x.shape)
+        color *= (1+grain*.028*oval(0,1660,66,90))[:,:,None]
+        if mature:
+            blend(.14*(grain>1.35)*oval(20,1591,35,19), [.046,.021,.015])
+        hair = np.sin(u*3.9 + (y-arch)*(.7+b)*1.6)
+        blend(.33*stroke(arch,height+1)*np.maximum(0,hair)*(abs(b)<1), [.043,.014,.007])
     srgb=np.where(color<=.0031308,color*12.92,1.055*color**(1/2.4)-.055)
     data=BytesIO()
     Image.fromarray(np.uint8(np.clip(srgb*255+.5,0,255))).save(data,format="PNG")

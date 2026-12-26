@@ -916,9 +916,18 @@ pub fn handle_game_input(
                     format!("Progres disimpan di slot {}.", session.save_slot + 1)
                 };
                 session.persist_save();
+            } else if keys.just_pressed(KeyCode::KeyT) {
+                session.toggle_extra();
+                sfx.0.push(SfxKind::Click);
             } else if keys.just_pressed(KeyCode::KeyE) {
                 if let Ok((nearby, mut anim)) = player_q.single_mut() {
                     match nearby.0.clone() {
+                        Some((Interact::LocalTask, _, _)) => {
+                            if session.finish_extra() {
+                                anim.play_one_shot(AnimClip::Interact, 1.2);
+                                sfx.0.push(SfxKind::Cash);
+                            }
+                        }
                         Some((Interact::Board, _, _)) => {
                             anim.play_one_shot(AnimClip::Interact, 1.1);
                             session.open_board();
@@ -3226,7 +3235,7 @@ fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts, session: &G
                     (
                         C_HOME,
                         "4. Pulang & Gajian",
-                        "Kembali ke Kos Putra [E] untuk tidur. Upah cair sesuai kerja nyata, dikurangi setoran & biaya hidup.",
+                        "Pulang ke Kos Putra [E] untuk gajian. Sebelum pulang, tekan [T] jika ingin kerja tambahan selama 15 menit untuk Rp12.000.",
                     ),
                 ] {
                     left.spawn((
@@ -3750,6 +3759,7 @@ fn build_big_map_card(
                 ));
                 for (lbl, col) in [
                     ("Kamu dan arah hadap", Color::WHITE),
+                    ("Kerja tambahan setelah shift", C_BLUE),
                     ("Rute dan tujuan shift", C_GOLD),
                     ("Kos Putra (Tidur & Gajian)", C_HOME),
                     ("Papan Info Loker", Color::srgb(0.94, 0.74, 0.18)),
@@ -4499,7 +4509,7 @@ fn build_credits_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             TextColor(C_GOLD),
         ));
         c.spawn((
-            Text::new("INFO LOKER v0.23\nEngine: Rust + Bevy 0.20.1 (Vulkan)\n\nAset Karakter, Animasi & Rambu:\nQuaternius (modular_men, modular_women, UAL1, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nBangunan, kendaraan, pengendara, vegetasi dan properti:\nSculta (wrong-nebula/sculta) + Blender 5 (bpy)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nTapak bangunan dan ruas jalan di sekitar distrik:\n© OpenStreetMap contributors (ODbL 1.0)\nhttps://www.openstreetmap.org/copyright\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh 100% fiktif."),
+            Text::new("INFO LOKER v0.24\nEngine: Rust + Bevy 0.20.1 (Vulkan)\n\nAset Karakter, Animasi & Rambu:\nQuaternius (modular_men, modular_women, UAL1, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nBangunan, kendaraan, pengendara, vegetasi dan properti:\nSculta (wrong-nebula/sculta) + Blender 5 (bpy)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nTapak bangunan dan ruas jalan di sekitar distrik:\n© OpenStreetMap contributors (ODbL 1.0)\nhttps://www.openstreetmap.org/copyright\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh 100% fiktif."),
             tf(&fonts.body, 12.0),
             TextColor(C_TEXT),
         ));
@@ -4631,6 +4641,13 @@ fn map_labels(map: &mut ChildSpawnerCommands, game: &GameSession, fonts: &UiFont
         PARKING_DUTY_POS + Vec2::new(4., 9.),
         46.,
         Color::WHITE,
+    );
+    let local = crate::local::stop(game.active_district);
+    label(
+        local.label,
+        local.center - Vec2::Y * local.front * 5.5,
+        53.,
+        C_BLUE,
     );
     if game.is_angkot_job() || game.run.job_id == "supir_ambulans" {
         for sign in [-1., 1.] {

@@ -6,6 +6,7 @@ Game membaca GLB dari `apps/info_loker/assets/models/kota/` serta papan loker da
 
 ```powershell
 python tools/art/build_district.py --only mobil_city_silver mobil_city_burgundy kopdus pot helm gerobak_bakso gerobak_gorengan merah_putih
+python tools/art/build_district.py --only lapak_buah loket_bus pos_ronda apotek_jaga
 python tools/art/shopfronts.py
 ```
 
@@ -19,6 +20,7 @@ Saat mengubah rangka kendaraan, sesuaikan posisi lensa dan knalpot di `effects.r
 python tools/art/ground_cast.py
 python tools/art/ground_cast.py --finish
 python tools/art/street_cast.py
+python tools/art/tailor.py
 python tools/art/ground_cast.py --verify
 ```
 
@@ -28,7 +30,9 @@ Perintah kedua memproses model lokal yang sudah diekspor ke `models/kota/`. Peri
 
 Perintah ketiga memakai Pillow, NumPy dan SciPy untuk menghaluskan rahang dan pipi, menggambar fitur wajah pada tekstur kulit, mengatur arah pandang, serta menambahkan pose motor `Ride` di indeks 10. Sumber tahap ini adalah delapan GLB lokal hasil `--finish` sebelum penambahan `Ride`. Untuk menyetel ulang, gunakan `--source` dengan direktori salinan GLB tahap tersebut (tersedia pada commit `5241662`, direktori `apps/info_loker/assets/models/kota/`). GLB dengan penanda `street_cast` dilewati.
 
-Perintah keempat mengukur ulang delapan GLB tanpa menulis aset. Toleransi kontak pada sampel animasi datar sebesar 1 mm, atau 3 mm untuk posisi duduk. Pengukuran ini tidak mencakup transisi antarklip, permukaan bertingkat atau gerakan kamera.
+Tahap keempat menyatukan titik sudut kulit kepala, membentuk hidung, pipi, dan rahang, serta membuat koordinat tekstur pakaian pada pose awal. Masukan yang telah ditandai `tailored` dilewati. Untuk menghasilkan ulang model v0.24, gunakan `python tools/art/tailor.py --source DIREKTORI` dengan delapan berkas `*_anim.glb` dari `apps/info_loker/assets/models/kota/` pada commit `ce22d62`. Hasilnya ditulis ke direktori model game. Urutan klip dan bobot tulang tangan serta telapak kaki dipertahankan.
+
+Perintah terakhir mengukur ulang delapan GLB tanpa menulis aset. Toleransi kontak pada sampel animasi datar sebesar 1 mm, atau 3 mm untuk posisi duduk. Pengukuran ini tidak mencakup transisi antarklip, permukaan bertingkat atau gerakan kamera.
 
 ## Peta
 

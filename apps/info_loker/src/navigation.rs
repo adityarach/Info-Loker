@@ -30,6 +30,7 @@ pub struct Route {
     costs: Vec<i32>,
     next: Vec<usize>,
     key: Option<usize>,
+    paved: Vec<bool>,
     pub path: Vec<Vec2>,
 }
 
@@ -44,6 +45,18 @@ impl Route {
         self.costs = vec![i32::MAX; COUNT];
         self.next = (0..COUNT).collect();
     }
+    fn bake_district(&mut self, boxes: &[ColliderBox], district: crate::state::DistrictId) {
+        self.key = None;
+        self.bake(boxes);
+        let stop = crate::local::stop(district);
+        self.paved = (0..COUNT)
+            .map(|i| {
+                let p = point(i);
+                stop.paved(p) || ground_height(p.x, p.y) > 0.
+            })
+            .collect();
+    }
+
     fn refresh(&mut self, from: Vec2, to: Vec2, driving: bool) {
         if driving {
             crate::transit::route(&mut self.path, from, to);
@@ -71,8 +84,8 @@ impl Route {
                 let zebra = (p.max_element() - 6.5).abs() <= 1.;
                 let weight = if across <= 5. && !zebra {
                     8
-                } else if across > 7.5 {
-                    2
+                } else if across > 7.5 && !self.paved.get(i).copied().unwrap_or(false) {
+                    3
                 } else {
                     1
                 };
@@ -128,12 +141,18 @@ pub fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let gold = materials.add(StandardMaterial {
-        base_color: Color::srgba(1., 0.78, 0.08, 0.84),
+        base_color: Color::srgba(1., 0.78, 0.08, 0.98),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
         ..default()
     });
     let bar = meshes.add(Cuboid::new(0.40, 0.014, 0.115));
+    let edge = meshes.add(Cuboid::new(0.455, 0.010, 0.176));
+    let outline = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.18, 0.12, 0.035),
+        unlit: true,
+        ..default()
+    });
     // A bumper-length outline shows where to brake without obscuring lane markings.
     let long = meshes.add(Cuboid::new(6., 0.012, 0.115));
     let short = meshes.add(Cuboid::new(0.115, 0.012, 2.3));
@@ -156,6 +175,13 @@ pub fn setup(
             .spawn((Waypoint(i), Transform::default(), Visibility::Hidden))
             .with_children(|parent| {
                 for side in [-1., 1.] {
+                    parent.spawn((
+                        Mesh3d(edge.clone()),
+                        MeshMaterial3d(outline.clone()),
+                        bevy::light::NotShadowCaster,
+                        Transform::from_xyz(side * 0.148, -0.008, 0.)
+                            .with_rotation(Quat::from_rotation_y(-side * 0.59)),
+                    ));
                     parent.spawn((
                         Mesh3d(bar.clone()),
                         MeshMaterial3d(gold.clone()),
@@ -188,8 +214,7 @@ pub fn update(
         return;
     }
     if route.open.is_empty() || world.is_changed() {
-        route.key = None;
-        route.bake(&world.boxes);
+        route.bake_district(&world.boxes, session.active_district);
     }
     let target = session
         .current_objective()
@@ -214,7 +239,11 @@ pub fn update(
         let p = path[k];
         let d = path[k + 1] - path[k - 1];
         *vis = Visibility::Inherited;
-        tf.translation = Vec3::new(p.x, ground_height(p.x, p.y) + 0.041, p.y);
+        let mut h = ground_height(p.x, p.y);
+        if crate::local::stop(session.active_district).paved(p) {
+            h = h.max(0.03);
+        }
+        tf.translation = Vec3::new(p.x, h + 0.041, p.y);
         tf.rotation = Quat::from_rotation_y(crate::motion::angle(d));
         tf.scale = Vec3::splat(if driving { 1.75 } else { 1. });
     }
@@ -224,6 +253,39 @@ pub fn update(
 mod tests {
     use super::*;
     use crate::district::*;
+    #[test]
+    fn district_detours_reach_the_counter_and_return_home() {
+        use crate::motion::{Body, Contacts};
+        let walker = Entity::from_bits(9);
+        let contacts = Contacts::default();
+        let mut route = Route::default();
+        for id in crate::state::ALL_DISTRICTS {
+            let boxes = crate::district_theme::district_boxes(id);
+            route.bake_district(&boxes, id);
+            let stop = crate::local::stop(id);
+            let target = stop.counter();
+            assert!(stop.paved(target));
+            assert!(contacts.clear(walker, Body::Person, target, 0., &boxes));
+            assert!(!contacts.clear(walker, Body::Person, stop.center, 0., &boxes));
+            for (start, end) in [(PARKING_DUTY_POS, target), (target, HOME_INTERACT_POS)] {
+                route.refresh(start, end, false);
+                assert!(
+                    route.path.iter().filter(|p| stop.paved(**p)).count() >= 3,
+                    "{id:?}"
+                );
+                for pair in route.path.windows(2) {
+                    assert!(pair[0].distance(pair[1]) < 2., "{id:?} gap {pair:?}");
+                    for i in 0..=8 {
+                        let p = pair[0].lerp(pair[1], i as f32 / 8.);
+                        assert!(
+                            contacts.clear(walker, Body::Person, p, 0., &boxes),
+                            "{id:?} blocked at {p:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn shift_walk_both_ways_uses_crossings() {
         let mut route = Route::default();

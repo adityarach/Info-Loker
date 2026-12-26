@@ -424,6 +424,7 @@ pub enum Interact {
     RefuelStation,
     KlinikCheckIn,
     TambangShift,
+    LocalTask,
 }
 
 #[derive(Resource)]
@@ -485,6 +486,8 @@ pub struct GameSession {
     pub amb_calls_done: u32,
     pub wrong_way: bool,
     pub tambang_shifts_today: u32,
+    pub extra_route: bool,
+    pub extra_paid: bool,
     // Investigasi papan loker & HP
     pub chatted_ids: Vec<u64>,
     pub checked_addr_ids: Vec<u64>,
@@ -581,6 +584,8 @@ impl GameSession {
             amb_calls_done: 0,
             wrong_way: false,
             tambang_shifts_today: 0,
+            extra_route: false,
+            extra_paid: false,
             chatted_ids: Vec::new(),
             checked_addr_ids: Vec::new(),
             board_chat_reply: String::new(),
@@ -689,6 +694,7 @@ impl GameSession {
         }
         let prof = district.profile();
         self.active_district = district;
+        self.extra_route = false;
         if self.debug_mode {
             self.clock_h = prof.default_clock_h;
         }
@@ -898,6 +904,24 @@ impl GameSession {
                 self.toast = "Warga Kota Gemah Ripah (peci, hijab, helm, wajah berbeda).".into();
                 self.phase = GamePhase::Playing;
             }
+            "bonus_pasar" | "bonus_gang" | "bonus_simpang" | "bonus_arteri" => {
+                self.active_district = match mode.as_str() {
+                    "bonus_gang" => DistrictId::GangSempitHarapan,
+                    "bonus_simpang" => DistrictId::SimpangKemakmuran,
+                    "bonus_arteri" => DistrictId::ArteriMedikaJaya,
+                    _ => DistrictId::PasarManggaMuda,
+                };
+                self.parked_today = 3;
+                self.shift_cash_earned = 9000;
+                self.extra_route = true;
+                let place = crate::local::stop(self.active_district);
+                self.player_pos = place.counter() + Vec2::new(0.78, place.front * 0.82);
+                self.player_yaw = crate::motion::angle(place.vendor() - self.player_pos);
+                self.clock_h = if mode == "bonus_arteri" { 19.9 } else { 11.3 };
+                self.toast =
+                    "Pilihan setelah shift · Bantu warga sekitar atau langsung pulang.".into();
+                self.phase = GamePhase::Playing;
+            }
             "pulang" => {
                 self.parked_today = 3;
                 self.shift_cash_earned = 9000;
@@ -1004,6 +1028,9 @@ impl GameSession {
                 target_pos: Some(goal),
             };
         }
+        if let Some(objective) = self.extra_objective() {
+            return objective;
+        }
         if self.is_parking_job() && !done {
             let (target, car) = self.parking_target.unwrap_or((PARKING_DUTY_POS, false));
             let near = self.player_pos.distance(target) <= 5.;
@@ -1071,9 +1098,14 @@ impl GameSession {
                 ),
                 hint: if done {
                     format!(
-                        "Tunai Rp{} · Setoran Rp{}\n[E] di kos untuk tidur dan gajian.",
+                        "Tunai Rp{} · Setoran Rp{}\n[E] Gajian di kos{}",
                         fmt_rp(self.shift_cash_earned),
-                        fmt_rp(self.setoran())
+                        fmt_rp(self.setoran()),
+                        if self.can_do_extra() {
+                            " · [T] Kerja +Rp12.000"
+                        } else {
+                            ""
+                        }
                     )
                 } else {
                     "Pulang ke kos. Tekan [E] untuk beristirahat.".into()
@@ -1497,6 +1529,8 @@ impl GameSession {
                         self.driving_ambulans &= self.run.job_id == "supir_ambulans";
                         self.amb_siren &= self.driving_ambulans;
                         self.tambang_shifts_today = p.tambang_shifts_today;
+                        self.extra_paid = p.extra_paid;
+                        self.extra_route = p.extra_route && !p.extra_paid;
                     } else if self.worked_today {
                         // Save v0.16 belum menyimpan jumlah panggilan atau inspeksi.
                         if self.run.job_id == "supir_ambulans" {
@@ -1678,6 +1712,7 @@ impl GameSession {
                 self.amb_has_patient = false;
                 self.amb_patient_phase = 0;
                 self.tambang_shifts_today = 0;
+                self.extra_route = false;
                 self.wrong_way = false;
                 self.reset_parking = true;
                 format!(
@@ -1963,6 +1998,8 @@ impl GameSession {
         self.angkot_stops_today = 0;
         self.amb_calls_done = 0;
         self.tambang_shifts_today = 0;
+        self.extra_paid = false;
+        self.extra_route = false;
         self.shift_cash_earned = 0;
         self.board_refreshes_left = 2;
         self.driving_angkot = false;
@@ -2118,6 +2155,8 @@ impl GameSession {
                 amb_call_pos: self.amb_call_pos.to_array(),
                 amb_calls_done: self.amb_calls_done,
                 tambang_shifts_today: self.tambang_shifts_today,
+                extra_route: self.extra_route,
+                extra_paid: self.extra_paid,
             }),
         };
         self.save_failed = false;
@@ -3011,6 +3050,109 @@ mod tests {
                 game.toast
             );
         }
+    }
+
+    #[test]
+    fn opposite_pedestrians_pass_the_gantry_in_every_district() {
+        use crate::anims::{AnimClip, CharAnimState};
+        use crate::motion::{Body, Contacts, collect_contacts};
+        use crate::world_view::*;
+        for district in ALL_DISTRICTS {
+            let mut game = session();
+            game.phase = GamePhase::Playing;
+            game.active_district = district;
+            game.player_pos = PLAYER_SPAWN_POS;
+            let mut app = App::new();
+            let mut time = Time::<()>::default();
+            time.advance_by(std::time::Duration::from_secs_f32(0.04));
+            app.insert_resource(game)
+                .insert_resource(time)
+                .init_resource::<Contacts>()
+                .init_resource::<WorldColliders>()
+                .add_systems(
+                    Update,
+                    (
+                        crate::district_theme::sync_district_themes,
+                        collect_contacts,
+                        update_world_life,
+                    )
+                        .chain(),
+                );
+            app.world_mut().spawn(Player);
+            let walkers = [(32., 6.1, 1.), (46., 7., -1.)].map(|(x, z, dir)| {
+                app.world_mut()
+                    .spawn((
+                        Body::Person,
+                        Transform::from_xyz(x, 0.12, z),
+                        CharAnimState::new("man_worker", AnimClip::Walk),
+                        SidewalkNpc {
+                            detour: default(),
+                            z_walk: z,
+                            velocity: Vec2::X * dir * 1.4,
+                            blocked_time: 0.,
+                            stroll_timer: 30.,
+                            pause: 0.,
+                            speed: 1.4,
+                            dir,
+                            min_x: -50.,
+                            max_x: 50.,
+                        },
+                    ))
+                    .id()
+            });
+            for _ in 0..350 {
+                app.update();
+                let world = app.world();
+                for id in walkers {
+                    let p = world.get::<Transform>(id).unwrap().translation.xz();
+                    assert!(
+                        world.resource::<Contacts>().clear(
+                            id,
+                            Body::Person,
+                            p,
+                            0.,
+                            &world.resource::<WorldColliders>().boxes
+                        ),
+                        "{district:?} overlap at {p:?}"
+                    );
+                }
+            }
+            for (id, dir) in walkers.into_iter().zip([1., -1.]) {
+                let x = app.world().get::<Transform>(id).unwrap().translation.x;
+                assert!((x - 39.) * dir > 3., "{district:?} stuck at {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn extra_work_is_optional_persistent_and_once_per_day() {
+        let mut game = session();
+        game.run.job_id = "tukang_parkir".into();
+        game.toggle_extra();
+        assert!(!game.extra_route);
+        game.parked_today = 3;
+        game.toggle_extra();
+        assert!(!game.finish_extra());
+        game.continue_saved_run();
+        assert!(game.extra_route);
+        let target = crate::local::stop(game.active_district).counter();
+        assert_eq!(game.current_objective().target_pos, Some(target));
+        game.player_pos = target;
+        let before = (game.clock_h, game.run.uang);
+        assert!(game.finish_extra());
+        assert_eq!(game.clock_h, before.0 + 0.25);
+        game.continue_saved_run();
+        assert_eq!(game.run.uang, before.1 + 12_000);
+        assert_eq!(game.current_objective().target_pos, Some(HOME_INTERACT_POS));
+        assert!(!game.finish_extra());
+        game.travel_to_district(DistrictId::ArteriMedikaJaya, true);
+        game.player_pos = crate::local::stop(game.active_district).counter();
+        assert!(!game.finish_extra());
+        game.try_sleep();
+        assert!(!game.extra_paid && !game.extra_route);
+        game.parked_today = 3;
+        game.clock_h = 23.75;
+        assert!(!game.can_do_extra());
     }
 
     #[test]

@@ -202,6 +202,12 @@ pub fn build_district_colliders() -> Vec<ColliderBox> {
         ColliderBox::from_center(9.2, 6.2, 0.15, 0.15, 2.5),
         ColliderBox::from_center(-11.0, -8.98, 1.20, 0.4, 0.81),
     ];
+    for x in [-48.,-24.,0.,24.,48.] {
+        boxes.push(ColliderBox::from_center(x,46.,1.1,1.1,8.8));
+    }
+    for z in [-6.8,6.8] {
+        boxes.push(ColliderBox::from_center(39.,z,0.18,0.18,7.6));
+    }
     for &(x, z, _) in CARTS {
         boxes.push(ColliderBox::from_center(x, z, 0.94, 0.5, 2.28));
     }
