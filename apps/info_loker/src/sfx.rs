@@ -13,6 +13,15 @@ use std::sync::Arc;
 #[derive(Component)]
 pub struct BgmTrack;
 
+#[derive(Component)]
+pub struct RoadAmbTrack;
+
+#[derive(Component)]
+pub struct WindAmbTrack;
+
+#[derive(Component)]
+pub struct RainAmbTrack;
+
 #[derive(Clone, Copy, Debug)]
 pub enum SfxKind {
     Click,
@@ -26,6 +35,7 @@ pub enum SfxKind {
     Ignition,
     Beep,
     Horn,
+    Thunder,
 }
 
 #[derive(Resource)]
@@ -41,6 +51,7 @@ pub struct SfxBank {
     ignition: Handle<AudioSource>,
     beep: Handle<AudioSource>,
     horn: Handle<AudioSource>,
+    thunder: Handle<AudioSource>,
 }
 
 #[derive(Resource, Default)]
@@ -89,6 +100,45 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
     let electric = sources.add(AudioSource {
         bytes: Arc::from(vehicle_sound(354., 0.46)),
     });
+    let thunder = sources.add(AudioSource {
+        bytes: Arc::from(synth_thunder(2.6)),
+    });
+    let road_amb = sources.add(AudioSource {
+        bytes: Arc::from(synth_road_ambience(6.0)),
+    });
+    let wind_amb = sources.add(AudioSource {
+        bytes: Arc::from(synth_wind_loop(6.0)),
+    });
+    let rain_amb = sources.add(AudioSource {
+        bytes: Arc::from(synth_rain_loop(5.0)),
+    });
+    commands.spawn((
+        RoadAmbTrack,
+        AudioPlayer(road_amb),
+        PlaybackSettings {
+            mode: PlaybackMode::Loop,
+            volume: Volume::Linear(0.0),
+            ..default()
+        },
+    ));
+    commands.spawn((
+        WindAmbTrack,
+        AudioPlayer(wind_amb),
+        PlaybackSettings {
+            mode: PlaybackMode::Loop,
+            volume: Volume::Linear(0.0),
+            ..default()
+        },
+    ));
+    commands.spawn((
+        RainAmbTrack,
+        AudioPlayer(rain_amb),
+        PlaybackSettings {
+            mode: PlaybackMode::Loop,
+            volume: Volume::Linear(0.0),
+            ..default()
+        },
+    ));
     commands.insert_resource(SfxBank {
         click,
         notif,
@@ -101,6 +151,7 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
         ignition,
         beep,
         horn,
+        thunder,
     });
     let bgm = sources.add(AudioSource {
         bytes: Arc::from(synth_indonesian_bgm()),
@@ -122,9 +173,45 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
     commands.insert_resource(SfxQueue(initial));
 }
 
+#[allow(clippy::type_complexity)]
 pub fn sync_audio_and_window(
     session: Res<GameSession>,
-    mut bgm_q: Query<&mut AudioSink, With<BgmTrack>>,
+    mut bgm_q: Query<
+        &mut AudioSink,
+        (
+            With<BgmTrack>,
+            Without<RoadAmbTrack>,
+            Without<WindAmbTrack>,
+            Without<RainAmbTrack>,
+        ),
+    >,
+    mut road_q: Query<
+        &mut AudioSink,
+        (
+            With<RoadAmbTrack>,
+            Without<BgmTrack>,
+            Without<WindAmbTrack>,
+            Without<RainAmbTrack>,
+        ),
+    >,
+    mut wind_q: Query<
+        &mut AudioSink,
+        (
+            With<WindAmbTrack>,
+            Without<BgmTrack>,
+            Without<RoadAmbTrack>,
+            Without<RainAmbTrack>,
+        ),
+    >,
+    mut rain_q: Query<
+        &mut AudioSink,
+        (
+            With<RainAmbTrack>,
+            Without<BgmTrack>,
+            Without<RoadAmbTrack>,
+            Without<WindAmbTrack>,
+        ),
+    >,
     mut win_q: Query<&mut Window>,
 ) {
     let duck = match session.phase {
@@ -139,6 +226,31 @@ pub fn sync_audio_and_window(
     };
     for mut sink in &mut bgm_q {
         sink.set_volume(Volume::Linear(target_vol));
+    }
+    let sfx_base = if session.settings.muted {
+        0.0
+    } else {
+        session.settings.sfx_volume.clamp(0.0, 1.0) * duck
+    };
+    let traffic_ratio =
+        (session.active_district.profile().traffic_limit as f32 / 10.0).clamp(0.15, 1.0);
+    let road_vol = sfx_base * 0.30 * traffic_ratio;
+    let wind_vol = sfx_base * 0.28 * session.wind_strength.clamp(0.10, 1.0);
+    let rain_vol = sfx_base
+        * match session.weather {
+            crate::state::Weather::Clear => 0.0,
+            crate::state::Weather::Overcast => 0.0,
+            crate::state::Weather::Rain => 0.34,
+            crate::state::Weather::Storm => 0.56,
+        };
+    for mut sink in &mut road_q {
+        sink.set_volume(Volume::Linear(road_vol));
+    }
+    for mut sink in &mut wind_q {
+        sink.set_volume(Volume::Linear(wind_vol));
+    }
+    for mut sink in &mut rain_q {
+        sink.set_volume(Volume::Linear(rain_vol));
     }
     if let Ok(mut win) = win_q.single_mut() {
         let want = if session.settings.fullscreen {
@@ -188,6 +300,7 @@ pub fn flush_sfx(
             SfxKind::Ignition => bank.ignition.clone(),
             SfxKind::Beep => bank.beep.clone(),
             SfxKind::Horn => bank.horn.clone(),
+            SfxKind::Thunder => bank.thunder.clone(),
         };
         commands.spawn((
             AudioPlayer(handle),
@@ -375,6 +488,88 @@ fn synth_indonesian_bgm() -> Vec<u8> {
         .map(|v| (v.tanh() * 0.72 * i16::MAX as f32) as i16)
         .collect();
     encode_wav(&samples)
+}
+
+/// Ambience lalu lintas & mesin kendaraan kota (loop mulus berdasar kepadatan distrik).
+fn synth_road_ambience(duration_s: f32) -> Vec<u8> {
+    let n = (SAMPLE_RATE as f32 * duration_s) as usize;
+    let mut seed: u32 = 0x7712_ABCD;
+    let mut lp1 = 0.0_f32;
+    let mut lp2 = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        lp1 += (noise - lp1) * 0.018;
+        lp2 += (lp1 - lp2) * 0.012;
+        let swell = 0.65 + 0.35 * (2.0 * PI * t / duration_s * 2.0).sin();
+        let engine_hum = (2.0 * PI * 58.0 * t).sin() * 0.08 + (2.0 * PI * 116.0 * t).sin() * 0.03;
+        let v = (lp2 * 2.2 * swell + engine_hum).tanh() * 0.52;
+        out.push((v * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+/// Suara angin tropis / badai (band-pass modulated noise).
+fn synth_wind_loop(duration_s: f32) -> Vec<u8> {
+    let n = (SAMPLE_RATE as f32 * duration_s) as usize;
+    let mut seed: u32 = 0x3A2B_9901;
+    let mut lp = 0.0_f32;
+    let mut hp = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        let gust = 0.50 + 0.50 * (2.0 * PI * t / duration_s).sin();
+        let cutoff = 0.02 + 0.045 * gust;
+        lp += (noise - lp) * cutoff;
+        hp += (lp - hp) * 0.004;
+        let v = ((lp - hp) * (0.9 + 1.1 * gust)).tanh() * 0.55;
+        out.push((v * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+/// Derai hujan di atap seng & aspal basah (filtered white noise + micro patter).
+fn synth_rain_loop(duration_s: f32) -> Vec<u8> {
+    let n = (SAMPLE_RATE as f32 * duration_s) as usize;
+    let mut seed: u32 = 0x99FE_4411;
+    let mut lp = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        lp += (noise - lp) * 0.24;
+        let patter = if (seed & 0x1FF) == 0 { noise * 0.8 } else { 0.0 };
+        let mod_amp = 0.90 + 0.10 * (2.0 * PI * t / duration_s * 3.0).cos();
+        let v = ((lp * 0.85 + patter) * mod_amp).tanh() * 0.50;
+        out.push((v * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+/// Gluduk petir (retakan cepat di awal + gema sub-bass memanjang).
+fn synth_thunder(duration_s: f32) -> Vec<u8> {
+    let n = (SAMPLE_RATE as f32 * duration_s) as usize;
+    let mut seed: u32 = 0xDEAD_BEEF;
+    let mut lp = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        let crack = (-t * 14.0).exp() * 0.9;
+        let rumble_env = ((t * 18.0).min(1.0)) * (-t * 1.15).exp();
+        let swell = 0.72 + 0.28 * (t * 9.5).sin().abs();
+        lp += (noise - lp) * (0.015 + 0.18 * crack);
+        let sub = (2.0 * PI * (46.0 - t * 6.0).max(28.0) * t).sin() * 0.24 * rumble_env;
+        let v = (lp * (crack * 1.8 + rumble_env * 2.4 * swell) + sub).tanh() * 0.88;
+        out.push((v * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
 }
 
 fn encode_wav(samples: &[i16]) -> Vec<u8> {

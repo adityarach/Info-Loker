@@ -1658,23 +1658,26 @@ pub fn update_hud(
     if let Ok(mut t) = job_q.single_mut() {
         t.set_if_neq(Text(if session.driving_ambulans {
             format!(
-                "Ambulans · Sirene {} · {}",
+                "Ambulans · Sirene {} · {} · {}",
                 if session.amb_siren { "ON" } else { "OFF" },
-                session.active_district.profile().short
+                session.active_district.profile().short,
+                session.weather.label()
             )
         } else if session.driving_angkot {
             format!(
-                "Angkot · BBM {:.0}% · {} pnp · {}",
+                "Angkot · BBM {:.0}% · {} pnp · {} · {}",
                 session.angkot_fuel,
                 session.angkot_passengers,
-                session.active_district.profile().short
+                session.active_district.profile().short,
+                session.weather.label()
             )
         } else {
             format!(
-                "{} (T{}) · {}",
+                "{} (T{}) · {} · {} [F9]",
                 session.job_name(),
                 session.job_tier(),
-                session.active_district.profile().name
+                session.active_district.profile().name,
+                session.weather.label()
             )
         }));
     }

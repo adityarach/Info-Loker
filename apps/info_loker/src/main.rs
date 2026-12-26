@@ -10,11 +10,13 @@ mod navigation;
 mod neighbourhood;
 mod osm_skyline;
 mod parking;
+mod procedural;
 mod sfx;
 mod state;
 mod steering;
 mod textures;
 mod ui;
+mod weather_fx;
 mod world_view;
 
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
@@ -133,13 +135,16 @@ fn main() {
         ..default()
     })
     .insert_resource(session)
+    .insert_resource(bevy::light::DirectionalLightShadowMap { size: 4096 })
     .init_resource::<motion::Contacts>()
     .init_resource::<navigation::Route>()
     .init_resource::<jakarta::Lesson>()
+    .init_resource::<weather_fx::WeatherTimers>()
     .add_systems(
         Startup,
         (
             world_view::setup_world,
+            weather_fx::setup_weather_fx,
             navigation::setup,
             jakarta::setup,
             ui::setup_ui,
@@ -160,7 +165,12 @@ fn main() {
             parking::helmets,
             (jakarta::update, effects::update).chain(),
             anims::update_char_animations,
-            world_view::update_daylight,
+            (
+                weather_fx::update_weather_fx,
+                procedural::update_foliage_and_puddles,
+                world_view::update_daylight,
+            )
+                .chain(),
             (navigation::update, ui::update_minimap_dots, ui::route_dots).chain(),
             (
                 ui::update_park_bubbles,

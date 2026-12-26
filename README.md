@@ -2,7 +2,7 @@
 
 > *Game simulasi karier 3rd-person bernuansa Indonesia: dari tukang parkir sampai bos tambang... atau bangkrut, terlilit pinjol, kena tipu "loker abal-abal".*
 
-Status: **Vertical Slice v0.20 (4 Distrik Hidup Dinamis, Perbaikan Kanstin Z-Fighting & Awan Senja, Opening 3D, BGM Indonesia, Pengaturan, Roda Takdir, PBR Aspal Basah + Bloom + Skyline OSM 1:1, Windows Desktop, Bevy 0.20.1)** (26 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
+Status: **Vertical Slice v0.21 (11/11 Visual & Audio Kondisional: Noise Displacement, Procedural Modeling, Instanced Foliage, PBR, Shadow Mapping 4096, Water Puddles, VolumetricFog/Light, SkyDome, Particle Cuaca, Bloom + ColorGrading, Audio Jalan/Angin/Hujan/Petir)** (26 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
 (Prototipe peta OSM v0.6 tersimpan aman di branch `archive/v0.6-osm-prototype`. Screenshot terbaru selalu menggantikan versi lama di folder **`screenshots/`**.)
 
 ## Cara Main Sekarang (Windows)

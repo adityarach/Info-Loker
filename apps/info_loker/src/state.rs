@@ -143,6 +143,36 @@ pub enum GamePhase {
     Ending,
 }
 
+/// Cuaca kondisional real-time (mengontrol hujan, angin, petir, audio & color grading).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Weather {
+    #[default]
+    Clear,
+    Overcast,
+    Rain,
+    Storm,
+}
+
+impl Weather {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Clear => Self::Overcast,
+            Self::Overcast => Self::Rain,
+            Self::Rain => Self::Storm,
+            Self::Storm => Self::Clear,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Clear => "Cerah",
+            Self::Overcast => "Mendung",
+            Self::Rain => "Hujan",
+            Self::Storm => "Badai Petir",
+        }
+    }
+}
+
 /// 4 distrik hidup di **Kota Gemah Ripah** (100% nama fiktif/plesetan).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum DistrictId {
@@ -461,6 +491,9 @@ pub struct GameSession {
     pub has_laptop: bool,
     pub settings: GameSettings,
     pub active_district: DistrictId,
+    pub weather: Weather,
+    pub wind_strength: f32,
+    pub lightning_flash: f32,
     pub opening_time: f32,
     pub roulette_time: f32,
     pub roulette_target: usize,
@@ -549,6 +582,9 @@ impl GameSession {
             has_laptop: false,
             settings,
             active_district: DistrictId::PasarManggaMuda,
+            weather: Weather::Clear,
+            wind_strength: 0.14,
+            lightning_flash: 0.0,
             opening_time: 0.0,
             roulette_time: 0.0,
             roulette_target: 0,
@@ -602,12 +638,22 @@ impl GameSession {
         let prof = district.profile();
         self.active_district = district;
         self.clock_h = prof.default_clock_h;
+        self.weather = match district {
+            DistrictId::ArteriMedikaJaya => Weather::Rain,
+            DistrictId::SimpangKemakmuran => Weather::Overcast,
+            DistrictId::PasarManggaMuda | DistrictId::GangSempitHarapan => Weather::Clear,
+        };
         if move_player && !self.driving_angkot && !self.driving_ambulans {
             self.player_pos = prof.spawn;
         }
         self.driving_angkot = false;
         self.driving_ambulans = false;
-        self.toast = format!("Tiba di {} — {}.", prof.name, prof.vibe);
+        self.toast = format!(
+            "Tiba di {} ({}) — {}.",
+            prof.name,
+            self.weather.label(),
+            prof.vibe
+        );
         self.persist_save();
     }
 
@@ -721,6 +767,29 @@ impl GameSession {
             "district_arteri" => {
                 self.board_seen = true;
                 self.travel_to_district(DistrictId::ArteriMedikaJaya, true);
+                self.phase = GamePhase::Playing;
+            }
+            "storm" => {
+                self.board_seen = true;
+                self.travel_to_district(DistrictId::SimpangKemakmuran, true);
+                self.weather = Weather::Storm;
+                self.wind_strength = 1.0;
+                self.lightning_flash = 0.65;
+                self.clock_h = 18.4;
+                self.toast =
+                    "Badai petir di Simpang Kemakmuran: hujan partikel, angin, kilat & guntur [F9]!"
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
+            "morning_fx" => {
+                self.board_seen = true;
+                self.travel_to_district(DistrictId::GangSempitHarapan, true);
+                self.weather = Weather::Clear;
+                self.clock_h = 8.4;
+                self.player_pos = Vec2::new(-52.0, -9.8);
+                self.toast =
+                    "Bukit noise displacement, rumput instanced & volumetric light pagi hari."
+                        .into();
                 self.phase = GamePhase::Playing;
             }
             "menu" => self.phase = GamePhase::Menu,

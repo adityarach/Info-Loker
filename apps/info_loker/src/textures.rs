@@ -10,6 +10,8 @@ pub struct ProceduralTextures {
     pub asphalt_normal: Handle<Image>,
     pub asphalt_roughness: Handle<Image>,
     pub ground_albedo: Handle<Image>,
+    pub ground_normal: Handle<Image>,
+    pub ground_roughness: Handle<Image>,
     pub conblock_albedo: Handle<Image>,
     pub conblock_normal: Handle<Image>,
     pub wall_albedo: Handle<Image>,
@@ -18,7 +20,7 @@ pub struct ProceduralTextures {
 
 pub fn build_textures(images: &mut Assets<Image>) -> ProceduralTextures {
     let (asph_col, asph_nrm, asph_rough) = gen_asphalt(512);
-    let ground_col = gen_tropical_ground(256);
+    let (ground_col, ground_nrm, ground_rough) = gen_tropical_ground_pbr(256);
     let (conblock_col, conblock_nrm) = gen_conblock(512);
     let (wall_col, wall_nrm) = gen_concrete_wall(512);
 
@@ -27,6 +29,8 @@ pub fn build_textures(images: &mut Assets<Image>) -> ProceduralTextures {
         asphalt_normal: images.add(make_image(512, asph_nrm, false)),
         asphalt_roughness: images.add(make_image(512, asph_rough, false)),
         ground_albedo: images.add(make_image(256, ground_col, true)),
+        ground_normal: images.add(make_image(256, ground_nrm, false)),
+        ground_roughness: images.add(make_image(256, ground_rough, false)),
         conblock_albedo: images.add(make_image(512, conblock_col, true)),
         conblock_normal: images.add(make_image(512, conblock_nrm, false)),
         wall_albedo: images.add(make_image(512, wall_col, true)),
@@ -196,8 +200,10 @@ fn gen_asphalt(size: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     (rgba, height_to_normal(&heights, size, 0.72), rough_rgba)
 }
 
-fn gen_tropical_ground(size: usize) -> Vec<u8> {
+fn gen_tropical_ground_pbr(size: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut rgba = Vec::with_capacity(size * size * 4);
+    let mut height = Vec::with_capacity(size * size);
+    let mut rough = Vec::with_capacity(size * size * 4);
     for y in 0..size {
         for x in 0..size {
             let u = x as f32 / size as f32;
@@ -209,9 +215,12 @@ fn gen_tropical_ground(size: usize) -> Vec<u8> {
             let g = (84.0 + n * 28.0 + fine * 10.0).clamp(50.0, 138.0) as u8;
             let b = (40.0 + n * 16.0 + fine * 6.0).clamp(24.0, 82.0) as u8;
             rgba.extend_from_slice(&[r, g, b, 255]);
+            height.push(n * 0.55 + fine * 0.25 + dry * 0.20);
+            let rv = (205.0 + (1.0 - n) * 38.0 - dry * 22.0).clamp(160.0, 248.0) as u8;
+            rough.extend_from_slice(&[255, rv, 0, 255]);
         }
     }
-    rgba
+    (rgba, height_to_normal(&height, size, 1.35), rough)
 }
 
 fn gen_conblock(size: usize) -> (Vec<u8>, Vec<u8>) {

@@ -16,8 +16,10 @@ use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::gltf::GltfAssetLabel;
 use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
+use bevy::light::{CascadeShadowConfigBuilder, VolumetricFog, VolumetricLight};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
+use bevy::render::view::ColorGrading;
 use bevy::window::{CursorGrabMode, CursorOptions};
 use il_world::ColliderBox;
 
@@ -58,6 +60,9 @@ pub struct DistrictTraffic {
 pub struct DistrictCrowd {
     pub min_tier: u8,
 }
+
+#[derive(Resource)]
+pub struct SkyDomeMat(pub Handle<StandardMaterial>);
 
 #[derive(Resource)]
 pub struct AsphaltMat(pub Handle<StandardMaterial>);
@@ -622,28 +627,61 @@ pub fn setup_world(
             ));
         });
 
-    // Matahari pagi tropis hangat keemasan + bayangan lembut kebiruan!
+    // Matahari pagi tropis hangat keemasan + cascade shadow mapping 4096px + volumetric god rays!
     commands.spawn((
         SunLight,
+        VolumetricLight,
         DirectionalLight {
             illuminance: 20_000.0,
             shadow_maps_enabled: true,
-            shadow_depth_bias: 0.006,
-            shadow_normal_bias: 0.72,
+            shadow_depth_bias: 0.008,
+            shadow_normal_bias: 0.80,
             color: Color::srgb(1.0, 0.92, 0.78),
             ..default()
         },
+        CascadeShadowConfigBuilder {
+            num_cascades: 4,
+            minimum_distance: 0.5,
+            first_cascade_far_bound: 14.0,
+            maximum_distance: 110.0,
+            overlap_proportion: 0.25,
+        }
+        .build(),
         Transform::from_xyz(34.0, 48.0, 38.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+
+    // Volume kabut dikelola via `VolumetricFog` + `VolumetricLight` pada kamera/matahari
+    // agar tidak menimbulkan wall-out pada sudut kamera rendah di Intel Arc Vulkan.
+
+    // Sky dome gradien vertikal (zenith -> horizon) agar sky lighting tidak flat
+    let sky_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.62, 0.78, 0.94),
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    commands.insert_resource(SkyDomeMat(sky_mat.clone()));
+    commands.spawn((
+        Mesh3d(meshes.add(crate::procedural::build_sky_dome())),
+        MeshMaterial3d(sky_mat),
+        Transform::IDENTITY,
     ));
 
     commands.spawn((
         Camera3d::default(),
         Hdr,
         Tonemapping::AcesFitted,
+        ColorGrading::default(),
         Bloom {
             intensity: 0.22,
             low_frequency_boost: 0.58,
             ..Bloom::NATURAL
+        },
+        VolumetricFog {
+            ambient_color: Color::srgb(0.82, 0.86, 0.94),
+            ambient_intensity: 0.04,
+            jitter: 0.5,
+            step_count: 32,
         },
         DistanceFog {
             color: Color::srgb(0.68, 0.80, 0.92),
@@ -704,24 +742,31 @@ fn spawn_roads_and_ground(
     materials: &mut Assets<StandardMaterial>,
     tex: &crate::textures::ProceduralTextures,
 ) {
-    // Tanah hijau/tanah tropis lembut (diperluas + UV berulang rapat)
-    let mut ground_mesh = Plane3d::default().mesh().size(320.0, 320.0).build();
-    if let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) =
-        ground_mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0)
-    {
-        for uv in uvs.iter_mut() {
-            uv[0] *= 24.0;
-            uv[1] *= 24.0;
-        }
-    }
+    // Terrain prosedural 560×560 m dengan fBM vertex noise displacement + PBR normal/roughness
     commands.spawn((
-        Mesh3d(meshes.add(ground_mesh)),
+        Mesh3d(meshes.add(crate::procedural::build_displaced_terrain())),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color_texture: Some(tex.ground_albedo.clone()),
-            perceptual_roughness: 0.96,
+            normal_map_texture: Some(tex.ground_normal.clone()),
+            metallic_roughness_texture: Some(tex.ground_roughness.clone()),
+            metallic: 0.0,
+            perceptual_roughness: 1.0,
             ..default()
         })),
     ));
+    // Bukit siluet cakrawala berlapis noise
+    commands.spawn((
+        Mesh3d(meshes.add(crate::procedural::build_distant_ridge())),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.98,
+            ..default()
+        })),
+    ));
+    // Rumput instanced (180 rumpun berbagi 1 mesh + 1 material), genangan air & sinar lampu
+    crate::procedural::spawn_instanced_foliage(commands, meshes, materials);
+    crate::procedural::spawn_water_puddles(commands, meshes, materials);
+    crate::procedural::spawn_lamp_shafts(commands, meshes, materials);
 
     let asphalt_mat = materials.add(StandardMaterial {
         base_color_texture: Some(tex.asphalt_albedo.clone()),
@@ -2801,14 +2846,20 @@ pub fn update_daylight(
     mut ambient: ResMut<GlobalAmbientLight>,
     cloud_mat: Option<Res<CloudMat>>,
     asphalt_mat: Option<Res<AsphaltMat>>,
+    sky_mat: Option<Res<SkyDomeMat>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut sun_q: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
-    mut fog_q: Query<&mut DistanceFog, With<Camera3d>>,
+    mut cam_q: Query<
+        (&mut DistanceFog, &mut ColorGrading, &mut VolumetricFog),
+        With<Camera3d>,
+    >,
     mut lamps_q: Query<&mut PointLight, With<NightLampLight>>,
     mut clouds_q: Query<&mut Visibility, With<CloudMesh>>,
 ) {
     let h = session.clock_h.rem_euclid(24.0);
     let dprof = session.active_district.profile();
+    let weather = session.weather;
+    let flash = session.lightning_flash;
     // Interpolasi halus: pagi tropis cerah -> siang -> SENJA MACET hangat-magenta -> malam lampu jalan.
     let (sky, sun_col, sun_lux, amb_lux, lamp_mult) = if h < 12.0 {
         let t = ((h - 6.0) / 6.0).clamp(0.0, 1.0);
@@ -2847,25 +2898,51 @@ pub fn update_daylight(
         )
     };
     let base_s = sky.to_srgba();
-    let sky = lerp_color(
+    let mut sky = lerp_color(
         [base_s.red, base_s.green, base_s.blue],
         dprof.sky_tint,
         dprof.sky_mix,
     );
-    let lamp_boost = if session.active_district == crate::state::DistrictId::ArteriMedikaJaya {
+    let (weather_dim, weather_fog_scale, weather_wet_add, weather_temp, weather_sat) = match weather
+    {
+        crate::state::Weather::Clear => (1.0_f32, 1.0_f32, 0.0_f32, 0.006_f32, 1.05_f32),
+        crate::state::Weather::Overcast => (0.82, 0.84, 0.15, -0.008, 0.96),
+        crate::state::Weather::Rain => (0.68, 0.70, 0.55, -0.018, 0.92),
+        crate::state::Weather::Storm => (0.48, 0.58, 0.75, -0.026, 0.86),
+    };
+    let s2 = sky.to_srgba();
+    sky = Color::srgb(
+        (s2.red * weather_dim + flash * 0.55).clamp(0.0, 1.0),
+        (s2.green * weather_dim + flash * 0.58).clamp(0.0, 1.0),
+        (s2.blue * (weather_dim * 1.06) + flash * 0.72).clamp(0.0, 1.0),
+    );
+    let lamp_boost = (if session.active_district == crate::state::DistrictId::ArteriMedikaJaya {
         1.45
     } else {
         1.0
+    }) * if matches!(
+        weather,
+        crate::state::Weather::Rain | crate::state::Weather::Storm
+    ) {
+        1.4
+    } else {
+        1.0
     };
+    let wet = (dprof.road_wetness + weather_wet_add).clamp(0.0, 1.0);
     clear.0 = sky;
-    ambient.brightness = amb_lux;
+    ambient.brightness = amb_lux * weather_dim + flash * 900.0;
+    if let Some(sm) = sky_mat
+        && let Some(mut mat) = materials.get_mut(&sm.0)
+    {
+        mat.base_color = sky;
+    }
     if let Some(am) = asphalt_mat
         && let Some(mut mat) = materials.get_mut(&am.0)
     {
-        mat.reflectance = 0.38 + 0.42 * dprof.road_wetness;
-        mat.perceptual_roughness = 1.0 - 0.14 * dprof.road_wetness;
+        mat.reflectance = 0.36 + 0.54 * wet;
+        mat.perceptual_roughness = 1.0 - 0.22 * wet;
     }
-    let show_clouds = (6.5..16.2).contains(&h);
+    let show_clouds = (6.5..16.2).contains(&h) && weather != crate::state::Weather::Storm;
     for mut vis in &mut clouds_q {
         *vis = if show_clouds {
             Visibility::Visible
@@ -2885,21 +2962,55 @@ pub fn update_daylight(
         );
     }
     if let Ok((mut sun, mut tf)) = sun_q.single_mut() {
-        sun.illuminance = sun_lux;
-        sun.color = sun_col;
+        sun.illuminance = sun_lux * weather_dim + flash * 28_000.0;
+        sun.color = if flash > 0.1 {
+            Color::srgb(0.86, 0.92, 1.0)
+        } else {
+            sun_col
+        };
         let angle = ((h - 4.0) / 16.0).clamp(0.22, 0.80) * std::f32::consts::PI;
         tf.translation = Vec3::new(angle.cos() * 44.0, (angle.sin() * 58.0).max(28.0), 38.0);
         tf.look_at(Vec3::ZERO, Vec3::Y);
     }
-    if let Ok(mut fog) = fog_q.single_mut() {
+    if let Ok((mut fog, mut grading, mut vfog)) = cam_q.single_mut() {
         fog.color = sky;
         fog.falloff = FogFalloff::Linear {
-            start: dprof.fog_start,
-            end: dprof.fog_end,
+            start: (dprof.fog_start * weather_fog_scale).max(16.0),
+            end: (dprof.fog_end * weather_fog_scale).max(78.0),
+        };
+        let dusk_warm = if (16.2..19.0).contains(&h) {
+            0.024
+        } else if h >= 19.0 || h < 6.0 {
+            -0.016
+        } else {
+            0.004
+        };
+        grading.global.temperature = dusk_warm + weather_temp;
+        grading.global.post_saturation = weather_sat;
+        grading.global.exposure = if weather == crate::state::Weather::Storm {
+            -0.06 + flash * 0.45
+        } else {
+            0.06
+        };
+        grading.shadows.saturation = 1.04;
+        grading.highlights.gain = if (16.2..19.0).contains(&h) { 1.04 } else { 1.02 };
+        vfog.ambient_color = sky;
+        vfog.ambient_intensity = if matches!(
+            weather,
+            crate::state::Weather::Rain | crate::state::Weather::Storm
+        ) {
+            0.05
+        } else {
+            0.02
         };
     }
     for mut light in &mut lamps_q {
+        let night_mult = if weather == crate::state::Weather::Storm {
+            lamp_mult.max(1.8)
+        } else {
+            lamp_mult
+        };
         light.intensity =
-            if light.range < 7. { 18_000. } else { 104_000. } * lamp_mult * lamp_boost;
+            if light.range < 7. { 18_000. } else { 104_000. } * night_mult * lamp_boost;
     }
 }
