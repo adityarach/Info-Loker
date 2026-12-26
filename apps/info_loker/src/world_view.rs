@@ -47,6 +47,22 @@ pub struct SirenLight {
 }
 
 #[derive(Component)]
+pub struct DistrictHidden(pub bool);
+
+#[derive(Component)]
+pub struct DistrictTraffic {
+    pub slot: usize,
+}
+
+#[derive(Component)]
+pub struct DistrictCrowd {
+    pub min_tier: u8,
+}
+
+#[derive(Resource)]
+pub struct AsphaltMat(pub Handle<StandardMaterial>);
+
+#[derive(Component)]
 pub struct AmbientTraffic {
     pub z_lane: f32,
     pub velocity: f32,
@@ -315,14 +331,22 @@ pub fn setup_world(
         ));
     }
 
-    // Tambah traffic lebih hidup (5 angkot + lampu rem merah & lampu depan menyala!)
-    for (x, lane, speed) in [
+    // Lalu lintas dinamis per distrik: 2 (Gang) -> 5 (Pasar) -> 6 (Arteri) -> 10 (Simpang macet!)
+    for (slot, (x, lane, speed)) in [
         (-52.0_f32, -1.34_f32, 6.8_f32),
+        (56.0, crate::parking::LANE, -6.4),
         (-18.0, -1.34, 7.6),
         (24.0, -1.34, 6.4),
-        (56.0, crate::parking::LANE, -6.4),
         (-44.0, crate::parking::LANE, -7.2),
-    ] {
+        (8.0, crate::parking::LANE, -6.0),
+        (-8.0, -1.34, 5.4),
+        (40.0, crate::parking::LANE, -5.8),
+        (-34.0, -1.34, 6.1),
+        (72.0, -1.34, 6.6),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         commands
             .spawn((
                 Body::Van,
@@ -334,7 +358,10 @@ pub fn setup_world(
                     min_x: -204.0,
                     max_x: 204.0,
                 },
+                DistrictTraffic { slot },
+                DistrictHidden(false),
                 WorldAssetRoot(angkot_scene.clone()),
+                Visibility::Visible,
                 Body::Van.pose(
                     Vec2::new(x, lane),
                     -speed.signum() * std::f32::consts::FRAC_PI_2,
@@ -359,6 +386,26 @@ pub fn setup_world(
                     ));
                 }
             });
+    }
+
+    // Motor parkir liar ekstra di bahu apron (aktif pada distrik tier 3: Pasar Mangga Muda / Simpang!)
+    for (idx, (mx, mz, myaw)) in [
+        (-25.4_f32, 8.85_f32, 0.12_f32),
+        (-27.2, 8.85, -0.08),
+        (31.2, -8.85, std::f32::consts::PI + 0.15),
+        (-16.2, 8.85, 0.05),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        commands.spawn((
+            Body::Bike,
+            DistrictCrowd { min_tier: 3 },
+            DistrictHidden(false),
+            WorldAssetRoot(motor_variants[idx % motor_variants.len()].clone()),
+            Visibility::Visible,
+            Body::Bike.pose(Vec2::new(mx, mz), myaw),
+        ));
     }
     let car_variants = [
         asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_city_silver.glb")),
@@ -685,6 +732,7 @@ fn spawn_roads_and_ground(
         reflectance: 0.65,
         ..default()
     });
+    commands.insert_resource(AsphaltMat(asphalt_mat.clone()));
     let sidewalk_mat = materials.add(StandardMaterial {
         base_color_texture: Some(tex.conblock_albedo.clone()),
         normal_map_texture: Some(tex.conblock_normal.clone()),
@@ -790,7 +838,10 @@ fn spawn_roads_and_ground(
             Transform::from_xyz(cx, SIDEWALK_Y * 0.5, cz),
         ));
     }
-    let curb_seg = meshes.add(Cuboid::new(1.8, SIDEWALK_Y + 0.02, 0.24));
+    // Kanstin hitam-putih dibuat menonjol 4 cm dari tepi trotoar (±5.00 -> ±4.96)
+    // dan tertanam ke aspal (y: 0.00..0.142) agar tidak pernah coplanar / z-fighting.
+    let curb_h = SIDEWALK_Y + 0.022;
+    let curb_seg = meshes.add(Cuboid::new(1.88, curb_h, 0.28));
     for i in -38..=38 {
         let x = i as f32 * 1.9;
         if x.abs() < 7.8 {
@@ -804,7 +855,7 @@ fn spawn_roads_and_ground(
         commands.spawn((
             Mesh3d(curb_seg.clone()),
             MeshMaterial3d(mat.clone()),
-            Transform::from_xyz(x, SIDEWALK_Y * 0.5, -ROAD_HALF_W - 0.12),
+            Transform::from_xyz(x, curb_h * 0.5, -ROAD_HALF_W - 0.10),
         ));
         if (9.3..=35.2).contains(&x) {
             // Lowered entrance. Keep the painted kerb clear of the turning path.
@@ -813,7 +864,7 @@ fn spawn_roads_and_ground(
         commands.spawn((
             Mesh3d(curb_seg.clone()),
             MeshMaterial3d(mat),
-            Transform::from_xyz(x, SIDEWALK_Y * 0.5, ROAD_HALF_W + 0.12),
+            Transform::from_xyz(x, curb_h * 0.5, ROAD_HALF_W + 0.10),
         ));
     }
 
@@ -1531,35 +1582,46 @@ fn spawn_signage_and_life_props(
     }
 }
 
+#[derive(Component)]
+pub struct CloudMesh;
+
+#[derive(Resource)]
+pub struct CloudMat(pub Handle<StandardMaterial>);
+
 fn spawn_lowpoly_clouds(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) {
     let cloud_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.98, 0.98, 0.99),
+        base_color: Color::srgba(0.98, 0.98, 0.99, 0.62),
         emissive: LinearRgba::new(0.28, 0.30, 0.34, 1.0),
-        perceptual_roughness: 0.95,
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 1.0,
+        unlit: true,
         ..default()
     });
+    commands.insert_resource(CloudMat(cloud_mat.clone()));
     for &(cx, cy, cz, sc) in &[
-        (38.0_f32, 34.0_f32, -26.0_f32, 1.2_f32),
-        (68.0, 40.0, 12.0, 1.5),
-        (-28.0, 38.0, -48.0, 1.3),
-        (12.0, 42.0, -72.0, 1.4),
-        (-62.0, 36.0, 18.0, 1.2),
+        (110.0_f32, 62.0_f32, -88.0_f32, 1.5_f32),
+        (-86.0, 66.0, -76.0, 1.6),
+        (18.0, 72.0, -135.0, 1.8),
     ] {
-        commands.spawn((
-            Mesh3d(meshes.add(Sphere::new(sc))),
-            MeshMaterial3d(cloud_mat.clone()),
-            Transform::from_xyz(cx, cy, cz).with_scale(Vec3::new(6., 1.1, 2.6)),
-        ));
-        commands.spawn((
-            Mesh3d(meshes.add(Sphere::new(sc))),
-            MeshMaterial3d(cloud_mat.clone()),
-            Transform::from_xyz(cx + 0.8 * sc, cy + 1.6 * sc, cz)
-                .with_scale(Vec3::new(3.6, 1.4, 2.2)),
-        ));
+        for (ox, oy, oz, sx, sy, sz) in [
+            (0.0, 0.0, 0.0, 8.5, 1.2, 3.2),
+            (-4.2, -0.4, 0.5, 5.2, 0.9, 2.6),
+            (4.4, -0.3, -0.4, 5.6, 1.0, 2.7),
+            (1.1, 1.4, 0.1, 4.4, 1.1, 2.4),
+        ] {
+            commands.spawn((
+                CloudMesh,
+                Mesh3d(meshes.add(Sphere::new(sc))),
+                MeshMaterial3d(cloud_mat.clone()),
+                Visibility::Visible,
+                Transform::from_xyz(cx + ox * sc, cy + oy * sc, cz + oz * sc)
+                    .with_scale(Vec3::new(sx, sy, sz)),
+            ));
+        }
     }
 }
 
@@ -1701,10 +1763,19 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
     ];
     for (i, &(key, path, z, spd, dir)) in walk_defs.iter().enumerate() {
         let start_x = -39.4 + i as f32 * 10.5;
+        let min_tier = if i < 4 {
+            1
+        } else if i < 6 {
+            2
+        } else {
+            3
+        };
         commands
             .spawn((
                 Body::Person,
                 CharAnimState::new(key, AnimClip::Walk),
+                DistrictCrowd { min_tier },
+                DistrictHidden(false),
                 SidewalkNpc {
                     detour: default(),
                     z_walk: z,
@@ -2467,16 +2538,47 @@ pub fn update_world_life(
             Without<ObjectiveBeacon>,
         ),
     >,
-    mut traffic_q: Query<(Entity, &mut Transform, &mut AmbientTraffic), Without<SidewalkNpc>>,
+    mut traffic_q: Query<
+        (
+            Entity,
+            &mut Transform,
+            &mut AmbientTraffic,
+            Option<&DistrictTraffic>,
+            Option<(&mut Visibility, &mut DistrictHidden)>,
+        ),
+        Without<SidewalkNpc>,
+    >,
     mut npcs_q: Query<
-        (Entity, &mut CharAnimState, &mut Transform, &mut SidewalkNpc),
+        (
+            Entity,
+            &mut CharAnimState,
+            &mut Transform,
+            &mut SidewalkNpc,
+            Option<&DistrictCrowd>,
+            Option<(&mut Visibility, &mut DistrictHidden)>,
+        ),
         Without<AmbientTraffic>,
+    >,
+    mut extra_crowd_q: Query<
+        (&DistrictCrowd, &mut Visibility, &mut DistrictHidden),
+        (Without<AmbientTraffic>, Without<SidewalkNpc>),
     >,
     mut beacon_q: Query<&mut Transform, BeaconLifeFilter>,
     mut siren_q: Query<(&mut PointLight, &SirenLight)>,
 ) {
     let dt = time.delta_secs().min(0.08);
     let t = time.elapsed_secs();
+    let dprof = session.active_district.profile();
+
+    for (crowd, mut vis, mut hidden) in &mut extra_crowd_q {
+        let show = crowd.min_tier <= dprof.crowd_tier;
+        hidden.0 = !show;
+        *vis = if show {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
 
     // Lampu sirene ambulans merah/biru berkedip!
     let flash = (t * 8.0).sin() > 0.0;
@@ -2530,14 +2632,26 @@ pub fn update_world_life(
         session.phase,
         GamePhase::Playing | GamePhase::Opening | GamePhase::Menu
     ) {
-        for (_, mut anim, _, _) in &mut npcs_q {
+        for (_, mut anim, _, _, _, _) in &mut npcs_q {
             anim.stride(0.)
         }
         return;
     }
     let boxes = &colliders.boxes;
     let merge = parked.iter().any(|(m, tf)| crate::parking::merging(m, tf));
-    for (id, mut tf, mut tr) in &mut traffic_q {
+    for (id, mut tf, mut tr, dt_tag, vis_pair) in &mut traffic_q {
+        let active = dt_tag.is_none_or(|d| d.slot < dprof.traffic_limit);
+        if let Some((mut vis, mut hidden)) = vis_pair {
+            hidden.0 = !active;
+            *vis = if active {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+        }
+        if !active {
+            continue;
+        }
         let yaw = -tr.speed.signum() * std::f32::consts::FRAC_PI_2;
         let p = tf.translation.xz();
         let mut target = tr.speed;
@@ -2575,7 +2689,20 @@ pub fn update_world_life(
             tr.velocity = 0.;
         }
     }
-    for (id, mut anim, mut tf, mut n) in &mut npcs_q {
+    for (id, mut anim, mut tf, mut n, crowd_tag, vis_pair) in &mut npcs_q {
+        let active = crowd_tag.is_none_or(|c| c.min_tier <= dprof.crowd_tier);
+        if let Some((mut vis, mut hidden)) = vis_pair {
+            hidden.0 = !active;
+            *vis = if active {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+        }
+        if !active {
+            anim.stride(0.);
+            continue;
+        }
         let p = tf.translation.xz();
         if p.x > n.max_x {
             n.dir = -1.
@@ -2667,15 +2794,21 @@ fn lerp_color(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_daylight(
     session: Res<GameSession>,
     mut clear: ResMut<ClearColor>,
     mut ambient: ResMut<GlobalAmbientLight>,
+    cloud_mat: Option<Res<CloudMat>>,
+    asphalt_mat: Option<Res<AsphaltMat>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut sun_q: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
     mut fog_q: Query<&mut DistanceFog, With<Camera3d>>,
     mut lamps_q: Query<&mut PointLight, With<NightLampLight>>,
+    mut clouds_q: Query<&mut Visibility, With<CloudMesh>>,
 ) {
     let h = session.clock_h.rem_euclid(24.0);
+    let dprof = session.active_district.profile();
     // Interpolasi halus: pagi tropis cerah -> siang -> SENJA MACET hangat-magenta -> malam lampu jalan.
     let (sky, sun_col, sun_lux, amb_lux, lamp_mult) = if h < 12.0 {
         let t = ((h - 6.0) / 6.0).clamp(0.0, 1.0);
@@ -2713,8 +2846,44 @@ pub fn update_daylight(
             2.8,
         )
     };
+    let base_s = sky.to_srgba();
+    let sky = lerp_color(
+        [base_s.red, base_s.green, base_s.blue],
+        dprof.sky_tint,
+        dprof.sky_mix,
+    );
+    let lamp_boost = if session.active_district == crate::state::DistrictId::ArteriMedikaJaya {
+        1.45
+    } else {
+        1.0
+    };
     clear.0 = sky;
     ambient.brightness = amb_lux;
+    if let Some(am) = asphalt_mat
+        && let Some(mut mat) = materials.get_mut(&am.0)
+    {
+        mat.reflectance = 0.38 + 0.42 * dprof.road_wetness;
+        mat.perceptual_roughness = 1.0 - 0.14 * dprof.road_wetness;
+    }
+    let show_clouds = (6.5..16.2).contains(&h);
+    for mut vis in &mut clouds_q {
+        *vis = if show_clouds {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if let Some(cm) = cloud_mat
+        && let Some(mut mat) = materials.get_mut(&cm.0)
+    {
+        let s = sky.to_srgba();
+        mat.base_color = Color::srgba(
+            (s.red * 0.35 + 0.65).clamp(0.0, 1.0),
+            (s.green * 0.35 + 0.65).clamp(0.0, 1.0),
+            (s.blue * 0.35 + 0.65).clamp(0.0, 1.0),
+            0.58,
+        );
+    }
     if let Ok((mut sun, mut tf)) = sun_q.single_mut() {
         sun.illuminance = sun_lux;
         sun.color = sun_col;
@@ -2724,8 +2893,13 @@ pub fn update_daylight(
     }
     if let Ok(mut fog) = fog_q.single_mut() {
         fog.color = sky;
+        fog.falloff = FogFalloff::Linear {
+            start: dprof.fog_start,
+            end: dprof.fog_end,
+        };
     }
     for mut light in &mut lamps_q {
-        light.intensity = if light.range < 7. { 18_000. } else { 104_000. } * lamp_mult;
+        light.intensity =
+            if light.range < 7. { 18_000. } else { 104_000. } * lamp_mult * lamp_boost;
     }
 }

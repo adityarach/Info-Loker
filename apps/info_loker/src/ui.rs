@@ -3,7 +3,9 @@
 use crate::anims::{AnimClip, CharAnimState};
 use crate::district::{WORLD_MAX, WORLD_MIN};
 use crate::sfx::{SfxKind, SfxQueue};
-use crate::state::{GamePhase, GameSession, Interact, ParkQuoteKind, PhoneTab, fmt_rp};
+use crate::state::{
+    ALL_DISTRICTS, DistrictId, GamePhase, GameSession, Interact, ParkQuoteKind, PhoneTab, fmt_rp,
+};
 use crate::world_view::{NearbyInteract, ParkState, ParkableMotor, Player};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
@@ -61,6 +63,7 @@ pub enum UiAction {
     StartRun,
     ContinueSave,
     SetPhase(GamePhase),
+    TravelDistrict(DistrictId),
     PlayOpening,
     SkipOpening,
     StartRoulette,
@@ -1171,6 +1174,11 @@ fn apply_action(act: UiAction, session: &mut GameSession, sfx: &mut SfxQueue) {
                 SfxKind::Click
             });
         }
+        UiAction::TravelDistrict(d) => {
+            session.travel_to_district(d, true);
+            session.phase = GamePhase::Playing;
+            sfx.0.push(SfxKind::Whistle);
+        }
         UiAction::StartRoulette => {
             if session.has_saved_run && !session.confirm_overwrite {
                 session.confirm_overwrite = true;
@@ -1650,16 +1658,24 @@ pub fn update_hud(
     if let Ok(mut t) = job_q.single_mut() {
         t.set_if_neq(Text(if session.driving_ambulans {
             format!(
-                "Ambulans · Sirene {}",
-                if session.amb_siren { "ON" } else { "OFF" }
+                "Ambulans · Sirene {} · {}",
+                if session.amb_siren { "ON" } else { "OFF" },
+                session.active_district.profile().short
             )
         } else if session.driving_angkot {
             format!(
-                "Angkot · BBM {:.0}% · {} pnp",
-                session.angkot_fuel, session.angkot_passengers
+                "Angkot · BBM {:.0}% · {} pnp · {}",
+                session.angkot_fuel,
+                session.angkot_passengers,
+                session.active_district.profile().short
             )
         } else {
-            format!("{} (T{})", session.job_name(), session.job_tier())
+            format!(
+                "{} (T{}) · {}",
+                session.job_name(),
+                session.job_tier(),
+                session.active_district.profile().name
+            )
         }));
     }
     if let Ok(mut t) = fps_q.single_mut() {
@@ -1920,7 +1936,8 @@ pub fn rebuild_modal_ui(
         ^ ((session.roulette_shown as u64) << 33)
         ^ (if session.roulette_settled { 1 << 39 } else { 0 })
         ^ ((session.help_return as u64) << 47)
-        ^ ((session.settings_return as u64) << 54);
+        ^ ((session.settings_return as u64) << 54)
+        ^ ((session.active_district as u64 + 1).wrapping_mul(0x517c_c1b7_2722_0a95));
 
     if cache.last_phase == Some(session.phase) && cache.last_revision == rev {
         return;
@@ -3035,7 +3052,7 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                 } else if session.settings.muted {
                     "Audio dibisukan · Buka Pengaturan [O] untuk menyalakan."
                 } else {
-                    "Musik latar aktif · v0.19 Kota Gemah Ripah"
+                    "Musik latar aktif · v0.20 Kota Gemah Ripah"
                 };
                 bot.spawn((Text::new(note), tf(&fonts.body, 10.5), TextColor(C_GOLD)));
             });
@@ -3609,8 +3626,10 @@ fn build_big_map_card(
     .with_children(|c| {
         c.spawn((
             Text::new(format!(
-                "KOTA GEMAH RIPAH  ·  ({:.0}, {:.0})",
-                session.player_pos.x, session.player_pos.y
+                "{}  ·  KOTA GEMAH RIPAH  ·  ({:.0}, {:.0})",
+                session.active_district.profile().name.to_uppercase(),
+                session.player_pos.x,
+                session.player_pos.y
             )),
             tf(&fonts.bold, 17.5),
             TextColor(C_GOLD),
@@ -3686,6 +3705,56 @@ fn build_big_map_card(
                     Text::new(format!("Tujuan: {}", session.current_objective().title)),
                     tf(&fonts.bold, 11.5),
                     TextColor(C_HOME),
+                ));
+                leg.spawn((
+                    Text::new("PINDAH DISTRIK (KERAMAIAN & SUASANA)"),
+                    tf(&fonts.bold, 10.5),
+                    TextColor(C_GOLD),
+                ));
+                leg.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(5.0),
+                    ..default()
+                })
+                .with_children(|grid| {
+                    for chunk in ALL_DISTRICTS.chunks(2) {
+                        grid.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|r| {
+                            for &d in chunk {
+                                let active = d == session.active_district;
+                                r.spawn((
+                                    Button,
+                                    Node {
+                                        flex_grow: 1.0,
+                                        padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+                                        justify_content: JustifyContent::Center,
+                                        border: UiRect::all(Val::Px(1.5)),
+                                        border_radius: BorderRadius::all(Val::Px(8.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(if active { C_GREEN } else { C_BG_SOFT }),
+                                    BorderColor::all(if active { C_GOLD } else { C_MUTED }),
+                                    observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                                        q.0.push(UiAction::TravelDistrict(d))
+                                    }),
+                                    children![(
+                                        Text::new(d.profile().short),
+                                        tf(&fonts.bold, 10.5),
+                                        TextColor(Color::WHITE)
+                                    )],
+                                ));
+                            }
+                        });
+                    }
+                });
+                leg.spawn((
+                    Text::new(session.active_district.profile().vibe),
+                    tf(&fonts.body, 10.5),
+                    TextColor(C_MUTED),
                 ));
                 spawn_action_button(
                     leg,

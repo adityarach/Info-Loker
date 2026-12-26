@@ -143,11 +143,129 @@ pub enum GamePhase {
     Ending,
 }
 
+/// 4 distrik hidup di **Kota Gemah Ripah** (100% nama fiktif/plesetan).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum DistrictId {
+    #[default]
+    PasarManggaMuda,
+    SimpangKemakmuran,
+    GangSempitHarapan,
+    ArteriMedikaJaya,
+}
+
+pub const ALL_DISTRICTS: [DistrictId; 4] = [
+    DistrictId::PasarManggaMuda,
+    DistrictId::SimpangKemakmuran,
+    DistrictId::GangSempitHarapan,
+    DistrictId::ArteriMedikaJaya,
+];
+
+#[derive(Clone, Copy, Debug)]
+pub struct DistrictProfile {
+    pub name: &'static str,
+    pub short: &'static str,
+    pub vibe: &'static str,
+    pub default_clock_h: f32,
+    pub spawn: Vec2,
+    /// Jumlah maksimum kendaraan ambient yang aktif di koridor utama.
+    pub traffic_limit: usize,
+    /// Tier kepadatan pejalan kaki / pedagang / parkir liar (1=santai, 2=ramai, 3=padat).
+    pub crowd_tier: u8,
+    /// 0.0 = kering pagi, 1.0 = aspal basah mengilap senja/malam.
+    pub road_wetness: f32,
+    pub fog_start: f32,
+    pub fog_end: f32,
+    pub sky_tint: [f32; 3],
+    pub sky_mix: f32,
+}
+
+impl DistrictId {
+    pub fn to_key(self) -> &'static str {
+        match self {
+            Self::PasarManggaMuda => "pasar_mangga_muda",
+            Self::SimpangKemakmuran => "simpang_kemakmuran",
+            Self::GangSempitHarapan => "gang_sempit_harapan",
+            Self::ArteriMedikaJaya => "arteri_medika_jaya",
+        }
+    }
+
+    pub fn from_key(raw: &str) -> Self {
+        match raw.trim() {
+            "simpang_kemakmuran" => Self::SimpangKemakmuran,
+            "gang_sempit_harapan" => Self::GangSempitHarapan,
+            "arteri_medika_jaya" => Self::ArteriMedikaJaya,
+            _ => Self::PasarManggaMuda,
+        }
+    }
+
+    pub fn profile(self) -> DistrictProfile {
+        match self {
+            Self::PasarManggaMuda => DistrictProfile {
+                name: "Pasar Mangga Muda",
+                short: "PASAR",
+                vibe: "Parkir liar padat, pedagang kaki lima & pembeli",
+                default_clock_h: 8.0,
+                spawn: Vec2::new(19.5, 9.2),
+                traffic_limit: 5,
+                crowd_tier: 3,
+                road_wetness: 0.25,
+                fog_start: 48.0,
+                fog_end: 185.0,
+                sky_tint: [0.92, 0.86, 0.72],
+                sky_mix: 0.14,
+            },
+            Self::SimpangKemakmuran => DistrictProfile {
+                name: "Simpang Kemakmuran",
+                short: "SIMPANG",
+                vibe: "Macet merayap, aspal basah senja, layang & baliho",
+                default_clock_h: 17.75,
+                spawn: Vec2::new(-28.5, -6.3),
+                traffic_limit: 10,
+                crowd_tier: 3,
+                road_wetness: 1.0,
+                fog_start: 30.0,
+                fog_end: 155.0,
+                sky_tint: [0.88, 0.44, 0.30],
+                sky_mix: 0.34,
+            },
+            Self::GangSempitHarapan => DistrictProfile {
+                name: "Gang Sempit Harapan",
+                short: "GANG",
+                vibe: "Kampung kos santai, warga ramah, minim kendaraan",
+                default_clock_h: 9.0,
+                spawn: PLAYER_SPAWN_POS,
+                traffic_limit: 2,
+                crowd_tier: 1,
+                road_wetness: 0.05,
+                fog_start: 52.0,
+                fog_end: 195.0,
+                sky_tint: [0.68, 0.86, 0.96],
+                sky_mix: 0.22,
+            },
+            Self::ArteriMedikaJaya => DistrictProfile {
+                name: "Arteri Medika Jaya",
+                short: "ARTERI",
+                vibe: "Shift malam lembab, lampu jalan & sirene klinik",
+                default_clock_h: 19.6,
+                spawn: Vec2::new(34.0, -6.2),
+                traffic_limit: 6,
+                crowd_tier: 2,
+                road_wetness: 0.85,
+                fog_start: 28.0,
+                fog_end: 145.0,
+                sky_tint: [0.14, 0.24, 0.44],
+                sky_mix: 0.35,
+            },
+        }
+    }
+}
+
 /// Kartu nasib awal untuk **Roda Takdir** (gacha gratis in-game, nol uang asli / nol judi).
 #[derive(Clone, Copy, Debug)]
 pub struct FateCard {
     pub title: &'static str,
     pub district: &'static str,
+    pub district_id: DistrictId,
     pub crowd_vibe: &'static str,
     pub twist: &'static str,
     pub rarity: &'static str,
@@ -163,6 +281,7 @@ pub const FATE_CARDS: [FateCard; 6] = [
     FateCard {
         title: "Tukang Parkir Liar",
         district: "Pasar Mangga Muda (KOPDUS)",
+        district_id: DistrictId::PasarManggaMuda,
         crowd_vibe: "Padat motor parkir, abang gorengan & pembeli",
         twist: "Modal nekat + peluit retak warisan abang lama",
         rarity: "UMUM",
@@ -176,6 +295,7 @@ pub const FATE_CARDS: [FateCard; 6] = [
     FateCard {
         title: "Juru Parkir Shift Senja",
         district: "Parkiran KOPDUS Merah Burgundi",
+        district_id: DistrictId::PasarManggaMuda,
         crowd_vibe: "Ramai jam pulang kantor, aspal basah senja",
         twist: "Dapat rompi kusam (+tip lebih tipis, tapi aman)",
         rarity: "UMUM",
@@ -189,6 +309,7 @@ pub const FATE_CARDS: [FateCard; 6] = [
     FateCard {
         title: "Kenek Angkot Koridor",
         district: "Simpang Kemakmuran (Layang)",
+        district_id: DistrictId::SimpangKemakmuran,
         crowd_vibe: "Macet merayap, lampu rem di aspal basah, baliho",
         twist: "Hafal rute halte, tapi tagihan kos nunggak dikit",
         rarity: "BIASA",
@@ -202,6 +323,7 @@ pub const FATE_CARDS: [FateCard; 6] = [
     FateCard {
         title: "Perantau Gang Sempit",
         district: "Gang Sempit Harapan (OSM Asli)",
+        district_id: DistrictId::GangSempitHarapan,
         crowd_vibe: "Gang berliku, ruko padat, jemuran & warga santai",
         twist: "Nemu Rp 50rb di jalan, tapi belum punya ijazah",
         rarity: "UMUM",
@@ -215,6 +337,7 @@ pub const FATE_CARDS: [FateCard; 6] = [
     FateCard {
         title: "Relawan Ambulans Malam",
         district: "Arteri Medika Jaya",
+        district_id: DistrictId::ArteriMedikaJaya,
         crowd_vibe: "Hujan rintik malam, sirene merah-biru menyala",
         twist: "Gaji besar, tapi utang keluarga bikin deg-degan",
         rarity: "LANGKA",
@@ -228,6 +351,7 @@ pub const FATE_CARDS: [FateCard; 6] = [
     FateCard {
         title: "Anak Magang Beruntung",
         district: "Kawasan Menara Sudirja",
+        district_id: DistrictId::SimpangKemakmuran,
         crowd_vibe: "Gedung tinggi berkaca, pekerja berdasi & macet",
         twist: "Ijazah lengkap + modal lega, awas jebakan pinjol!",
         rarity: "HOKI",
@@ -336,6 +460,7 @@ pub struct GameSession {
     pub has_vest: bool,
     pub has_laptop: bool,
     pub settings: GameSettings,
+    pub active_district: DistrictId,
     pub opening_time: f32,
     pub roulette_time: f32,
     pub roulette_target: usize,
@@ -423,6 +548,7 @@ impl GameSession {
             has_vest: false,
             has_laptop: false,
             settings,
+            active_district: DistrictId::PasarManggaMuda,
             opening_time: 0.0,
             roulette_time: 0.0,
             roulette_target: 0,
@@ -449,14 +575,44 @@ impl GameSession {
         self.run.uang = fate.uang;
         self.run.utang = fate.utang;
         self.run.ijazah = fate.ijazah;
+        self.active_district = fate.district_id;
         self.clock_h = fate.clock_h;
         self.player_pos = fate.spawn;
         self.board_seen = true;
         self.toast = format!(
             "Takdirmu: {} di {}! ({})",
-            fate.title, fate.district, fate.twist
+            fate.title,
+            fate.district_id.profile().name,
+            fate.twist
         );
         self.persist_save();
+    }
+
+    /// Tentukan distrik acak/konsisten untuk jenis pekerjaan agar pindah kerja terasa pindah suasana.
+    pub fn job_district(job_id: &str, salt: u64) -> DistrictId {
+        match job_id {
+            "supir_angkot" | "kenek_angkot" => DistrictId::SimpangKemakmuran,
+            "supir_ambulans" | "staf_klinik" => DistrictId::ArteriMedikaJaya,
+            "tukang_parkir" => DistrictId::PasarManggaMuda,
+            _ => ALL_DISTRICTS[(salt as usize) % ALL_DISTRICTS.len()],
+        }
+    }
+
+    pub fn travel_to_district(&mut self, district: DistrictId, move_player: bool) {
+        let prof = district.profile();
+        self.active_district = district;
+        self.clock_h = prof.default_clock_h;
+        if move_player && !self.driving_angkot && !self.driving_ambulans {
+            self.player_pos = prof.spawn;
+        }
+        self.driving_angkot = false;
+        self.driving_ambulans = false;
+        self.toast = format!("Tiba di {} — {}.", prof.name, prof.vibe);
+        self.persist_save();
+    }
+
+    fn district_key(slot: u8) -> String {
+        format!("district_slot_{slot}")
     }
 
     pub fn save_settings(&mut self) {
@@ -526,15 +682,17 @@ impl GameSession {
                 self.phase = GamePhase::Roulette;
             }
             "dusk_street" => {
+                self.active_district = DistrictId::SimpangKemakmuran;
                 self.clock_h = 17.75;
                 self.board_seen = true;
-                self.player_pos = Vec2::new(-24.0, -6.3);
+                self.player_pos = Vec2::new(-28.5, -6.3);
                 self.toast =
                     "Senja macet di Simpang Kemakmuran: aspal basah, jalan layang & baliho satir!"
                         .into();
                 self.phase = GamePhase::Playing;
             }
             "dusk_parkir" => {
+                self.active_district = DistrictId::PasarManggaMuda;
                 self.clock_h = 17.65;
                 self.board_seen = true;
                 self.reset_parking = false;
@@ -542,6 +700,27 @@ impl GameSession {
                 self.toast =
                     "Shift senja Pasar Mangga Muda (KOPDUS) · Aspal basah memantulkan lampu."
                         .into();
+                self.phase = GamePhase::Playing;
+            }
+            "district_pasar" => {
+                self.board_seen = true;
+                self.reset_parking = false;
+                self.travel_to_district(DistrictId::PasarManggaMuda, true);
+                self.phase = GamePhase::Playing;
+            }
+            "district_simpang" => {
+                self.board_seen = true;
+                self.travel_to_district(DistrictId::SimpangKemakmuran, true);
+                self.phase = GamePhase::Playing;
+            }
+            "district_gang" => {
+                self.board_seen = true;
+                self.travel_to_district(DistrictId::GangSempitHarapan, true);
+                self.phase = GamePhase::Playing;
+            }
+            "district_arteri" => {
+                self.board_seen = true;
+                self.travel_to_district(DistrictId::ArteriMedikaJaya, true);
                 self.phase = GamePhase::Playing;
             }
             "menu" => self.phase = GamePhase::Menu,
@@ -1146,10 +1325,18 @@ impl GameSession {
                 } else {
                     GamePhase::Playing
                 };
+                if let Ok(Some(raw_d)) =
+                    il_platform::Storage::read_string(&self.storage, &Self::district_key(self.save_slot))
+                {
+                    self.active_district = DistrictId::from_key(&raw_d);
+                } else {
+                    self.active_district = Self::job_district(&self.run.job_id, self.run.day as u64);
+                }
                 self.toast = format!(
-                    "Melanjutkan Hari {} sebagai {} ({}).",
+                    "Melanjutkan Hari {} sebagai {} di {} ({}).",
                     self.run.day + 1,
                     self.job_name(),
+                    self.active_district.profile().name,
                     self.clock_text()
                 );
             }
@@ -1274,8 +1461,13 @@ impl GameSession {
                     .job(&job_id)
                     .map(|j| j.nama.as_str())
                     .unwrap_or(&job_id);
+                let target_d = Self::job_district(&job_id, listing.id);
+                self.active_district = target_d;
                 self.worked_today = false;
-                format!("DITERIMA sebagai {nama}! Ikuti penanda biru di peta [M].")
+                format!(
+                    "DITERIMA sebagai {nama} di {}! Buka peta [M] untuk pindah lokasi.",
+                    target_d.profile().name
+                )
             }
             ApplyOutcome::Rejected { reason, chance } => {
                 format!("Ditolak ({:.0}% peluang): {reason}", chance * 100.0)
@@ -1700,7 +1892,14 @@ impl GameSession {
         };
         self.save_failed = false;
         match save_session(&mut self.storage, self.save_slot, &self.run, &snap) {
-            Ok(()) => self.has_saved_run = true,
+            Ok(()) => {
+                self.has_saved_run = true;
+                let _ = il_platform::Storage::write_string(
+                    &mut self.storage,
+                    &Self::district_key(self.save_slot),
+                    self.active_district.to_key(),
+                );
+            }
             Err(err) => {
                 self.save_failed = true;
                 self.toast = format!("Progres gagal disimpan. {err}");
@@ -2325,6 +2524,27 @@ mod tests {
         assert!(loaded.muted);
         assert_eq!(loaded.mouse_sens, 2.0);
         assert!(loaded.fullscreen);
+    }
+
+    #[test]
+    fn districts_roundtrip_and_map_jobs() {
+        let mut game = session();
+        game.start_new_run();
+        game.travel_to_district(DistrictId::SimpangKemakmuran, true);
+        assert_eq!(game.active_district, DistrictId::SimpangKemakmuran);
+        assert_eq!(
+            GameSession::job_district("supir_ambulans", 0),
+            DistrictId::ArteriMedikaJaya
+        );
+        assert_eq!(
+            GameSession::job_district("supir_angkot", 0),
+            DistrictId::SimpangKemakmuran
+        );
+        let mut reloaded = GameSession::with_storage(game.storage.clone(), false);
+        reloaded.save_slot = game.save_slot;
+        reloaded.continue_saved_run();
+        assert_eq!(reloaded.active_district, DistrictId::SimpangKemakmuran);
+        assert_eq!(ALL_DISTRICTS.len(), 4);
     }
 
     #[test]

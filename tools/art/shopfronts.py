@@ -9,7 +9,7 @@ BOARDS = [
     ("bengkel", "JAYA MOTOR", "SERVIS    /    GANTI OLI    /    TAMBAL BAN", "#9f2f1f", "#ffe06c"),
     ("padang", "RM  MINANG RAYA", "MASAKAN PADANG    •    BUNGKUS & MAKAN DI SINI", "#8a231e", "#fcd378"),
     ("laundry", "BERSIH LAUNDRY", "CUCI KILOAN    •    SETRIKA    •    EKSPRES", "#144662", "#a1e3e3"),
-    ("bakso", "BAKSO SOLO", "PAK NARTO", "#164d51", "#ffd588"),
+    ("bakso", "BAKSO URAT", "PAK NARTO", "#164d51", "#ffd588"),
     ("gorengan", "GORENGAN", "PISANG   •   BAKWAN   •   TAHU", "#982a1f", "#ffde97"),
     ("parkir", "PARKIR KOPDUS", "MOTOR   Rp2.000     |     MOBIL   Rp5.000", "#153657", "#f5deb0"),
 ]

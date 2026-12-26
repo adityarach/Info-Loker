@@ -261,13 +261,17 @@ pub fn collect_contacts(
             &mut Transform,
             Option<(&mut ParkableMotor, &mut Visibility)>,
             Option<&crate::parking::Customer>,
+            Option<&crate::world_view::DistrictHidden>,
         ),
         (Without<Player>, Without<crate::jakarta::Flow>),
     >,
     player: Single<Entity, With<Player>>,
 ) {
     contacts.discs.clear();
-    for (id, body, mut tf, motor, customer) in &mut actors {
+    for (id, body, mut tf, motor, customer, hidden) in &mut actors {
+        if hidden.is_some_and(|h| h.0) {
+            continue;
+        }
         if customer.is_some_and(|c| !c.on_foot || session.reset_parking) {
             continue;
         }
@@ -294,7 +298,10 @@ pub fn collect_contacts(
         contacts.place(id, *body, p, yaw);
     }
     if session.reset_parking {
-        for (id, kind, _, _, _) in &mut actors {
+        for (id, kind, _, _, _, hidden) in &mut actors {
+            if hidden.is_some_and(|h| h.0) {
+                continue;
+            }
             let (pos, yaw) = match kind {
                 Body::Ambulance => (session.amb_pos, session.amb_yaw),
                 Body::Angkot => (session.angkot_pos, session.angkot_yaw),
