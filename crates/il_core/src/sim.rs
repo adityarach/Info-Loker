@@ -361,6 +361,17 @@ impl<'a> Sim<'a> {
     /// - Tidak membayar gaji bila `work_fraction <= 0.0`.
     /// - Tidak pernah mengambil pinjol, mencicil utang, memilih event, atau melamar kerja otomatis.
     pub fn step_day_interactive(&mut self, state: &mut RunState, work_fraction: f32) -> DayReport {
+        self.step_day_interactive_opts(state, work_fraction, true)
+    }
+
+    /// Sama seperti `step_day_interactive`, tetapi memungkinkan pekerjaan tunai langsung
+    /// (seperti Tukang Parkir) melewati gaji harian tambahan saat tidur.
+    pub fn step_day_interactive_opts(
+        &mut self,
+        state: &mut RunState,
+        work_fraction: f32,
+        pay_wage: bool,
+    ) -> DayReport {
         if state.is_finished() {
             return DayReport {
                 day: state.day,
@@ -397,7 +408,7 @@ impl<'a> Sim<'a> {
         }
 
         let frac = work_fraction.clamp(0.0, 1.35);
-        let actual_wage = if worked {
+        let actual_wage = if worked && pay_wage {
             let fluct = if volatility > 0.0 {
                 1.0 + (self.rng.f32() * 2.0 - 1.0) * volatility
             } else {

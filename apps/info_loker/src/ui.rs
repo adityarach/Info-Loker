@@ -815,6 +815,7 @@ fn spawn_action_button(
 pub fn handle_game_input(
     keys: Res<ButtonInput<KeyCode>>,
     mut session: ResMut<GameSession>,
+    mut sleep_seq: ResMut<crate::sleep::SleepSeq>,
     mut actions: ResMut<PendingUiActions>,
     mut sfx: ResMut<SfxQueue>,
     mut player_q: Query<(&NearbyInteract, &mut CharAnimState), With<Player>>,
@@ -835,6 +836,7 @@ pub fn handle_game_input(
                 apply_action(UiAction::SkipOpening, &mut session, &mut sfx);
             }
         }
+        GamePhase::Sleeping => {}
         GamePhase::Roulette => {
             if keys.just_pressed(KeyCode::Escape) {
                 apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut sfx);
@@ -993,13 +995,14 @@ pub fn handle_game_input(
                             }
                         }
                         Some((Interact::Home, _, _)) => {
-                            let before = session.run.day;
-                            session.try_sleep();
-                            sfx.0.push(if session.run.day > before {
-                                SfxKind::Cash
+                            if session.can_sleep_now() {
+                                let from = session.player_pos;
+                                sleep_seq.begin(&mut session, from);
+                                sfx.0.push(SfxKind::Click);
                             } else {
-                                SfxKind::Click
-                            });
+                                session.try_sleep();
+                                sfx.0.push(SfxKind::Click);
+                            }
                         }
                         Some((Interact::WarungMeal, _, _)) => {
                             anim.play_one_shot(AnimClip::Interact, 1.0);
@@ -1800,16 +1803,19 @@ pub fn update_hud(
             *pvis = Visibility::Visible;
             ptxt.set_if_neq(Text(match kind {
                 Interact::Board => "[E] Cari pekerjaan lain (opsional)".into(),
+                Interact::Home if session.is_parking_job() && session.can_sleep_now() => {
+                    "[E] Masuk kos & tidur (rekap hari)".into()
+                }
                 Interact::Home if session.shift_work_fraction() >= 1. => {
-                    "[E] Tidur dan terima upah".into()
+                    "[E] Masuk kos & tidur (rekap hari)".into()
                 }
                 Interact::Home if session.shift_work_fraction() > 0. => {
-                    "[E] Akhiri lebih awal · upah sebagian".into()
+                    "[E] Masuk kos & istirahat".into()
                 }
                 Interact::Home if session.clock_h < 18. => {
-                    "Kos Putra · Kerja dulu sebelum tidur".into()
+                    "Kos Putra · Layani minimal 1 dulu sebelum tidur".into()
                 }
-                Interact::Home => "[E] Tidur di kos".into(),
+                Interact::Home => "[E] Masuk kos & tidur".into(),
                 Interact::EnterAngkot => "[F] Naik angkot".into(),
                 Interact::EnterAmbulans => "[F] Naik ambulans".into(),
                 _ => format!("[E] {lbl}"),
@@ -2060,7 +2066,11 @@ pub fn rebuild_modal_ui(
     }
     if let Ok(mut bg) = bg_q.single_mut() {
         *bg = match session.phase {
-            GamePhase::Playing | GamePhase::Jakarta | GamePhase::Opening | GamePhase::Menu => {
+            GamePhase::Playing
+            | GamePhase::Sleeping
+            | GamePhase::Jakarta
+            | GamePhase::Opening
+            | GamePhase::Menu => {
                 BackgroundColor(Color::NONE)
             }
             GamePhase::Pause | GamePhase::Settings => {
@@ -2075,7 +2085,7 @@ pub fn rebuild_modal_ui(
     commands
         .entity(host)
         .with_children(|root| match session.phase {
-            GamePhase::Playing => {}
+            GamePhase::Playing | GamePhase::Sleeping => {}
             GamePhase::Opening => build_opening_overlay(root, &session, &fonts),
             GamePhase::Roulette => build_roulette_card(root, &session, &fonts),
             GamePhase::Settings => build_settings_card(root, &session, &fonts),

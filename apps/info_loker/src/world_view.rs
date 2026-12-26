@@ -2109,7 +2109,7 @@ pub fn move_player_angkot_and_camera(
     motors_q: Query<(Entity, &Transform, &ParkableMotor), MotorReadFilter>,
 ) {
     let dt = time.delta_secs().min(0.08);
-    if session.phase == GamePhase::Jakarta {
+    if matches!(session.phase, GamePhase::Jakarta | GamePhase::Sleeping) {
         return;
     }
     session.tick_clock(time.delta_secs());

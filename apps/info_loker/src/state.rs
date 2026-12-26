@@ -138,6 +138,7 @@ pub enum GamePhase {
     Board,
     Map,
     Jakarta,
+    Sleeping,
     Event,
     BukuNasib,
     Credits,
@@ -763,7 +764,13 @@ impl GameSession {
                 self.phase = GamePhase::Phone;
             }
             "map" => self.phase = GamePhase::Map,
-            "jakarta" => self.phase = GamePhase::Jakarta,
+            "jakarta" | "jakarta_driver" => self.phase = GamePhase::Jakarta,
+            "sleep_bed" | "sleep_dark" | "sleep_wake" => {
+                self.parked_today = 3;
+                self.shift_cash_earned = 14_000;
+                self.has_fan = true;
+                self.phase = GamePhase::Sleeping;
+            }
             "help" | "howto" => {
                 self.help_return = GamePhase::Menu;
                 self.phase = GamePhase::Help;
@@ -2070,19 +2077,22 @@ impl GameSession {
     }
 
     pub fn setoran(&self) -> i64 {
-        if self.is_parking_job() && self.parked_today >= 3 {
-            20_000
-        } else if self.is_angkot_job() && self.angkot_stops_today >= 3 {
+        // Tukang parkir murni tunai di tempat — tidak ada setoran/upah harian otomatis saat tidur.
+        if self.is_angkot_job() && self.angkot_stops_today >= 3 {
             25_000
         } else {
             0
         }
     }
 
+    pub fn can_sleep_now(&self) -> bool {
+        self.shift_work_fraction() > 0.0 || self.clock_h >= 18.0
+    }
+
     pub fn try_sleep(&mut self) {
-        if self.shift_work_fraction() <= 0.0 && self.clock_h < 18.0 {
+        if !self.can_sleep_now() {
             self.toast =
-                "Belum kerja hari ini! Kerja dulu biar dapat upah, atau tunggu malam (>=18:00)."
+                "Belum melayani apa pun hari ini! Layani minimal 1 kendaraan dulu, atau tunggu malam (>=18:00)."
                     .into();
             return;
         }
@@ -2094,8 +2104,9 @@ impl GameSession {
         let mut sim = Sim::new(&self.content, seed);
         let work_frac = self.shift_work_fraction();
         let setoran = self.setoran();
+        let cash_only = self.is_parking_job();
         self.run.uang -= setoran;
-        let report = sim.step_day_interactive(&mut self.run, work_frac);
+        let report = sim.step_day_interactive_opts(&mut self.run, work_frac, !cash_only);
         let net = report.wage_earned + self.shift_cash_earned
             - self.park_complaints
             - setoran
@@ -2103,18 +2114,31 @@ impl GameSession {
         if self.has_fan {
             self.run.stats.add(StatKey::Waras, 10);
         }
-        let mut msg = format!(
-            "Hari {} ({how}, kerja {:.0}%): upah Rp {} + tunai Rp {} - komplain Rp {} - setoran Rp {} - hidup Rp {} = {}Rp {}",
-            self.run.day,
-            work_frac * 100.0,
-            fmt_rp(report.wage_earned),
-            fmt_rp(self.shift_cash_earned),
-            fmt_rp(self.park_complaints),
-            fmt_rp(setoran),
-            fmt_rp(report.living_cost),
-            if net >= 0 { "+" } else { "-" },
-            fmt_rp(net.abs())
-        );
+        let mut msg = if cash_only {
+            format!(
+                "Hari {} ({how}, {} dilayani): tunai langsung Rp {} - komplain Rp {} - hidup Rp {} = {}Rp {}",
+                self.run.day,
+                self.parked_today,
+                fmt_rp(self.shift_cash_earned),
+                fmt_rp(self.park_complaints),
+                fmt_rp(report.living_cost),
+                if net >= 0 { "+" } else { "-" },
+                fmt_rp(net.abs())
+            )
+        } else {
+            format!(
+                "Hari {} ({how}, kerja {:.0}%): upah Rp {} + tunai Rp {} - komplain Rp {} - setoran Rp {} - hidup Rp {} = {}Rp {}",
+                self.run.day,
+                work_frac * 100.0,
+                fmt_rp(report.wage_earned),
+                fmt_rp(self.shift_cash_earned),
+                fmt_rp(self.park_complaints),
+                fmt_rp(setoran),
+                fmt_rp(report.living_cost),
+                if net >= 0 { "+" } else { "-" },
+                fmt_rp(net.abs())
+            )
+        };
         if let Some(ref p) = report.promoted_to {
             let nama = self.content.job(p).map(|j| j.nama.as_str()).unwrap_or(p);
             msg.push_str(&format!(" · NAIK JABATAN ke {nama}!"));
@@ -2414,6 +2438,7 @@ mod tests {
         );
         let mut app = App::new();
         app.insert_resource(game)
+            .init_resource::<crate::sleep::SleepSeq>()
             .init_resource::<crate::ui::PendingUiActions>()
             .init_resource::<crate::sfx::SfxQueue>()
             .add_systems(Update, crate::ui::handle_game_input);
@@ -2684,6 +2709,7 @@ mod tests {
         game.phase = GamePhase::Menu;
         let mut app = App::new();
         app.insert_resource(game)
+            .init_resource::<crate::sleep::SleepSeq>()
             .init_resource::<PendingUiActions>()
             .init_resource::<SfxQueue>()
             .add_systems(Update, handle_game_input);
@@ -2847,10 +2873,14 @@ mod tests {
             game.record_parking_cash(Interact::ParkVehicle);
         }
         game.record_parking_complaint();
+        assert_eq!(game.setoran(), 0);
         game.try_sleep();
         let delta = game.run.uang - before;
         let sign = if delta < 0 { "-" } else { "+" };
-        assert!(game.day_summary.contains("setoran Rp 20.000"));
+        // Tukang parkir murni tunai langsung: tanpa setoran Rp 20.000 & tanpa upah ganda saat tidur!
+        assert!(game.day_summary.contains("tunai langsung Rp 6.000"));
+        assert!(!game.day_summary.contains("setoran"));
+        assert!(!game.day_summary.contains("upah Rp"));
         assert!(
             game.day_summary
                 .ends_with(&format!("= {sign}Rp {}", fmt_rp(delta.abs())))
@@ -2862,6 +2892,149 @@ mod tests {
         game.amb_has_patient = true;
         game.complete_ambulans_delivery();
         assert_eq!(game.shift_work_fraction(), 1.0);
+    }
+
+    #[test]
+    fn long_session_enter_exit_angkot_and_ambulans() {
+        use crate::district::{AMB_BAY_POS, ANGKOT_BAY_POS, build_district_colliders};
+        use crate::motion::{Body, Contacts};
+        let boxes = build_district_colliders();
+        let mut contacts = Contacts::default();
+        let player_id = Entity::from_bits(1);
+        let angkot_id = Entity::from_bits(2);
+        let amb_id = Entity::from_bits(3);
+        let mut game = session();
+        game.phase = GamePhase::Playing;
+
+        // Uji berulang naik -> jalan -> rem berhenti -> turun [F] pada angkot
+        game.run.job_id = "supir_angkot".into();
+        game.angkot_pos = ANGKOT_BAY_POS;
+        game.angkot_yaw = -std::f32::consts::FRAC_PI_2;
+        for cycle in 0..4 {
+            game.player_pos = game.angkot_pos + Vec2::new(0.0, -2.5);
+            assert!(game.can_enter_angkot(), "cycle {cycle}");
+            game.driving_angkot = true;
+            contacts.remove(player_id);
+            for _ in 0..120 {
+                let (p, y, v) = contacts.drive(
+                    angkot_id,
+                    game.angkot_pos,
+                    game.angkot_yaw,
+                    6.0,
+                    0.0,
+                    1.0 / 60.0,
+                    &boxes,
+                );
+                assert!(p.is_finite() && y.is_finite());
+                game.angkot_pos = p;
+                game.angkot_yaw = y;
+                game.angkot_speed = v;
+                game.player_pos = p;
+                contacts.place(angkot_id, Body::Van, p, y);
+            }
+            game.angkot_speed = 0.0;
+            let exit = contacts
+                .exit(player_id, game.angkot_pos, game.angkot_yaw, &boxes)
+                .expect("angkot door clear");
+            assert!(exit.is_finite());
+            game.driving_angkot = false;
+            game.player_pos = exit;
+            contacts.place(player_id, Body::Person, exit, 0.0);
+        }
+
+        // Uji berulang naik -> sirene -> jalan -> rem berhenti -> turun [F] pada ambulans
+        game.run.job_id = "supir_ambulans".into();
+        game.amb_pos = AMB_BAY_POS;
+        game.amb_yaw = AMB_BAY_YAW;
+        for cycle in 0..4 {
+            game.player_pos = game.amb_pos + Vec2::new(0.0, -2.4);
+            assert!(game.can_enter_ambulance(), "amb cycle {cycle}");
+            game.driving_ambulans = true;
+            game.amb_siren = cycle % 2 == 0;
+            contacts.remove(player_id);
+            for _ in 0..90 {
+                let (p, y, v) = contacts.drive(
+                    amb_id,
+                    game.amb_pos,
+                    game.amb_yaw,
+                    6.5,
+                    0.0,
+                    1.0 / 60.0,
+                    &boxes,
+                );
+                assert!(p.is_finite() && y.is_finite());
+                game.amb_pos = p;
+                game.amb_yaw = y;
+                game.amb_speed = v;
+                game.player_pos = p;
+                contacts.place(amb_id, Body::Van, p, y);
+            }
+            game.amb_speed = 0.0;
+            game.amb_siren = false;
+            let exit = contacts
+                .exit(player_id, game.amb_pos, game.amb_yaw, &boxes)
+                .expect("ambulance door clear");
+            assert!(exit.is_finite());
+            game.driving_ambulans = false;
+            game.player_pos = exit;
+            contacts.place(player_id, Body::Person, exit, 0.0);
+        }
+    }
+
+    #[test]
+    fn full_day_interactive_parking_morning_to_night() {
+        use crate::parking::{ParkScenario, next_arrival_delay, roll_patience, shopping_duration};
+        let mut game = session();
+        game.run.job_id = "tukang_parkir".into();
+        game.clock_h = 6.5;
+        let start_uang = game.run.uang;
+        let mut total_paid = 0_i64;
+        let mut rush_samples = vec![];
+        let mut morning_samples = vec![];
+        // Simulasi seharian penuh pagi 06:30 -> malam 22:30 melayani skenario acak langsung
+        for step in 0..24 {
+            game.clock_h = 6.5 + step as f32 * 0.66;
+            let is_car = step % 4 == 0;
+            let sc = ParkScenario::roll(&mut game, is_car);
+            let delay = next_arrival_delay(&mut game, is_car);
+            let pat = roll_patience(&mut game, sc, is_car);
+            let shop = shopping_duration(&mut game, sc, is_car);
+            assert!(delay > 0.0 && pat >= 28.0 && shop >= 7.0);
+            if game.clock_h < 10.5 && !is_car {
+                morning_samples.push(delay);
+            } else if (16.5..20.5).contains(&game.clock_h) && !is_car {
+                rush_samples.push(delay);
+            }
+            if sc != ParkScenario::SelfParkStubborn {
+                let (p_in, _) =
+                    game.record_parking_scenario(Interact::ParkVehicle, is_car, sc, false);
+                total_paid += p_in;
+                let (p_out, _) = game.record_parking_scenario(
+                    Interact::HelpExitVehicle,
+                    is_car,
+                    sc,
+                    p_in > 0,
+                );
+                total_paid += p_out;
+            } else {
+                let (p_out, _) =
+                    game.record_parking_scenario(Interact::HelpExitVehicle, is_car, sc, false);
+                total_paid += p_out;
+            }
+            // Sebelum jam 22:00 tidak pernah dipaksa pulang ke kos untuk gajian!
+            if game.clock_h < 22.0 && !game.extra_paid {
+                assert!(game.current_objective().title.contains("Kopdus"));
+            }
+        }
+        assert_eq!(game.run.uang, start_uang + total_paid);
+        assert!(game.parked_today >= 20);
+        // Akhiri hari dengan tidur di kos -> murni tunai tanpa setoran & tanpa upah tambahan
+        let uang_before_sleep = game.run.uang;
+        assert_eq!(game.setoran(), 0);
+        game.try_sleep();
+        assert_eq!(game.run.day, 1);
+        assert!(game.run.uang < uang_before_sleep); // hanya dipotong biaya hidup harian!
+        assert!(!game.day_summary.contains("setoran"));
     }
 
     #[test]

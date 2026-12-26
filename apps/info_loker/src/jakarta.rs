@@ -1,10 +1,11 @@
 //! An independent practice trip. Local save coordinates and shift time never move.
 use crate::{
+    anims::{AnimClip, CharAnimState},
     corridor::EASTBOUND,
     effects::Machine,
     motion::Body,
     state::{GamePhase, GameSession},
-    world_view::{FollowCamera, PlayerAngkot},
+    world_view::{FollowCamera, Player, PlayerAngkot},
 };
 use bevy::{gltf::GltfAssetLabel, prelude::*};
 
@@ -195,9 +196,17 @@ pub fn setup(
                         .with_rotation(Quat::from_rotation_y(x)),
                 ));
             }
+            let drv_models: &[(&str, &str)] = &[
+                ("man_casual", "models/kota/man_casual_anim.glb"),
+                ("bapak_peci", "models/kota/bapak_peci_anim.glb"),
+                ("woman_casual", "models/kota/woman_casual_anim.glb"),
+                ("man_worker", "models/kota/man_worker_anim.glb"),
+                ("ibu_hijab", "models/kota/ibu_hijab_anim.glb"),
+            ];
             for i in 0..18 {
                 let x = START - 152. + (i / 2) as f32 * 37. + (i % 2) as f32 * 17.;
                 let side = if i % 2 == 0 { 1. } else { 3.7 };
+                let (drv_key, drv_path) = drv_models[i % drv_models.len()];
                 root.spawn((
                     scene(if i % 3 == 0 {
                         "mobil_city_silver"
@@ -212,12 +221,38 @@ pub fn setup(
                         speed: if side > 2. { 14. } else { 10. },
                     },
                     pose(x, side, 0.),
-                ));
+                ))
+                .with_children(|car| {
+                    // Pengemudi RHD terlihat jelas di balik kaca transparan lalu lintas koridor!
+                    car.spawn((
+                        CharAnimState::new(drv_key, AnimClip::Drive),
+                        Transform::from_translation(crate::parking::CAR_SEAT),
+                        Visibility::Inherited,
+                    ))
+                    .with_children(|d| {
+                        d.spawn((
+                            WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(drv_path))),
+                            Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                        ));
+                    });
+                });
             }
         });
 }
 
-type CamFilter = (With<FollowCamera>, Without<Flow>, Without<PlayerAngkot>);
+type CamFilter = (
+    With<FollowCamera>,
+    Without<Flow>,
+    Without<PlayerAngkot>,
+    Without<Player>,
+);
+type PlayerDriveFilter = (
+    With<Player>,
+    Without<Flow>,
+    Without<PlayerAngkot>,
+    Without<District>,
+    Without<StopMarker>,
+);
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update(
     session: Res<GameSession>,
@@ -226,8 +261,12 @@ pub fn update(
     mut lesson: ResMut<Lesson>,
     mut district: Single<&mut Visibility, With<District>>,
     mut stops: Query<(&StopMarker, &mut Visibility), Without<District>>,
-    mut bus: Single<&mut Transform, (With<PlayerAngkot>, Without<Flow>)>,
-    mut cars: Query<(&mut Flow, &mut Transform)>,
+    mut bus: Single<&mut Transform, (With<PlayerAngkot>, Without<Flow>, Without<Player>)>,
+    mut player_q: Query<(&mut Transform, &mut Visibility, &mut CharAnimState), PlayerDriveFilter>,
+    mut cars: Query<
+        (&mut Flow, &mut Transform),
+        (Without<PlayerAngkot>, Without<Player>, Without<FollowCamera>),
+    >,
     mut camera: Single<&mut Transform, CamFilter>,
     mut labels: Query<&mut Text, With<TripText>>,
 ) {
@@ -255,6 +294,12 @@ pub fn update(
     );
     let x = lesson.x;
     **bus = pose(x, lesson.lane, lesson.slip);
+    if let Ok((mut ptf, mut pvis, mut anim)) = player_q.single_mut() {
+        *pvis = Visibility::Visible;
+        ptf.translation = bus.transform_point(crate::parking::VAN_SEAT);
+        ptf.rotation = bus.rotation;
+        anim.set_locomotion(AnimClip::Drive);
+    }
     for (mut car, mut tf) in &mut cars {
         car.x = x + ((car.x + dt * car.speed - x + 166.5).rem_euclid(333.) - 166.5);
         *tf = pose(car.x, car.side, 0.);
@@ -266,11 +311,19 @@ pub fn update(
             Visibility::Hidden
         };
     }
-    camera.translation = Vec3::new(ORIGIN + x - 8., 3.95, road(x - 8.) + lesson.lane);
-    camera.look_at(
-        Vec3::new(ORIGIN + x + 6., 1.14, road(x + 6.) + lesson.lane),
-        Vec3::Y,
-    );
+    if std::env::var("INFO_LOKER_DEBUG").as_deref() == Ok("jakarta_driver") {
+        let bx = ORIGIN + x;
+        let bz = road(x) + lesson.lane;
+        // Ambil sudut depan-kiri dari trotoar agar bebas halangan mobil di lajur kanan!
+        camera.translation = Vec3::new(bx + 3.6, 1.98, bz - 2.35);
+        camera.look_at(Vec3::new(bx + 0.6, 1.36, bz + 0.25), Vec3::Y);
+    } else {
+        camera.translation = Vec3::new(ORIGIN + x - 8., 3.95, road(x - 8.) + lesson.lane);
+        camera.look_at(
+            Vec3::new(ORIGIN + x + 6., 1.14, road(x + 6.) + lesson.lane),
+            Vec3::Y,
+        );
+    }
     for mut text in &mut labels {
         text.set_if_neq(Text(lesson.message()));
     }

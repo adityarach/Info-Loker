@@ -16,6 +16,7 @@ mod osm_skyline;
 mod parking;
 mod procedural;
 mod sfx;
+mod sleep;
 mod state;
 mod steering;
 mod textures;
@@ -144,6 +145,7 @@ fn main() {
     .init_resource::<motion::Contacts>()
     .init_resource::<navigation::Route>()
     .init_resource::<jakarta::Lesson>()
+    .init_resource::<sleep::SleepSeq>()
     .init_resource::<weather_fx::WeatherTimers>()
     .add_systems(
         Startup,
@@ -154,6 +156,7 @@ fn main() {
             ambulance::setup_ambulance_and_pax,
             navigation::setup,
             jakarta::setup,
+            sleep::setup_kos_bedroom,
             ui::setup_ui,
             sfx::setup_sfx,
         ),
@@ -171,6 +174,7 @@ fn main() {
             parking::animate_doors,
             parking::helmets,
             (jakarta::update, effects::update).chain(),
+            sleep::update_sleep_cutscene,
             anims::update_char_animations,
             (
                 weather_fx::update_weather_fx,
