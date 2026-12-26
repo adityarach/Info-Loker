@@ -150,6 +150,9 @@ fn main() {
     .init_resource::<creator::HeroAppearance>()
     .init_resource::<creator::CreatorState>()
     .init_resource::<weather_fx::WeatherTimers>()
+    .init_resource::<ui::PhoneSlideAnim>()
+    .init_resource::<sfx::SpatialAudioState>()
+    .init_resource::<sfx::SpatialSfxQueue>()
     .add_systems(
         Startup,
         (
@@ -200,6 +203,7 @@ fn main() {
                 ui::update_opening_ui,
                 ui::update_hud,
                 ui::rebuild_modal_ui,
+                ui::animate_phone_popup,
                 ui::update_board_selection_ui,
                 ui::animate_board_flyers,
                 sfx::sync_audio_and_window,

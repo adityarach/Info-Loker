@@ -832,10 +832,13 @@ pub fn sync_hero_appearance(
                 {
                     Some(HAIR_COLORS[appearance.hair_color_idx].1)
                 } else if t.contains("shirt") || t.contains("polo") || t.contains("sweater") {
+                    mat.cull_mode = None;
                     Some(TOP_COLORS[appearance.top_color_idx].1)
                 } else if t.contains("pants") || t.contains("shorts") {
+                    mat.cull_mode = None;
                     Some(BOTTOM_COLORS[appearance.bottom_color_idx].1)
                 } else if t.contains("shoes") || t.contains("boots") {
+                    mat.cull_mode = None;
                     Some(SHOE_COLORS[appearance.shoes_color_idx].1)
                 } else {
                     None

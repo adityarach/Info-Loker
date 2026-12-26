@@ -9,8 +9,8 @@ pub const SIDEWALK_Y: f32 = 0.12;
 pub const PARKING_Y: f32 = SIDEWALK_Y;
 pub const GROUND_Y: f32 = 0.0;
 
-pub const WORLD_MIN: f32 = -62.0;
-pub const WORLD_MAX: f32 = 62.0;
+pub const WORLD_MIN: f32 = -114.0;
+pub const WORLD_MAX: f32 = 114.0;
 
 /// Area Lahan Parkir Pasar (Southeast block)
 pub const PARKING_MIN: Vec2 = Vec2::new(10.0, 7.6);

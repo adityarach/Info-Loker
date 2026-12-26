@@ -161,16 +161,16 @@ def parent_and_weight(obj, rig, bone_weights):
 
 
 def add_peci(rig, hb):
-    """Indonesian velvet peci / songkok fitted snugly on top of the evaluated skull."""
+    """Indonesian velvet peci / songkok fitted snugly low around the forehead."""
     bm = bmesh.new()
     segs = 36
-    rx = hb["rx"] * 1.00
+    rx = hb["rx"] * 0.99
     ry = hb["ry"] * 0.99
-    z_base = hb["z_max"] - 0.048
-    h = 0.098
+    z_base = hb["z_max"] - 0.068
+    h = 0.095
     rings = [
-        (0.0, 1.01),
-        (0.014, 1.02),
+        (0.0, 1.00),
+        (0.014, 1.015),
         (h * 0.55, 0.985),
         (h * 0.92, 0.935),
         (h, 0.87),
@@ -180,8 +180,7 @@ def add_peci(rig, hb):
         ring = []
         for i in range(segs):
             ang = 2.0 * math.pi * i / segs
-            # Slight authentic songkok boat profile: slightly taller front/back crest
-            crest = 0.008 * (abs(math.sin(ang)) ** 2) * (dz / h)
+            crest = 0.007 * (abs(math.sin(ang)) ** 2) * (dz / h)
             x = math.cos(ang) * rx * scale
             y = math.sin(ang) * ry * scale
             ring.append(bm.verts.new((x, y, dz + crest)))
@@ -196,47 +195,47 @@ def add_peci(rig, hb):
     for i in range(segs):
         j = (i + 1) % segs
         bm.faces.new((top_ring[i], top_ring[j], top_center))
-    # Slight backward tilt like a real worn peci
-    bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(-6.0), 3, "X"))
-    bmesh.ops.translate(bm, verts=bm.verts, vec=(hb["cx"], hb["cy"] + 0.008, z_base))
+    bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(-5.0), 3, "X"))
+    bmesh.ops.translate(bm, verts=bm.verts, vec=(hb["cx"], hb["cy"] + 0.006, z_base))
     mesh = bpy.data.meshes.new("NPC_Peci")
     bm.to_mesh(mesh)
     bm.free()
     obj = bpy.data.objects.new("NPC_Peci", mesh)
     bpy.context.collection.objects.link(obj)
-    obj.data.materials.append(make_pbr_mat("Mat_Peci", (0.032, 0.032, 0.036, 1.0), roughness=0.92, specular=0.10))
+    obj.data.materials.append(make_pbr_mat("Mat_Peci", (0.022, 0.022, 0.026, 1.0), roughness=0.94, specular=0.08))
     parent_and_weight(obj, rig, {"head": lambda _p: 1.0})
     return obj
 
 
 def add_safety_helmet(rig, hb):
-    """Glossy yellow Indonesian proyek safety helmet with front brim and top ridge."""
+    """Industrial yellow safety helmet seated DEEP down over the skull (right above eyebrows & ears)."""
     bm = bmesh.new()
-    segs = 32
-    rings_n = 10
-    rx = hb["rx"] + 0.022
-    ry = hb["ry"] + 0.028
-    z_base = hb["z_max"] - 0.070
-    h = 0.112
+    segs = 36
+    rings_n = 12
+    rx = hb["rx"] + 0.017
+    ry = hb["ry"] + 0.023
+    # Sit right above the eyebrows/temples (~11.8cm below crown) instead of floating on top!
+    z_base = hb["z_max"] - 0.118
+    h = 0.134
     rings = []
     for ri in range(rings_n + 1):
         t = ri / rings_n
         phi = t * (math.pi * 0.5)
-        rad = math.cos(phi)
-        z = math.sin(phi) * h
+        rad = math.cos(phi) ** 0.88
+        z = (math.sin(phi) ** 0.92) * h
         ring = []
         for i in range(segs):
             ang = 2.0 * math.pi * i / segs
             ca, sa = math.cos(ang), math.sin(ang)
             x = ca * rx * rad
             y = sa * ry * rad
-            # Rounded construction dome with gentle central crown rib
-            ridge = 0.008 * math.exp(-((x / 0.032) ** 2)) * (0.25 + 0.75 * math.sin(phi))
+            # Subtle flat industrial center rib (never a pointed triangle!)
+            ridge = 0.006 * math.exp(-((x / 0.036) ** 2)) * (0.35 + 0.65 * math.sin(phi))
             brim = 0.0
             if ri == 0:
-                brim = 0.018 + (0.044 * max(0.0, -sa) ** 1.7)
+                brim = 0.020 + (0.048 * max(0.0, -sa) ** 1.6)
             elif ri == 1:
-                brim = 0.009 + (0.018 * max(0.0, -sa) ** 1.9)
+                brim = 0.010 + (0.020 * max(0.0, -sa) ** 1.8)
             ring.append(bm.verts.new((x + ca * brim, y + sa * brim, z + ridge)))
         rings.append(ring)
     for r in range(len(rings) - 1):
@@ -244,13 +243,23 @@ def add_safety_helmet(rig, hb):
         for i in range(segs):
             j = (i + 1) % segs
             bm.faces.new((r0[i], r0[j], r1[j], r1[i]))
-    bmesh.ops.translate(bm, verts=bm.verts, vec=(hb["cx"], hb["cy"] + 0.002, z_base))
+    # Close inner dark rim under brim so helmet reads solid from below
+    inner = [
+        bm.verts.new((math.cos(2.0 * math.pi * i / segs) * (rx - 0.004), math.sin(2.0 * math.pi * i / segs) * (ry - 0.004), 0.002))
+        for i in range(segs)
+    ]
+    for i in range(segs):
+        j = (i + 1) % segs
+        bm.faces.new((rings[0][j], rings[0][i], inner[i], inner[j]))
+    bmesh.ops.translate(bm, verts=bm.verts, vec=(hb["cx"], hb["cy"] + 0.004, z_base))
     mesh = bpy.data.meshes.new("NPC_Helmet")
     bm.to_mesh(mesh)
     bm.free()
     obj = bpy.data.objects.new("NPC_Helmet", mesh)
     bpy.context.collection.objects.link(obj)
-    obj.data.materials.append(make_pbr_mat("Mat_Helmet", (0.86, 0.54, 0.02, 1.0), roughness=0.22, specular=0.6))
+    mat = make_pbr_mat("Mat_Helmet", (0.90, 0.56, 0.02, 1.0), roughness=0.22, specular=0.6)
+    mat.use_backface_culling = False
+    obj.data.materials.append(mat)
     parent_and_weight(obj, rig, {"head": lambda _p: 1.0})
     return obj
 
@@ -288,14 +297,17 @@ def add_hijab(rig, hb):
             ring.append(bm.verts.new((x, y, z)))
         rings.append(ring)
     for r in range(len(rings) - 1):
-        open_amt = max(layers[r][3], layers[r + 1][3])
         r0, r1 = rings[r], rings[r + 1]
+        z_mid_f = (layers[r][0] + layers[r + 1][0]) * 0.5
         for i in range(segs):
             j = (i + 1) % segs
             ang_mid = 2.0 * math.pi * (i + 0.5) / segs
-            # Leave clean oval opening over face (-Y side, where sin(ang) < 0)
-            if open_amt > 0.05 and math.sin(ang_mid) < -0.55 and abs(math.cos(ang_mid)) < open_amt:
-                continue
+            # True smooth elliptical face cutout over front (-Y side)
+            if math.sin(ang_mid) < -0.45:
+                u = math.cos(ang_mid) / 0.72
+                v = (z_mid_f - (z_chin + 0.115)) / 0.105
+                if u * u + v * v < 1.0:
+                    continue
             bm.faces.new((r0[i], r0[j], r1[j], r1[i]))
     top_c = bm.verts.new((hb["cx"], hb["cy"] + 0.012, z_top + 0.006))
     for i in range(segs):
@@ -306,7 +318,9 @@ def add_hijab(rig, hb):
     obj = bpy.data.objects.new("NPC_Hijab", mesh)
     bpy.context.collection.objects.link(obj)
     # Deep maroon in linear RGB (0.48 looked coral-pink!)
-    obj.data.materials.append(make_pbr_mat("Mat_Hijab", (0.18, 0.022, 0.036, 1.0), roughness=0.90, specular=0.12))
+    hmat = make_pbr_mat("Mat_Hijab", (0.18, 0.022, 0.036, 1.0), roughness=0.90, specular=0.12)
+    hmat.use_backface_culling = False
+    obj.data.materials.append(hmat)
     # Smoothly blend weights from spine_03 (shoulders/collar) -> neck_01 -> head!
     def w_head(p):
         t = (p.z - (z_chin - 0.04)) / 0.08
@@ -391,7 +405,7 @@ def build_npc(key):
     normalize_principled(basemesh, roughness=0.58, max_tex=512)
     tune_simple_mat(basemesh, roughness=0.56, base_factor=spec["skin_tint"])
 
-    def attach(name, rel, asset_type, *, alpha_mask=False, alpha_cutoff=0.35, roughness=None, max_tex=512):
+    def attach(name, rel, asset_type, *, alpha_mask=False, alpha_cutoff=0.35, roughness=None, max_tex=512, double_sided=False):
         obj = HS.add_mhclo_asset(
             ensure_asset(rel),
             basemesh,
@@ -404,7 +418,7 @@ def build_npc(key):
             import_weights=True,
         )
         obj.name = name
-        normalize_principled(obj, alpha_mask=alpha_mask, alpha_cutoff=alpha_cutoff, roughness=roughness, max_tex=max_tex)
+        normalize_principled(obj, alpha_mask=alpha_mask, alpha_cutoff=alpha_cutoff, roughness=roughness, max_tex=max_tex, double_sided=double_sided)
         return obj
 
     # Brown eyes (single opaque sphere, zero cornea glare)
@@ -447,7 +461,7 @@ def build_npc(key):
         bm.free()
         tune_simple_mat(go, roughness=0.22, base_factor=(0.14, 0.15, 0.18))
 
-    suit = attach("Suit_Main", spec["suit"], "Clothes", roughness=0.82, max_tex=512)
+    suit = attach("Suit_Main", spec["suit"], "Clothes", roughness=0.82, max_tex=512, double_sided=True)
     clothes_objs = [suit]
     if spec.get("extra_bottom"):
         # Desaturate/lift sweater texture on ibu_hijab so sage/cream reads cleanly
@@ -464,31 +478,50 @@ def build_npc(key):
                         n.image.pixels.foreach_set(px)
                         n.image.update()
                         n.image.pack()
-        bot = attach("Bottom_Main", spec["extra_bottom"], "Clothes", roughness=0.86, max_tex=512)
+        bot = attach("Bottom_Main", spec["extra_bottom"], "Clothes", roughness=0.86, max_tex=512, double_sided=True)
         tune_simple_mat(bot, roughness=0.86, base_factor=spec["extra_bottom_tint"])
         clothes_objs.append(bot)
     tune_simple_mat(suit, roughness=0.84, base_factor=spec["suit_tint"])
-    shoes = attach("Shoes_Main", spec["shoes"], "Clothes", roughness=0.68, max_tex=256)
+    shoes = attach("Shoes_Main", spec["shoes"], "Clothes", roughness=0.68, max_tex=256, double_sided=True)
     clothes_objs.append(shoes)
     for obj in clothes_objs:
         obj.data.update()
-        # Ensure modest sweater clears high-waisted trousers cleanly with zero belly-hem z-poke
+        # Ensure generous fabric clearance over animated joints (prevents ANY skin poking holes!)
         if obj.name == "Suit_Main" and spec.get("extra_bottom"):
-            dist = 0.018
+            dist = 0.020
         elif obj.name == "Bottom_Main":
-            dist = 0.002
+            dist = 0.004
+        elif obj.name == "Suit_Main":
+            dist = 0.012
         else:
-            dist = 0.006
+            dist = 0.008
         for v in obj.data.vertices:
             v.co += v.normal * dist
         obj.data.update()
 
-    # Strip internal MakeHuman helper verts AFTER fitting all mhclo assets
+    # Measure exact feet ground Z and head bounds BEFORE applying clothes Mask modifiers
+    # (otherwise masked boots/trousers erase foot vertices and shift NPC grounding!)
+    bpy.context.view_layer.update()
+    raw_foot_z = min(v.co.z for v in basemesh.data.vertices)
+    hb = measure_head(basemesh)
+
+    # For single-outfit NPCs, APPLY clothes Mask modifiers so covered body skin is permanently
+    # removed (making it impossible for elbows/belly/back/shoulders to poke holes through clothes!)
+    for m in list(basemesh.modifiers):
+        if m.type == "MASK":
+            if m.name.lower() != "hide helpers" and "helper" not in m.name.lower():
+                try:
+                    bpy.ops.object.select_all(action="DESELECT")
+                    basemesh.select_set(True)
+                    bpy.context.view_layer.objects.active = basemesh
+                    bpy.ops.object.modifier_apply(modifier=m.name)
+                except Exception as exc:
+                    print(f"WARN apply mask {m.name}: {exc}")
+    # Strip remaining internal MakeHuman helper verts AFTER fitting all mhclo assets & applying clothes masks
     remove_clothes_masks_and_helpers(basemesh)
 
     # Fit Indonesian headgear snugly onto the clean evaluated head!
     bpy.context.view_layer.update()
-    hb = measure_head(basemesh)
     if spec["headgear"] == "peci":
         add_peci(rig, hb)
     elif spec["headgear"] == "helmet":
@@ -496,11 +529,9 @@ def build_npc(key):
     elif spec["headgear"] == "hijab":
         add_hijab(rig, hb)
 
-    # Ground rig cleanly at z = 0.000
-    bpy.context.view_layer.update()
-    foot_z = min(v.co.z for v in basemesh.data.vertices)
-    if abs(foot_z) > 0.001:
-        rig.location.z = -foot_z
+    # Ground rig cleanly at z = 0.000 using true pre-mask foot Z!
+    if abs(raw_foot_z) > 0.001:
+        rig.location.z = -raw_foot_z
         bpy.context.view_layer.update()
 
     retargeted = retarget_animations(rig, SRC_ANIM_GLB)

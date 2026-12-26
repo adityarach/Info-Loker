@@ -106,7 +106,7 @@ def ensure_asset(rel):
     return str(p)
 
 
-def normalize_principled(obj, *, alpha_mask=False, alpha_cutoff=0.35, glass=False, roughness=None, base_tint=None, max_tex=1024):
+def normalize_principled(obj, *, alpha_mask=False, alpha_cutoff=0.35, glass=False, roughness=None, base_tint=None, max_tex=1024, double_sided=False):
     """Ensure every material on `obj` exports cleanly to glTF Principled BSDF for Bevy 0.20."""
     if not obj.data or not hasattr(obj.data, "materials"):
         return
@@ -114,6 +114,8 @@ def normalize_principled(obj, *, alpha_mask=False, alpha_cutoff=0.35, glass=Fals
         mat = slot.material
         if not mat or not mat.use_nodes:
             continue
+        if double_sided:
+            mat.use_backface_culling = False
         nt = mat.node_tree
         bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
         if not bsdf:
@@ -259,24 +261,26 @@ def retarget_animations(dst_rig, src_glb):
     dst_rig.data.pose_position = "REST"
     bpy.context.view_layer.update()
 
-    # Align upper limbs only (preserve natural forearm/calf/neck bone roll with zero elbow twist!)
+    # Align upper limbs AND measure lower-arm alignment separately so standing clips
+    # do NOT inherit MPFB2's +43 deg forward-bent REST forearm angle (which caused robot/claw arms!)
     src_mw_rot = src_rig.matrix_world.to_quaternion().to_matrix()
     dst_mw_rot = dst_rig.matrix_world.to_quaternion().to_matrix()
     q_align_map = {}
-    for chain_pairs in [
-        [("UpperArm.L", "upperarm_l")],
-        [("UpperArm.R", "upperarm_r")],
-        [("UpperLeg.L", "thigh_l")],
-        [("UpperLeg.R", "thigh_r")],
+    for sb_n, db_n in [
+        ("UpperArm.L", "upperarm_l"),
+        ("UpperArm.R", "upperarm_r"),
+        ("LowerArm.L", "lowerarm_l"),
+        ("LowerArm.R", "lowerarm_r"),
+        ("UpperLeg.L", "thigh_l"),
+        ("UpperLeg.R", "thigh_r"),
     ]:
-        for sb_n, db_n in chain_pairs:
-            sb = src_rig.data.bones.get(sb_n)
-            db = dst_rig.data.bones.get(db_n)
-            if sb is None or db is None:
-                continue
-            s_dir = (src_mw_rot @ (sb.tail_local - sb.head_local)).normalized()
-            d_dir = (dst_mw_rot @ (db.tail_local - db.head_local)).normalized()
-            q_align_map[sb_n] = d_dir.rotation_difference(s_dir).to_matrix()
+        sb = src_rig.data.bones.get(sb_n)
+        db = dst_rig.data.bones.get(db_n)
+        if sb is None or db is None:
+            continue
+        s_dir = (src_mw_rot @ (sb.tail_local - sb.head_local)).normalized()
+        d_dir = (dst_mw_rot @ (db.tail_local - db.head_local)).normalized()
+        q_align_map[sb_n] = d_dir.rotation_difference(s_dir).to_matrix()
 
     rest_pairs = {}
     for sb_name, db_name in BONE_MAP.items():
@@ -288,18 +292,25 @@ def retarget_animations(dst_rig, src_glb):
         r_dst = (dst_mw_rot @ db.matrix_local.to_3x3()).to_quaternion().to_matrix()
         if sb_name in q_align_map:
             r_dst_aligned = q_align_map[sb_name] @ r_dst
-        elif sb_name in ("LowerArm.L", "Hand.L"):
-            r_dst_aligned = q_align_map.get("UpperArm.L", Matrix.Identity(3)) @ r_dst
-        elif sb_name in ("LowerArm.R", "Hand.R"):
-            r_dst_aligned = q_align_map.get("UpperArm.R", Matrix.Identity(3)) @ r_dst
+        elif sb_name == "Hand.L":
+            r_dst_aligned = q_align_map.get("LowerArm.L", Matrix.Identity(3)) @ r_dst
+        elif sb_name == "Hand.R":
+            r_dst_aligned = q_align_map.get("LowerArm.R", Matrix.Identity(3)) @ r_dst
         elif sb_name in ("LowerLeg.L", "Foot.L"):
             r_dst_aligned = q_align_map.get("UpperLeg.L", Matrix.Identity(3)) @ r_dst
         elif sb_name in ("LowerLeg.R", "Foot.R"):
             r_dst_aligned = q_align_map.get("UpperLeg.R", Matrix.Identity(3)) @ r_dst
         else:
             r_dst_aligned = r_dst
+        # Also store seated fallback (upper-arm inherited) for Drive/Sit/Ride
+        if sb_name in ("LowerArm.L", "Hand.L"):
+            r_dst_seated = q_align_map.get("UpperArm.L", Matrix.Identity(3)) @ r_dst
+        elif sb_name in ("LowerArm.R", "Hand.R"):
+            r_dst_seated = q_align_map.get("UpperArm.R", Matrix.Identity(3)) @ r_dst
+        else:
+            r_dst_seated = r_dst_aligned
         # World rotation delta: R_dst_pose = (R_src_pose @ R_src_rest^-1) @ R_dst_aligned
-        rest_pairs[sb_name] = (db_name, r_src, r_src.transposed(), r_dst_aligned)
+        rest_pairs[sb_name] = (db_name, r_src, r_src.transposed(), r_dst_aligned, r_dst_seated)
 
     src_hips_rest_z = (src_rig.matrix_world @ src_rig.data.bones["Hips"].head_local).z
     src_foot_rest_z = (src_rig.matrix_world @ src_rig.data.bones["Foot.L"].tail_local).z
@@ -358,12 +369,42 @@ def retarget_animations(dst_rig, src_glb):
             d_pelvis.keyframe_insert(data_path="location", frame=frame)
 
             # Rotate in topological order (parents before children!) using pure orthonormal 3x3 rotations
-            for sb_name, (db_name, _r_src, r_src_inv, r_dst) in rest_pairs.items():
+            is_seated = name in ("Drive", "Sit", "Ride")
+            is_standing = name in ("Idle", "IdleTalk", "Walk", "Jog", "Sprint", "Wave", "Give", "Interact")
+            phase = (frame - f_start) / max(float(f_end - f_start), 1.0)
+            for sb_name, (db_name, _r_src, r_src_inv, r_dst_al, r_dst_st) in rest_pairs.items():
                 sb_p = src_rig.pose.bones[sb_name]
                 db_p = dst_rig.pose.bones[db_name]
                 s_cur_w = (src_mw_rot @ sb_p.matrix.to_3x3()).to_quaternion().to_matrix()
-                world_delta = s_cur_w @ r_src_inv
-                d_target_w = world_delta @ r_dst
+                world_delta_q = (s_cur_w @ r_src_inv).to_quaternion()
+
+                if is_standing:
+                    # Relax UAL1's forward goblin hunch & stiff neck so humans stand tall and natural
+                    if sb_name in ("Torso", "Chest", "Neck"):
+                        world_delta_q = Quaternion().slerp(world_delta_q, 0.30)
+                    elif sb_name == "Head":
+                        world_delta_q = Quaternion().slerp(world_delta_q, 0.45)
+                    elif sb_name in ("UpperLeg.L", "UpperLeg.R") and name in ("Idle", "IdleTalk"):
+                        # Keep knees comfortably straight instead of half-squatting in Idle
+                        world_delta_q = Quaternion().slerp(world_delta_q, 0.32)
+                    elif sb_name in ("UpperArm.L", "UpperArm.R") and name in ("Idle", "IdleTalk"):
+                        # Gently pull arms slightly outward away from ribs (relaxed natural hang)
+                        sgn = 1.0 if sb_name.endswith(".L") else -1.0
+                        world_delta_q = Quaternion((0.0, 1.0, 0.0), math.radians(sgn * -4.0)) @ world_delta_q
+                    elif sb_name in ("LowerArm.L", "LowerArm.R") and name in ("Idle", "IdleTalk"):
+                        # Keep full natural downward swing (identity would be horizontal T-pose!)
+                        pass
+                    # Add subtle breathing & organic head sway during Idle / IdleTalk
+                    if name in ("Idle", "IdleTalk"):
+                        ang = phase * 2.0 * math.pi
+                        if sb_name == "Chest":
+                            world_delta_q = Quaternion((1.0, 0.0, 0.0), math.radians(1.6 * math.sin(ang))) @ world_delta_q
+                        elif sb_name == "Head":
+                            yaw_sw = 2.8 * math.sin(ang) if name == "Idle" else 4.5 * math.sin(ang * 2.0)
+                            world_delta_q = Quaternion((0.0, 0.0, 1.0), math.radians(yaw_sw)) @ world_delta_q
+
+                r_dst = r_dst_st if is_seated else r_dst_al
+                d_target_w = world_delta_q.to_matrix() @ r_dst
                 parent = db_p.parent
                 if parent is None:
                     rest_local = db_p.bone.matrix_local.to_3x3().to_quaternion().to_matrix()
@@ -591,7 +632,7 @@ def build_hero(gender="male"):
     print(f"Added {len(added_morphs)} morph targets: {added_morphs}")
 
     # Helper to attach CC0 asset cleanly
-    def attach(name, rel, asset_type, *, alpha_mask=False, alpha_cutoff=0.35, glass=False, roughness=None, tint=None, max_tex=512, visible=True):
+    def attach(name, rel, asset_type, *, alpha_mask=False, alpha_cutoff=0.35, glass=False, roughness=None, tint=None, max_tex=512, visible=True, double_sided=False):
         obj = HS.add_mhclo_asset(
             ensure_asset(rel),
             basemesh,
@@ -604,7 +645,7 @@ def build_hero(gender="male"):
             import_weights=True,
         )
         obj.name = name
-        normalize_principled(obj, alpha_mask=alpha_mask, alpha_cutoff=alpha_cutoff, glass=glass, roughness=roughness, base_tint=tint, max_tex=max_tex)
+        normalize_principled(obj, alpha_mask=alpha_mask, alpha_cutoff=alpha_cutoff, glass=glass, roughness=roughness, base_tint=tint, max_tex=max_tex, double_sided=double_sided)
         obj.hide_render = not visible
         return obj
 
@@ -808,16 +849,16 @@ def build_hero(gender="male"):
 
     for grp in (tops, bottoms, shoes):
         for gname, grel, vis in grp:
-            obj = attach(gname, grel, "Clothes", roughness=0.82, max_tex=512, visible=vis)
+            obj = attach(gname, grel, "Clothes", roughness=0.82, max_tex=512, visible=vis, double_sided=True)
             if gname.startswith("Bottom_"):
                 normalize_fabric_albedo(obj, target_luma=0.72, desaturate=True)
-                push_outward(obj, 0.012 if gname == "Bottom_0" else 0.008)
+                push_outward(obj, 0.015 if gname == "Bottom_0" else 0.013)
             elif gname.startswith("Top_"):
                 normalize_fabric_albedo(obj, target_luma=0.82, desaturate=True)
-                push_outward(obj, 0.007)
+                push_outward(obj, 0.013)
             elif gname.startswith("Shoes_"):
                 normalize_fabric_albedo(obj, target_luma=0.68, desaturate=True)
-                push_outward(obj, 0.006)
+                push_outward(obj, 0.008)
 
     # Permanently strip internal MakeHuman helper vertices & clothes Mask modifiers
     # AFTER all mhclo assets have been fitted!

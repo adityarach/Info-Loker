@@ -22,6 +22,92 @@ pub struct WindAmbTrack;
 #[derive(Component)]
 pub struct RainAmbTrack;
 
+#[derive(Component)]
+pub struct MotorExhaustTrack;
+
+#[derive(Component)]
+pub struct CarExhaustTrack;
+
+#[derive(Component)]
+pub struct CrowdAmbTrack;
+
+#[derive(Component)]
+pub struct FanHumTrack;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceKind {
+    Asphalt,
+    Paving,
+    Grass,
+    Wood,
+}
+
+/// Atenuasi jarak realistis (inverse-distance rolloff mulus hingga 0 di `max_dist`).
+pub fn spatial_gain(dist: f32, ref_dist: f32, max_dist: f32) -> f32 {
+    if dist >= max_dist || max_dist <= ref_dist {
+        return 0.0;
+    }
+    let d = dist.max(0.0);
+    let raw = 1.0 / (1.0 + (d / ref_dist.max(0.1)).powf(1.65));
+    let tail = ((max_dist - d) / (max_dist - ref_dist).max(0.1)).clamp(0.0, 1.0);
+    (raw * tail.powf(0.8)).clamp(0.0, 1.0)
+}
+
+/// Jenis permukaan pijakan untuk warna suara langkah kaki (aspal, paving trotoar, rumput, lantai kos).
+pub fn surface_at(x: f32, z: f32, indoors: bool) -> SurfaceKind {
+    if indoors {
+        return SurfaceKind::Wood;
+    }
+    use crate::district::{APRONS, PARKING_MAX, PARKING_MIN, ROAD_HALF_W, SIDEWALK_OUTER};
+    if z.abs() <= ROAD_HALF_W || x.abs() <= ROAD_HALF_W {
+        return SurfaceKind::Asphalt;
+    }
+    if (PARKING_MIN.x..=PARKING_MAX.x).contains(&x) && (PARKING_MIN.y..=PARKING_MAX.y).contains(&z)
+    {
+        return SurfaceKind::Paving;
+    }
+    if z.abs() <= SIDEWALK_OUTER || x.abs() <= SIDEWALK_OUTER {
+        return SurfaceKind::Paving;
+    }
+    if APRONS
+        .iter()
+        .any(|&(a, b, w, d)| (x - a).abs() <= w * 0.5 && (z - b).abs() <= d * 0.5)
+    {
+        return SurfaceKind::Paving;
+    }
+    SurfaceKind::Grass
+}
+
+/// Status audio berbasis jarak & kondisi lingkungan, diperbarui setiap frame oleh `world_view`.
+#[derive(Resource, Debug, Clone)]
+pub struct SpatialAudioState {
+    pub nearest_motor_dist: f32,
+    pub nearest_motor_speed: f32,
+    pub nearest_car_dist: f32,
+    pub nearest_car_speed: f32,
+    pub nearest_crowd_dist: f32,
+    pub nearest_walker_dist: f32,
+    pub player_driving_motor: bool,
+    pub player_driving_car: bool,
+    pub player_vehicle_speed: f32,
+}
+
+impl Default for SpatialAudioState {
+    fn default() -> Self {
+        Self {
+            nearest_motor_dist: 999.0,
+            nearest_motor_speed: 0.0,
+            nearest_car_dist: 999.0,
+            nearest_car_speed: 0.0,
+            nearest_crowd_dist: 999.0,
+            nearest_walker_dist: 999.0,
+            player_driving_motor: false,
+            player_driving_car: false,
+            player_vehicle_speed: 0.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum SfxKind {
     Click,
@@ -35,8 +121,24 @@ pub enum SfxKind {
     Ignition,
     Beep,
     Horn,
+    HornMotor,
     Thunder,
+    StepAsphalt,
+    StepPaving,
+    StepGrass,
+    StepWood,
+    VoiceGreet,
+    VoiceChatter,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct SpatialSfx {
+    pub kind: SfxKind,
+    pub gain: f32,
+}
+
+#[derive(Resource, Default)]
+pub struct SpatialSfxQueue(pub Vec<SpatialSfx>);
 
 #[derive(Resource)]
 pub struct SfxBank {
@@ -51,7 +153,14 @@ pub struct SfxBank {
     ignition: Handle<AudioSource>,
     beep: Handle<AudioSource>,
     horn: Handle<AudioSource>,
+    horn_motor: Handle<AudioSource>,
     thunder: Handle<AudioSource>,
+    step_asphalt: Handle<AudioSource>,
+    step_paving: Handle<AudioSource>,
+    step_grass: Handle<AudioSource>,
+    step_wood: Handle<AudioSource>,
+    voice_greet: Handle<AudioSource>,
+    voice_chatter: Handle<AudioSource>,
 }
 
 #[derive(Resource, Default)]
@@ -89,7 +198,10 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
         bytes: Arc::from(synth_siren(0.65)),
     });
     let horn = sources.add(AudioSource {
-        bytes: Arc::from(vehicle_sound(393., 0.33)),
+        bytes: Arc::from(synth_dual_horn(393.0, 494.0, 0.36)),
+    });
+    let horn_motor = sources.add(AudioSource {
+        bytes: Arc::from(synth_dual_horn(540.0, 608.0, 0.16)),
     });
     let beep = sources.add(AudioSource {
         bytes: Arc::from(vehicle_sound(486., 0.21)),
@@ -103,6 +215,24 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
     let thunder = sources.add(AudioSource {
         bytes: Arc::from(synth_thunder(2.6)),
     });
+    let step_asphalt = sources.add(AudioSource {
+        bytes: Arc::from(synth_footstep(SurfaceKind::Asphalt)),
+    });
+    let step_paving = sources.add(AudioSource {
+        bytes: Arc::from(synth_footstep(SurfaceKind::Paving)),
+    });
+    let step_grass = sources.add(AudioSource {
+        bytes: Arc::from(synth_footstep(SurfaceKind::Grass)),
+    });
+    let step_wood = sources.add(AudioSource {
+        bytes: Arc::from(synth_footstep(SurfaceKind::Wood)),
+    });
+    let voice_greet = sources.add(AudioSource {
+        bytes: Arc::from(synth_voice_cadence(0.32, 185.0, 240.0)),
+    });
+    let voice_chatter = sources.add(AudioSource {
+        bytes: Arc::from(synth_voice_cadence(0.46, 148.0, 175.0)),
+    });
     let road_amb = sources.add(AudioSource {
         bytes: Arc::from(synth_road_ambience(6.0)),
     });
@@ -112,33 +242,59 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
     let rain_amb = sources.add(AudioSource {
         bytes: Arc::from(synth_rain_loop(5.0)),
     });
-    commands.spawn((
-        RoadAmbTrack,
-        AudioPlayer(road_amb),
-        PlaybackSettings {
-            mode: PlaybackMode::Loop,
-            volume: Volume::Linear(0.0),
-            ..default()
-        },
-    ));
-    commands.spawn((
-        WindAmbTrack,
-        AudioPlayer(wind_amb),
-        PlaybackSettings {
-            mode: PlaybackMode::Loop,
-            volume: Volume::Linear(0.0),
-            ..default()
-        },
-    ));
-    commands.spawn((
-        RainAmbTrack,
-        AudioPlayer(rain_amb),
-        PlaybackSettings {
-            mode: PlaybackMode::Loop,
-            volume: Volume::Linear(0.0),
-            ..default()
-        },
-    ));
+    let motor_exhaust = sources.add(AudioSource {
+        bytes: Arc::from(synth_motor_exhaust_loop(3.0)),
+    });
+    let car_exhaust = sources.add(AudioSource {
+        bytes: Arc::from(synth_car_exhaust_loop(4.0)),
+    });
+    let crowd_amb = sources.add(AudioSource {
+        bytes: Arc::from(synth_crowd_chatter_loop(6.0)),
+    });
+    let fan_hum = sources.add(AudioSource {
+        bytes: Arc::from(synth_fan_hum_loop(4.0)),
+    });
+    for (tag, handle) in [
+        (0_u8, road_amb),
+        (1, wind_amb),
+        (2, rain_amb),
+        (3, motor_exhaust),
+        (4, car_exhaust),
+        (5, crowd_amb),
+        (6, fan_hum),
+    ] {
+        let mut cmd = commands.spawn((
+            AudioPlayer(handle),
+            PlaybackSettings {
+                mode: PlaybackMode::Loop,
+                volume: Volume::Linear(0.0),
+                ..default()
+            },
+        ));
+        match tag {
+            0 => {
+                cmd.insert(RoadAmbTrack);
+            }
+            1 => {
+                cmd.insert(WindAmbTrack);
+            }
+            2 => {
+                cmd.insert(RainAmbTrack);
+            }
+            3 => {
+                cmd.insert(MotorExhaustTrack);
+            }
+            4 => {
+                cmd.insert(CarExhaustTrack);
+            }
+            5 => {
+                cmd.insert(CrowdAmbTrack);
+            }
+            _ => {
+                cmd.insert(FanHumTrack);
+            }
+        }
+    }
     commands.insert_resource(SfxBank {
         click,
         notif,
@@ -151,7 +307,14 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
         ignition,
         beep,
         horn,
+        horn_motor,
         thunder,
+        step_asphalt,
+        step_paving,
+        step_grass,
+        step_wood,
+        voice_greet,
+        voice_chatter,
     });
     let bgm = sources.add(AudioSource {
         bytes: Arc::from(synth_indonesian_bgm()),
@@ -173,18 +336,11 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
     commands.insert_resource(SfxQueue(initial));
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn sync_audio_and_window(
     session: Res<GameSession>,
-    mut bgm_q: Query<
-        &mut AudioSink,
-        (
-            With<BgmTrack>,
-            Without<RoadAmbTrack>,
-            Without<WindAmbTrack>,
-            Without<RainAmbTrack>,
-        ),
-    >,
+    spatial: Option<Res<SpatialAudioState>>,
+    mut bgm_q: Query<&mut AudioSink, With<BgmTrack>>,
     mut road_q: Query<
         &mut AudioSink,
         (
@@ -192,6 +348,10 @@ pub fn sync_audio_and_window(
             Without<BgmTrack>,
             Without<WindAmbTrack>,
             Without<RainAmbTrack>,
+            Without<MotorExhaustTrack>,
+            Without<CarExhaustTrack>,
+            Without<CrowdAmbTrack>,
+            Without<FanHumTrack>,
         ),
     >,
     mut wind_q: Query<
@@ -201,6 +361,10 @@ pub fn sync_audio_and_window(
             Without<BgmTrack>,
             Without<RoadAmbTrack>,
             Without<RainAmbTrack>,
+            Without<MotorExhaustTrack>,
+            Without<CarExhaustTrack>,
+            Without<CrowdAmbTrack>,
+            Without<FanHumTrack>,
         ),
     >,
     mut rain_q: Query<
@@ -210,19 +374,77 @@ pub fn sync_audio_and_window(
             Without<BgmTrack>,
             Without<RoadAmbTrack>,
             Without<WindAmbTrack>,
+            Without<MotorExhaustTrack>,
+            Without<CarExhaustTrack>,
+            Without<CrowdAmbTrack>,
+            Without<FanHumTrack>,
+        ),
+    >,
+    mut motor_q: Query<
+        &mut AudioSink,
+        (
+            With<MotorExhaustTrack>,
+            Without<BgmTrack>,
+            Without<RoadAmbTrack>,
+            Without<WindAmbTrack>,
+            Without<RainAmbTrack>,
+            Without<CarExhaustTrack>,
+            Without<CrowdAmbTrack>,
+            Without<FanHumTrack>,
+        ),
+    >,
+    mut car_q: Query<
+        &mut AudioSink,
+        (
+            With<CarExhaustTrack>,
+            Without<BgmTrack>,
+            Without<RoadAmbTrack>,
+            Without<WindAmbTrack>,
+            Without<RainAmbTrack>,
+            Without<MotorExhaustTrack>,
+            Without<CrowdAmbTrack>,
+            Without<FanHumTrack>,
+        ),
+    >,
+    mut crowd_q: Query<
+        &mut AudioSink,
+        (
+            With<CrowdAmbTrack>,
+            Without<BgmTrack>,
+            Without<RoadAmbTrack>,
+            Without<WindAmbTrack>,
+            Without<RainAmbTrack>,
+            Without<MotorExhaustTrack>,
+            Without<CarExhaustTrack>,
+            Without<FanHumTrack>,
+        ),
+    >,
+    mut fan_q: Query<
+        &mut AudioSink,
+        (
+            With<FanHumTrack>,
+            Without<BgmTrack>,
+            Without<RoadAmbTrack>,
+            Without<WindAmbTrack>,
+            Without<RainAmbTrack>,
+            Without<MotorExhaustTrack>,
+            Without<CarExhaustTrack>,
+            Without<CrowdAmbTrack>,
         ),
     >,
     mut win_q: Query<&mut Window>,
 ) {
+    let indoors = session.phase == GamePhase::Sleeping;
     let duck = match session.phase {
         GamePhase::Pause | GamePhase::Settings | GamePhase::Help | GamePhase::Board => 0.42,
-        GamePhase::Opening | GamePhase::Menu => 0.95,
+        GamePhase::CharCreator => 0.36,
+        GamePhase::Opening | GamePhase::Menu => 0.85,
         _ => 0.72,
     };
     let target_vol = if session.settings.muted {
         0.0
     } else {
-        (session.settings.bgm_volume * 0.55 * duck).clamp(0.0, 1.0)
+        (session.settings.bgm_volume * 0.48 * duck).clamp(0.0, 1.0)
     };
     for mut sink in &mut bgm_q {
         sink.set_volume(Volume::Linear(target_vol));
@@ -232,17 +454,68 @@ pub fn sync_audio_and_window(
     } else {
         session.settings.sfx_volume.clamp(0.0, 1.0) * duck
     };
+    let outdoor_muffle = if indoors {
+        0.16
+    } else if session.phase == GamePhase::CharCreator {
+        0.05
+    } else {
+        1.0
+    };
+    let road_dist = session.player_pos.y.abs().min(session.player_pos.x.abs());
+    let road_range = spatial_gain(road_dist, 12.0, 96.0);
+    let h = session.clock_h.rem_euclid(24.0);
+    let rush = if (6.5..=9.5).contains(&h) || (16.5..=19.5).contains(&h) {
+        1.20
+    } else if !(5.5..=21.5).contains(&h) {
+        0.42
+    } else {
+        0.88
+    };
     let traffic_ratio =
         (session.active_district.profile().traffic_limit as f32 / 10.0).clamp(0.15, 1.0);
-    let road_vol = sfx_base * 0.30 * traffic_ratio;
-    let wind_vol = sfx_base * 0.28 * session.wind_strength.clamp(0.10, 1.0);
+    let road_vol = sfx_base * 0.28 * traffic_ratio * road_range * rush * outdoor_muffle;
+    let wind_vol = sfx_base * 0.26 * session.wind_strength.clamp(0.10, 1.0) * outdoor_muffle;
     let rain_vol = sfx_base
+        * outdoor_muffle
         * match session.weather {
             crate::state::Weather::Clear => 0.0,
             crate::state::Weather::Overcast => 0.0,
             crate::state::Weather::Rain => 0.34,
             crate::state::Weather::Storm => 0.56,
         };
+    let sp = spatial.as_deref().cloned().unwrap_or_default();
+    let motor_vol = if sp.player_driving_motor {
+        sfx_base * 0.44 * outdoor_muffle
+    } else {
+        sfx_base * 0.42 * spatial_gain(sp.nearest_motor_dist, 4.5, 38.0) * outdoor_muffle
+    };
+    let motor_spd = if sp.player_driving_motor {
+        (0.82 + sp.player_vehicle_speed.abs() * 0.095).clamp(0.75, 2.15)
+    } else {
+        (0.82 + sp.nearest_motor_speed.abs() * 0.075).clamp(0.75, 1.85)
+    };
+    let car_vol = if sp.player_driving_car {
+        sfx_base * 0.38 * outdoor_muffle
+    } else {
+        sfx_base * 0.36 * spatial_gain(sp.nearest_car_dist, 6.0, 46.0) * outdoor_muffle
+    };
+    let car_spd = if sp.player_driving_car {
+        (0.78 + sp.player_vehicle_speed.abs() * 0.065).clamp(0.72, 1.90)
+    } else {
+        (0.80 + sp.nearest_car_speed.abs() * 0.048).clamp(0.74, 1.65)
+    };
+    let crowd_vol = sfx_base
+        * 0.30
+        * spatial_gain(sp.nearest_crowd_dist, 4.0, 26.0)
+        * rush.min(1.0)
+        * outdoor_muffle;
+    let fan_vol = if indoors && session.has_fan {
+        sfx_base * 0.28
+    } else if indoors {
+        sfx_base * 0.08
+    } else {
+        0.0
+    };
     for mut sink in &mut road_q {
         sink.set_volume(Volume::Linear(road_vol));
     }
@@ -251,6 +524,20 @@ pub fn sync_audio_and_window(
     }
     for mut sink in &mut rain_q {
         sink.set_volume(Volume::Linear(rain_vol));
+    }
+    for mut sink in &mut motor_q {
+        sink.set_volume(Volume::Linear(motor_vol));
+        sink.set_speed(motor_spd);
+    }
+    for mut sink in &mut car_q {
+        sink.set_volume(Volume::Linear(car_vol));
+        sink.set_speed(car_spd);
+    }
+    for mut sink in &mut crowd_q {
+        sink.set_volume(Volume::Linear(crowd_vol));
+    }
+    for mut sink in &mut fan_q {
+        sink.set_volume(Volume::Linear(fan_vol));
     }
     if let Ok(mut win) = win_q.single_mut() {
         let want = if session.settings.fullscreen {
@@ -269,9 +556,13 @@ pub fn flush_sfx(
     bank: Option<Res<SfxBank>>,
     session: Option<Res<GameSession>>,
     mut queue: ResMut<SfxQueue>,
+    mut spatial_q: Option<ResMut<SpatialSfxQueue>>,
 ) {
     let Some(bank) = bank else {
         queue.0.clear();
+        if let Some(sq) = spatial_q.as_deref_mut() {
+            sq.0.clear();
+        }
         return;
     };
     let sfx_vol = session
@@ -280,36 +571,59 @@ pub fn flush_sfx(
             if s.settings.muted {
                 0.0
             } else {
-                s.settings.sfx_volume.clamp(0.0, 1.0) * 0.75
+                s.settings.sfx_volume.clamp(0.0, 1.0) * 0.78
             }
         })
         .unwrap_or(0.55);
+    let pick = |kind: SfxKind| match kind {
+        SfxKind::Click => bank.click.clone(),
+        SfxKind::Notif => bank.notif.clone(),
+        SfxKind::Whistle => bank.whistle.clone(),
+        SfxKind::Cash => bank.cash.clone(),
+        SfxKind::Scam => bank.scam.clone(),
+        SfxKind::Promo => bank.promo.clone(),
+        SfxKind::Siren => bank.siren.clone(),
+        SfxKind::Electric => bank.electric.clone(),
+        SfxKind::Ignition => bank.ignition.clone(),
+        SfxKind::Beep => bank.beep.clone(),
+        SfxKind::Horn => bank.horn.clone(),
+        SfxKind::HornMotor => bank.horn_motor.clone(),
+        SfxKind::Thunder => bank.thunder.clone(),
+        SfxKind::StepAsphalt => bank.step_asphalt.clone(),
+        SfxKind::StepPaving => bank.step_paving.clone(),
+        SfxKind::StepGrass => bank.step_grass.clone(),
+        SfxKind::StepWood => bank.step_wood.clone(),
+        SfxKind::VoiceGreet => bank.voice_greet.clone(),
+        SfxKind::VoiceChatter => bank.voice_chatter.clone(),
+    };
     for kind in queue.0.drain(..) {
         if sfx_vol <= 0.001 {
             continue;
         }
-        let handle = match kind {
-            SfxKind::Click => bank.click.clone(),
-            SfxKind::Notif => bank.notif.clone(),
-            SfxKind::Whistle => bank.whistle.clone(),
-            SfxKind::Cash => bank.cash.clone(),
-            SfxKind::Scam => bank.scam.clone(),
-            SfxKind::Promo => bank.promo.clone(),
-            SfxKind::Siren => bank.siren.clone(),
-            SfxKind::Electric => bank.electric.clone(),
-            SfxKind::Ignition => bank.ignition.clone(),
-            SfxKind::Beep => bank.beep.clone(),
-            SfxKind::Horn => bank.horn.clone(),
-            SfxKind::Thunder => bank.thunder.clone(),
-        };
         commands.spawn((
-            AudioPlayer(handle),
+            AudioPlayer(pick(kind)),
             PlaybackSettings {
                 mode: PlaybackMode::Despawn,
                 volume: Volume::Linear(sfx_vol),
                 ..default()
             },
         ));
+    }
+    if let Some(sq) = spatial_q.as_deref_mut() {
+        for ev in sq.0.drain(..) {
+            let v = (sfx_vol * ev.gain).clamp(0.0, 1.0);
+            if v <= 0.008 {
+                continue;
+            }
+            commands.spawn((
+                AudioPlayer(pick(ev.kind)),
+                PlaybackSettings {
+                    mode: PlaybackMode::Despawn,
+                    volume: Volume::Linear(v),
+                    ..default()
+                },
+            ));
+        }
     }
 }
 
@@ -591,4 +905,179 @@ fn encode_wav(samples: &[i16]) -> Vec<u8> {
         buf.extend_from_slice(&s.to_le_bytes());
     }
     buf
+}
+
+fn synth_dual_horn(f1: f32, f2: f32, duration: f32) -> Vec<u8> {
+    let n = (SAMPLE_RATE as f32 * duration) as usize;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let env = (t * 140.0).min(1.0) * ((duration - t) * 28.0).min(1.0);
+        let p1 = 2.0 * PI * f1 * t;
+        let p2 = 2.0 * PI * f2 * t;
+        let sig = (p1.sin() + 0.55 * (2.0 * p1).sin() + p2.sin() + 0.45 * (2.0 * p2).sin()).tanh();
+        out.push((sig * env * 0.42 * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+fn synth_footstep(surface: SurfaceKind) -> Vec<u8> {
+    let dur = match surface {
+        SurfaceKind::Grass => 0.14,
+        SurfaceKind::Wood => 0.11,
+        _ => 0.095,
+    };
+    let n = (SAMPLE_RATE as f32 * dur) as usize;
+    let mut seed: u32 = match surface {
+        SurfaceKind::Asphalt => 0x1102_3344,
+        SurfaceKind::Paving => 0x5566_7788,
+        SurfaceKind::Grass => 0x99AA_BBCC,
+        SurfaceKind::Wood => 0xDDEE_1122,
+    };
+    let mut lp = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        let (cut, thump_hz, env_k, amp) = match surface {
+            SurfaceKind::Asphalt => (0.38, 125.0, 32.0, 0.24),
+            SurfaceKind::Paving => (0.58, 185.0, 42.0, 0.26),
+            SurfaceKind::Grass => (0.20, 75.0, 18.0, 0.18),
+            SurfaceKind::Wood => (0.30, 145.0, 28.0, 0.28),
+        };
+        lp += (noise - lp) * cut;
+        let env = (t * 220.0).min(1.0) * (-t * env_k).exp();
+        let thump = (2.0 * PI * thump_hz * t * (1.0 - t * 3.0).max(0.4)).sin() * 0.65;
+        let s = (lp * 0.85 + thump * 0.45).tanh() * env * amp;
+        out.push((s * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+fn synth_motor_exhaust_loop(duration_s: f32) -> Vec<u8> {
+    let n = (SAMPLE_RATE as f32 * duration_s) as usize;
+    let mut seed: u32 = 0x2299_11AA;
+    let mut lp = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        let f0 = 62.0;
+        let pulse = (0.5 + 0.5 * (2.0 * PI * 18.0 * t).sin()).powf(1.4);
+        let tone = (2.0 * PI * f0 * t).sin() * 0.55
+            + (2.0 * PI * (f0 * 2.0) * t).sin() * 0.35
+            + (2.0 * PI * (f0 * 3.0) * t).sin() * 0.22;
+        lp += (noise - lp) * 0.14;
+        let v = ((tone * (0.55 + 0.45 * pulse)) + lp * 0.38).tanh() * 0.48;
+        out.push((v * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+fn synth_car_exhaust_loop(duration_s: f32) -> Vec<u8> {
+    let n = (SAMPLE_RATE as f32 * duration_s) as usize;
+    let mut seed: u32 = 0x4488_CC22;
+    let mut lp = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        let f0 = 48.0;
+        let hum = (2.0 * PI * f0 * t).sin() * 0.62
+            + (2.0 * PI * (f0 * 2.0) * t).sin() * 0.28
+            + (2.0 * PI * (f0 * 4.0) * t).sin() * 0.08;
+        lp += (noise - lp) * 0.08;
+        let v = (hum + lp * 0.42).tanh() * 0.44;
+        out.push((v * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+fn synth_crowd_chatter_loop(duration_s: f32) -> Vec<u8> {
+    let n = (SAMPLE_RATE as f32 * duration_s) as usize;
+    let mut seed: u32 = 0xAB12_CD34;
+    let mut lp1 = 0.0_f32;
+    let mut lp2 = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        lp1 += (noise - lp1) * 0.09;
+        lp2 += (lp1 - lp2) * 0.03;
+        let syll1 = (2.0 * PI * 3.1 * t).sin().max(0.0);
+        let syll2 = (2.0 * PI * 4.7 * t + 1.3).sin().max(0.0);
+        let f1 = (2.0 * PI * (155.0 + 35.0 * (t * 2.3).sin()) * t).sin() * syll1 * 0.24;
+        let f2 = (2.0 * PI * (235.0 + 48.0 * (t * 3.7).cos()) * t).sin() * syll2 * 0.16;
+        let band = (lp1 - lp2) * 1.15 * (0.45 + 0.55 * (syll1 + syll2).min(1.0));
+        let v = (f1 + f2 + band).tanh() * 0.42;
+        out.push((v * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+fn synth_voice_cadence(duration_s: f32, f_start: f32, f_end: f32) -> Vec<u8> {
+    let n = (SAMPLE_RATE as f32 * duration_s) as usize;
+    let mut phase = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let u = t / duration_s;
+        let f = f_start + (f_end - f_start) * u + 12.0 * (u * 2.0 * PI).sin();
+        phase += 2.0 * PI * f / SAMPLE_RATE as f32;
+        let syll = ((u * 2.0 * PI).sin().abs()).powf(0.45);
+        let env = (t * 45.0).min(1.0) * ((duration_s - t) * 28.0).min(1.0) * syll;
+        let sig = (phase.sin() * 0.55 + (2.0 * phase).sin() * 0.25 + (3.0 * phase).sin() * 0.12)
+            .tanh()
+            * env
+            * 0.20;
+        out.push((sig * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+fn synth_fan_hum_loop(duration_s: f32) -> Vec<u8> {
+    let n = (SAMPLE_RATE as f32 * duration_s) as usize;
+    let mut seed: u32 = 0x7711_55AA;
+    let mut lp = 0.0_f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        lp += (noise - lp) * 0.06;
+        let blade = 0.85 + 0.15 * (2.0 * PI * 9.0 * t).sin();
+        let hum = (2.0 * PI * 100.0 * t).sin() * 0.06;
+        let v = (lp * 1.15 * blade + hum).tanh() * 0.34;
+        out.push((v * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spatial_gain_attenuates_smoothly_and_zeros_beyond_max() {
+        let near = spatial_gain(1.0, 4.0, 40.0);
+        let mid = spatial_gain(10.0, 4.0, 40.0);
+        let far = spatial_gain(35.0, 4.0, 40.0);
+        let gone = spatial_gain(40.0, 4.0, 40.0);
+        assert!(near > mid && mid > far && far > 0.0);
+        assert_eq!(gone, 0.0);
+        assert_eq!(spatial_gain(80.0, 4.0, 40.0), 0.0);
+    }
+
+    #[test]
+    fn footstep_surface_distinguishes_road_sidewalk_grass_and_wood() {
+        assert_eq!(surface_at(0.0, 0.0, false), SurfaceKind::Asphalt);
+        assert_eq!(surface_at(-14.0, -6.3, false), SurfaceKind::Paving);
+        assert_eq!(surface_at(20.0, 15.0, false), SurfaceKind::Paving);
+        assert_eq!(surface_at(-40.0, -35.0, false), SurfaceKind::Grass);
+        assert_eq!(surface_at(0.0, 0.0, true), SurfaceKind::Wood);
+    }
 }

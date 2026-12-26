@@ -2105,7 +2105,7 @@ pub fn rebuild_modal_ui(
                 BackgroundColor(Color::srgba(0.03, 0.05, 0.07, 0.54))
             }
             GamePhase::Board => BackgroundColor(Color::srgba(0.05, 0.03, 0.01, 0.52)),
-            GamePhase::Phone => BackgroundColor(Color::srgba(0.02, 0.04, 0.05, 0.50)),
+            GamePhase::Phone => BackgroundColor(Color::NONE),
             _ => BackgroundColor(Color::srgba(0.03, 0.04, 0.06, 0.56)),
         };
     }
@@ -3963,6 +3963,44 @@ fn phone_tier(session: &GameSession) -> PhoneTier {
     }
 }
 
+#[derive(Component)]
+pub struct PhonePopupShell;
+
+#[derive(Resource, Default)]
+pub struct PhoneSlideAnim {
+    pub active: bool,
+    pub t: f32,
+}
+
+/// Animasi popup HP meluncur naik mulus dari sudut kanan bawah (seperti HP asli / GTA 5).
+pub fn animate_phone_popup(
+    time: Res<Time>,
+    session: Res<GameSession>,
+    mut anim: ResMut<PhoneSlideAnim>,
+    mut q: Query<&mut Node, With<PhonePopupShell>>,
+) {
+    let want = session.phase == GamePhase::Phone;
+    if want && !anim.active {
+        anim.active = true;
+        anim.t = 0.0;
+    } else if !want {
+        anim.active = false;
+        anim.t = 0.0;
+        return;
+    }
+    let dt = if std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
+        1.0
+    } else {
+        time.delta_secs()
+    };
+    anim.t = (anim.t + dt * 3.8).min(1.0);
+    let eased = 1.0 - (1.0 - anim.t).powi(3);
+    let bottom_px = -610.0 + (20.0 - (-610.0)) * eased;
+    for mut node in &mut q {
+        node.bottom = Val::Px(bottom_px);
+    }
+}
+
 fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts: &UiFonts) {
     let tier = phone_tier(session);
     let (chassis_col, bezel_col, screen_col, accent_col, bat_pct, bat_col, badge_txt) = match tier {
@@ -3995,21 +4033,64 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
         ),
     };
 
-    // Frame smartphone vertikal asli (bezel tebal, notch kamera, status bar, home bar)
+    // Popup smartphone nyata di sudut KANAN BAWAH dengan bayangan halus + tombol fisik samping (Power/Volume)
+    let start_bottom = if std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
+        20.0
+    } else {
+        -610.0
+    };
     root.spawn((
+        PhonePopupShell,
         Node {
-            width: Val::Px(348.0),
-            min_height: Val::Px(604.0),
-            padding: UiRect::all(Val::Px(10.0)),
+            position_type: PositionType::Absolute,
+            right: Val::Px(26.0),
+            bottom: Val::Px(start_bottom),
+            width: Val::Px(322.0),
+            min_height: Val::Px(564.0),
+            padding: UiRect::all(Val::Px(9.0)),
             flex_direction: FlexDirection::Column,
-            border: UiRect::all(Val::Px(5.0)),
-            border_radius: BorderRadius::all(Val::Px(34.0)),
+            border: UiRect::all(Val::Px(4.5)),
+            border_radius: BorderRadius::all(Val::Px(36.0)),
             ..default()
         },
         BackgroundColor(chassis_col),
         BorderColor::all(bezel_col),
+        BoxShadow::new(
+            Color::srgba(0.0, 0.0, 0.0, 0.58),
+            Val::Px(0.0),
+            Val::Px(14.0),
+            Val::Px(6.0),
+            Val::Px(34.0),
+        ),
     ))
     .with_children(|shell| {
+        // Tombol samping fisik (Volume Atas/Bawah di kiri, Power di kanan)
+        for (left, top, h) in [(-8.0, 122.0, 34.0), (-8.0, 166.0, 34.0)] {
+            shell.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(left),
+                    top: Val::Px(top),
+                    width: Val::Px(4.0),
+                    height: Val::Px(h),
+                    border_radius: BorderRadius::all(Val::Px(2.0)),
+                    ..default()
+                },
+                BackgroundColor(bezel_col),
+            ));
+        }
+        shell.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(-8.0),
+                top: Val::Px(146.0),
+                width: Val::Px(4.0),
+                height: Val::Px(56.0),
+                border_radius: BorderRadius::all(Val::Px(2.0)),
+                ..default()
+            },
+            BackgroundColor(bezel_col),
+        ));
         shell
             .spawn((
                 Node {
@@ -4110,10 +4191,27 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                     sb.spawn(Node {
                         flex_direction: FlexDirection::Row,
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(5.0),
+                        column_gap: Val::Px(4.0),
                         ..default()
                     })
                     .with_children(|rt| {
+                        // Bar sinyal seluler + label 4G
+                        for bar_h in [4.0, 6.5, 9.0, 11.0] {
+                            rt.spawn((
+                                Node {
+                                    width: Val::Px(2.5),
+                                    height: Val::Px(bar_h),
+                                    border_radius: BorderRadius::all(Val::Px(1.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(C_TEXT),
+                            ));
+                        }
+                        rt.spawn((
+                            Text::new("4G"),
+                            tf(&fonts.bold, 9.0),
+                            TextColor(C_MUTED),
+                        ));
                         rt.spawn((
                             Text::new(format!("{:.0}%", bat_pct)),
                             tf(&fonts.bold, 10.5),

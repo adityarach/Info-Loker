@@ -2521,6 +2521,8 @@ mod tests {
         app.insert_resource(clock)
             .insert_resource(game)
             .init_resource::<Contacts>()
+            .init_resource::<crate::sfx::SpatialAudioState>()
+            .init_resource::<crate::sfx::SpatialSfxQueue>()
             .insert_resource(WorldColliders {
                 boxes: build_district_colliders(),
             })
@@ -2543,6 +2545,7 @@ mod tests {
                 speed: -6.4,
                 min_x: -204.,
                 max_x: 204.,
+                horn_cd: 0.0,
             },
         ));
         // Include the entrance bystander and opposing foot traffic at the kerb.
@@ -3361,6 +3364,8 @@ mod tests {
                 .add_message::<MouseWheel>()
                 .init_resource::<crate::sfx::SfxQueue>()
                 .init_resource::<Contacts>()
+            .init_resource::<crate::sfx::SpatialAudioState>()
+            .init_resource::<crate::sfx::SpatialSfxQueue>()
                 .init_resource::<WorldColliders>()
                 .add_systems(
                     Update,
@@ -3411,6 +3416,7 @@ mod tests {
                         speed,
                         min_x: -204.,
                         max_x: 204.,
+                        horn_cd: 0.0,
                     },
                     DistrictTraffic { slot },
                     DistrictHidden(false),
@@ -3469,6 +3475,8 @@ mod tests {
             app.insert_resource(game)
                 .insert_resource(time)
                 .init_resource::<Contacts>()
+            .init_resource::<crate::sfx::SpatialAudioState>()
+            .init_resource::<crate::sfx::SpatialSfxQueue>()
                 .init_resource::<WorldColliders>()
                 .add_systems(
                     Update,

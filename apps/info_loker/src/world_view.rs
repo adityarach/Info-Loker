@@ -90,6 +90,16 @@ pub struct AmbientTraffic {
     pub speed: f32,
     pub min_x: f32,
     pub max_x: f32,
+    pub horn_cd: f32,
+}
+
+#[derive(Component)]
+pub struct NpcActivity {
+    pub base_yaw: f32,
+    pub seated: bool,
+    pub timer: f32,
+    pub seed: f32,
+    pub talk_cd: f32,
 }
 
 #[derive(Component)]
@@ -392,6 +402,7 @@ pub fn setup_world(
                     speed,
                     min_x: -204.0,
                     max_x: 204.0,
+                    horn_cd: 0.0,
                 },
                 DistrictTraffic { slot },
                 DistrictHidden(false),
@@ -868,6 +879,38 @@ fn spawn_roads_and_ground(
         MeshMaterial3d(asphalt_mat.clone()),
         Transform::from_xyz(0.0, ROAD_Y * 0.5, 0.0),
     ));
+    // Pembatas jalan oranye-putih di 4 batas kota (±112.5m) sebagai penanda nyata
+    let bar_orange = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.92, 0.34, 0.06),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    let bar_white = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.94, 0.94, 0.92),
+        perceptual_roughness: 0.62,
+        ..default()
+    });
+    let bar_mesh = meshes.add(Cuboid::new(1.5, 0.86, 0.42));
+    for edge in [-112.5_f32, 112.5_f32] {
+        for off in [-4.5_f32, -3.0, -1.5, 0.0, 1.5, 3.0, 4.5] {
+            let mat = if ((off * 2.0).round() as i32).rem_euclid(2) == 0 {
+                bar_orange.clone()
+            } else {
+                bar_white.clone()
+            };
+            commands.spawn((
+                Mesh3d(bar_mesh.clone()),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(edge, ROAD_Y + 0.43, off)
+                    .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+            ));
+            commands.spawn((
+                Mesh3d(bar_mesh.clone()),
+                MeshMaterial3d(mat),
+                Transform::from_xyz(off, ROAD_Y + 0.43, edge),
+            ));
+        }
+    }
     for z in [-67.5, 67.5] {
         commands.spawn((
             Mesh3d(meshes.add(tile_cuboid_uv(10., ROAD_Y, 125., 10.))),
@@ -1857,8 +1900,8 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
                     pause: 0.,
                     speed: spd,
                     dir,
-                    min_x: -48.0,
-                    max_x: 48.0,
+                    min_x: -104.0,
+                    max_x: 104.0,
                 },
                 Transform::from_xyz(start_x, ground_height(start_x, z), z).with_rotation(
                     Quat::from_rotation_y(if dir > 0.0 {
@@ -1959,10 +2002,17 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
             };
             (key, path, x, z, yaw, AnimClip::IdleTalk)
         });
-    for (key, path, x, z, yaw, clip) in idle_defs.iter().copied().chain(vendors) {
+    for (idx, (key, path, x, z, yaw, clip)) in idle_defs.iter().copied().chain(vendors).enumerate() {
         commands
             .spawn((
                 Body::Person,
+                NpcActivity {
+                    base_yaw: yaw,
+                    seated: clip == AnimClip::Sit,
+                    timer: 2.2 + ((idx as f32 * 2.37) % 6.5),
+                    seed: idx as f32 * 1.71 + x * 0.13 + z * 0.19,
+                    talk_cd: 3.5 + ((idx as f32 * 1.9) % 5.0),
+                },
                 {
                     let mut idle = CharAnimState::new(
                         key,
@@ -2036,6 +2086,7 @@ type BeaconLifeFilter = (
     Without<AmbientTraffic>,
     Without<SidewalkNpc>,
     Without<ParkableMotor>,
+    Without<NpcActivity>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -2643,6 +2694,7 @@ pub fn update_world_life(
             Without<AmbientTraffic>,
             Without<SidewalkNpc>,
             Without<ObjectiveBeacon>,
+            Without<NpcActivity>,
         ),
     >,
     mut traffic_q: Query<
@@ -2652,7 +2704,7 @@ pub fn update_world_life(
             &mut AmbientTraffic,
             Option<&DistrictHidden>,
         ),
-        Without<SidewalkNpc>,
+        (Without<SidewalkNpc>, Without<NpcActivity>),
     >,
     mut npcs_q: Query<
         (
@@ -2662,10 +2714,24 @@ pub fn update_world_life(
             &mut SidewalkNpc,
             Option<&DistrictHidden>,
         ),
-        Without<AmbientTraffic>,
+        (Without<AmbientTraffic>, Without<NpcActivity>),
     >,
     mut beacon_q: Query<&mut Transform, BeaconLifeFilter>,
     mut siren_q: Query<(&mut PointLight, &SirenLight)>,
+    mut act_q: Query<
+        (&mut CharAnimState, &mut Transform, &mut NpcActivity),
+        (
+            Without<AmbientTraffic>,
+            Without<SidewalkNpc>,
+            Without<ObjectiveBeacon>,
+            Without<ParkableMotor>,
+        ),
+    >,
+    mut spatial_audio: ResMut<crate::sfx::SpatialAudioState>,
+    mut spatial_sfx: ResMut<crate::sfx::SpatialSfxQueue>,
+    mut step_timer: Local<f32>,
+    mut npc_step_timer: Local<f32>,
+    mut prev_player_pos: Local<Option<Vec2>>,
 ) {
     let dt = time.delta_secs().min(0.08);
     let t = time.elapsed_secs();
@@ -2735,12 +2801,44 @@ pub fn update_world_life(
     let turning = (session.driving_angkot || session.driving_ambulans)
         && driver.x.abs() > crate::transit::TURN_X - 12.;
     let merge = parked.iter().any(|(m, tf)| crate::parking::merging(m, tf));
+    let mut nearest_car_d = 999.0_f32;
+    let mut nearest_car_spd = 0.0_f32;
+    let mut nearest_motor_d = 999.0_f32;
+    let mut nearest_motor_spd = 0.0_f32;
+    let mut nearest_crowd_d = 999.0_f32;
+    let mut nearest_walker_d = 999.0_f32;
+    let pp = session.player_pos;
+    // Keramaian organik di Warung Bu Sari, Kopdus, dan gerobak pasar
+    for spot in [WARUNG_POS, KOPDUS_POS, Vec2::new(32.16, 22.05), Vec2::new(11.48, 21.6)] {
+        nearest_crowd_d = nearest_crowd_d.min(pp.distance(spot));
+    }
+    for (m, tf) in &parked {
+        let d = pp.distance(tf.translation.xz());
+        let moving = matches!(m.state, ParkState::Arriving | ParkState::MovingIn | ParkState::Leaving | ParkState::WaitingToExit);
+        let spd = if moving { 4.2 } else { 0.0 };
+        if m.is_car {
+            if d < nearest_car_d {
+                nearest_car_d = d;
+                nearest_car_spd = spd;
+            }
+        } else if d < nearest_motor_d {
+            nearest_motor_d = d;
+            nearest_motor_spd = spd;
+        }
+    }
+
     for (id, mut tf, mut tr, hidden) in &mut traffic_q {
         if hidden.is_some_and(|h| h.0) {
             continue;
         }
+        tr.horn_cd = (tr.horn_cd - dt).max(0.0);
         let yaw = -tr.speed.signum() * std::f32::consts::FRAC_PI_2;
         let p = tf.translation.xz();
+        let d_player = p.distance(pp);
+        if d_player < nearest_car_d {
+            nearest_car_d = d_player;
+            nearest_car_spd = tr.velocity.abs();
+        }
         let mut target = tr.speed;
         for gap in [0.28, 0.82, 1.58, 2.51, 3.65] {
             if !contacts.clear(
@@ -2752,6 +2850,24 @@ pub fn update_world_life(
             ) {
                 target = tr.speed.signum() * (gap - 0.28) * 1.8;
                 break;
+            }
+        }
+        // Klakson kontekstual jika PEMAIN sendiri menghalangi jalur kendaraan!
+        let ahead = (pp.x - p.x) * tr.speed.signum();
+        let same_lane = (pp.y - p.y).abs() < 2.25;
+        if session.phase == GamePhase::Playing
+            && (0.5..=9.2).contains(&ahead)
+            && same_lane
+            && target.abs() < tr.speed.abs() * 0.65
+            && tr.horn_cd <= 0.0
+        {
+            tr.horn_cd = 3.4 + ((t * 1.9 + p.x).sin().abs() * 2.2);
+            let gain = crate::sfx::spatial_gain(d_player, 5.0, 46.0);
+            if gain > 0.02 {
+                spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                    kind: crate::sfx::SfxKind::Horn,
+                    gain,
+                });
             }
         }
         // Leave the crossover free for a van performing a U-turn.
@@ -2833,6 +2949,13 @@ pub fn update_world_life(
                 .rotation
                 .slerp(Quat::from_rotation_y(angle(look)), 1. - (-3.6 * dt).exp());
             n.blocked_time = 0.;
+            if n.pause > 0.4 {
+                anim.set_locomotion(if (p.x as i32).rem_euclid(2) == 0 {
+                    AnimClip::Interact
+                } else {
+                    AnimClip::IdleTalk
+                });
+            }
         } else {
             // Sideways shuffling at a bottleneck is not forward progress. Let
             // the two directions yield at different times to break a deadlock.
@@ -2853,10 +2976,123 @@ pub fn update_world_life(
                     .slerp(Quat::from_rotation_y(angle(look)), 1. - (-7.5 * dt).exp());
             }
         }
+        if dist / dt.max(0.0001) > 0.45 {
+            nearest_walker_d = nearest_walker_d.min(pp.distance(q));
+        }
         anim.stride_filtered(dist / dt.max(0.0001), dt);
         let y = step_height(tf.translation.y, q, dt);
         tf.translation = Vec3::new(q.x, y, q.y);
         contacts.place(id, Body::Person, q, 0.);
+    }
+
+    // Aktivitas alami NPC diam / pedagang / duduk (bergantian Idle/IdleTalk/Interact/Wave + lirikan halus!)
+    for (mut anim, mut tf, mut act) in &mut act_q {
+        let p = tf.translation.xz();
+        let d = pp.distance(p);
+        act.timer -= dt;
+        act.talk_cd = (act.talk_cd - dt).max(0.0);
+        if act.seated {
+            // NPC duduk tetap duduk santai sambil menoleh halus mengikuti suasana warung
+            let sway = (t * 0.55 + act.seed).sin() * 0.18;
+            let want_yaw = act.base_yaw + sway;
+            tf.rotation = tf
+                .rotation
+                .slerp(Quat::from_rotation_y(want_yaw), 1.0 - (-2.5 * dt).exp());
+            continue;
+        }
+        if anim.one_shot_timer <= 0.0 && act.timer <= 0.0 {
+            let pick = ((t * 1.7 + act.seed * 3.1).sin().abs() * 3.0) as u32;
+            match pick {
+                0 => {
+                    anim.set_locomotion(AnimClip::Idle);
+                    act.timer = 4.2 + (act.seed.sin().abs() * 3.8);
+                }
+                1 => {
+                    anim.set_locomotion(AnimClip::IdleTalk);
+                    act.timer = 5.0 + (act.seed.cos().abs() * 4.5);
+                }
+                _ => {
+                    anim.play_one_shot(AnimClip::Interact, 2.2);
+                    act.timer = 3.8 + (act.seed.sin().abs() * 2.5);
+                }
+            }
+        }
+        if anim.desired == AnimClip::IdleTalk {
+            nearest_crowd_d = nearest_crowd_d.min(d);
+            if session.phase == GamePhase::Playing && d < 6.5 && act.talk_cd <= 0.0 {
+                act.talk_cd = 6.5 + (act.seed.sin().abs() * 5.0);
+                spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                    kind: if d < 3.6 {
+                        crate::sfx::SfxKind::VoiceGreet
+                    } else {
+                        crate::sfx::SfxKind::VoiceChatter
+                    },
+                    gain: crate::sfx::spatial_gain(d, 2.8, 12.0) * 0.55,
+                });
+            }
+        }
+        // Menoleh halus ke arah pemain saat dekat atau mengedarkan pandangan ke jalanan
+        let want_yaw = if d < 5.0 && session.phase == GamePhase::Playing {
+            angle(pp - p)
+        } else {
+            act.base_yaw + (t * 0.42 + act.seed).sin() * 0.30
+        };
+        tf.rotation = tf
+            .rotation
+            .slerp(Quat::from_rotation_y(want_yaw), 1.0 - (-2.8 * dt).exp());
+    }
+
+    // Pembaruan audio spasial (knalpot motor/mobil, keramaian warga, langkah kaki berdasar permukaan & jarak)
+    spatial_audio.nearest_motor_dist = nearest_motor_d;
+    spatial_audio.nearest_motor_speed = nearest_motor_spd;
+    spatial_audio.nearest_car_dist = nearest_car_d;
+    spatial_audio.nearest_car_speed = nearest_car_spd;
+    spatial_audio.nearest_crowd_dist = nearest_crowd_d;
+    spatial_audio.nearest_walker_dist = nearest_walker_d;
+    spatial_audio.player_driving_motor = false;
+    spatial_audio.player_driving_car = session.driving_angkot || session.driving_ambulans;
+    spatial_audio.player_vehicle_speed = if session.driving_ambulans {
+        session.amb_speed
+    } else {
+        session.angkot_speed
+    };
+
+    if session.phase == GamePhase::Playing && !spatial_audio.player_driving_car {
+        let prev = prev_player_pos.unwrap_or(pp);
+        let spd = pp.distance(prev) / dt.max(0.0001);
+        *prev_player_pos = Some(pp);
+        if spd > 0.45 && spd < 14.0 {
+            *step_timer -= dt * (spd / 1.55).clamp(0.65, 2.45);
+            if *step_timer <= 0.0 {
+                *step_timer = 0.50;
+                let surf = crate::sfx::surface_at(pp.x, pp.y, false);
+                let kind = match surf {
+                    crate::sfx::SurfaceKind::Asphalt => crate::sfx::SfxKind::StepAsphalt,
+                    crate::sfx::SurfaceKind::Paving => crate::sfx::SfxKind::StepPaving,
+                    crate::sfx::SurfaceKind::Grass => crate::sfx::SfxKind::StepGrass,
+                    crate::sfx::SurfaceKind::Wood => crate::sfx::SfxKind::StepWood,
+                };
+                spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                    kind,
+                    gain: (0.28 + spd * 0.08).clamp(0.26, 0.72),
+                });
+            }
+        } else {
+            *step_timer = (*step_timer).min(0.18);
+        }
+        // Langkah kaki lembut pejalan kaki NPC terdekat sesuai jarak
+        if nearest_walker_d < 14.0 {
+            *npc_step_timer -= dt;
+            if *npc_step_timer <= 0.0 {
+                *npc_step_timer = 0.54;
+                spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                    kind: crate::sfx::SfxKind::StepPaving,
+                    gain: crate::sfx::spatial_gain(nearest_walker_d, 2.4, 14.0) * 0.30,
+                });
+            }
+        }
+    } else {
+        *prev_player_pos = Some(pp);
     }
 }
 

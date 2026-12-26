@@ -146,6 +146,7 @@ pub fn update_weather_fx(
     mut session: ResMut<GameSession>,
     mut timers: ResMut<WeatherTimers>,
     mut sfx: ResMut<SfxQueue>,
+    mut spatial_sfx: ResMut<crate::sfx::SpatialSfxQueue>,
     cam_q: Query<&Transform, (With<Camera3d>, Without<RainDrop>, Without<RainSplash>, Without<WindLeaf>)>,
     mut drops_q: Query<(&mut RainDrop, &mut Transform, &mut Visibility), (Without<RainSplash>, Without<WindLeaf>)>,
     mut splash_q: Query<(&mut RainSplash, &mut Transform, &mut Visibility), (Without<RainDrop>, Without<WindLeaf>)>,
@@ -186,22 +187,35 @@ pub fn update_weather_fx(
         if *d <= 0.0 {
             timers.thunder_delay = None;
             if matches!(session.phase, GamePhase::Playing | GamePhase::Opening) {
-                sfx.0.push(SfxKind::Thunder);
+                let dist = 12.0 + (t * 7.13).sin().abs() * 48.0;
+                let gain = crate::sfx::spatial_gain(dist, 22.0, 95.0).max(0.28);
+                spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                    kind: SfxKind::Thunder,
+                    gain,
+                });
             }
         }
     }
 
-    // Klakson lalu lintas kondisional saat macet (`traffic_limit >= 6`)
+    // Klakson lalu lintas kondisional saat macet — volume berdasarkan jarak ke jalan utama
+    let _ = &mut sfx;
     if session.phase == GamePhase::Playing && session.active_district.profile().traffic_limit >= 6 {
         timers.horn_cd -= dt;
         if timers.horn_cd <= 0.0 {
             let macet_factor = session.active_district.profile().traffic_limit as f32;
             timers.horn_cd = (16.0 - macet_factor * 0.85).max(5.5) + ((t * 1.37).sin().abs() * 6.0);
-            sfx.0.push(if (t as u32).is_multiple_of(2) {
-                SfxKind::Horn
-            } else {
-                SfxKind::Beep
-            });
+            let road_d = session.player_pos.y.abs().min(session.player_pos.x.abs());
+            let gain = crate::sfx::spatial_gain(road_d + 6.0, 8.0, 58.0) * 0.58;
+            if gain > 0.02 {
+                spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                    kind: if (t as u32).is_multiple_of(2) {
+                        SfxKind::Horn
+                    } else {
+                        SfxKind::HornMotor
+                    },
+                    gain,
+                });
+            }
         }
     }
 
