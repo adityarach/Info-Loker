@@ -1,5 +1,6 @@
-//! Animasi tidur sinematik di **Kos Putra**:
-//! masuk kosan -> duduk & rebah di kasur -> gelap (rekap hari) -> bangun pagi!
+//! Animasi tidur sinematik di **Kos Putra** memakai model Blender `kos_room.glb`
+//! (furniture beveled/melengkung, kalender Indonesia, guling, laptop, kipas berputar, gorden bergoyang):
+//! masuk kosan -> duduk & rebah di kasur (bebas clipping tumit) -> gelap (rekap hari) -> bangun pagi!
 use crate::{
     anims::{AnimClip, CharAnimState},
     district::{HOME_INTERACT_POS, KOS_POS, ground_height},
@@ -7,16 +8,17 @@ use crate::{
     state::{GamePhase, GameSession},
     world_view::{FollowCamera, Player},
 };
+use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 /// Ruang kamar Kos Putra tertutup terpisah jauh di bawah dunia agar bebas cahaya luar/hujan/fog.
 const ROOM: Vec3 = Vec3::new(0.0, -32.0, 0.0);
-const TOTAL_DURATION: f32 = 6.9;
-const T_ENTER_END: f32 = 1.35;
-const T_FADE_DARK: f32 = 3.50;
-const T_APPLY_DAY: f32 = 4.25;
-const T_DARK_END: f32 = 5.10;
+const TOTAL_DURATION: f32 = 7.4;
+const T_ENTER_END: f32 = 1.40;
+const T_FADE_DARK: f32 = 3.70;
+const T_APPLY_DAY: f32 = 4.50;
+const T_DARK_END: f32 = 5.35;
 
 #[derive(Resource, Default)]
 pub struct SleepSeq {
@@ -60,7 +62,13 @@ pub struct RoomLamp;
 #[derive(Component)]
 pub struct RoomWindow;
 #[derive(Component)]
-pub struct RoomFan;
+pub struct RoomFanPart;
+#[derive(Component)]
+pub struct RoomFanHead;
+#[derive(Component)]
+pub struct RoomFanBlades;
+#[derive(Component)]
+pub struct RoomCurtain(f32);
 #[derive(Component)]
 pub struct SleepOverlay;
 #[derive(Component)]
@@ -82,242 +90,63 @@ pub fn setup_kos_bedroom(
     mut session: ResMut<GameSession>,
 ) {
     match std::env::var("INFO_LOKER_DEBUG").as_deref() {
-        Ok("sleep_bed") => seq.jump_for_debug(3.05, &mut session),
-        Ok("sleep_dark") => seq.jump_for_debug(4.35, &mut session),
-        Ok("sleep_wake") => seq.jump_for_debug(5.95, &mut session),
+        Ok("sleep_bed") => seq.jump_for_debug(3.25, &mut session),
+        Ok("sleep_dark") => seq.jump_for_debug(4.65, &mut session),
+        Ok("sleep_wake") => seq.jump_for_debug(6.15, &mut session),
         _ => {}
     }
-    let floor_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.84, 0.80, 0.72),
-        perceptual_roughness: 0.42,
-        ..default()
-    });
-    let wall_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.85, 0.89, 0.82), // hijau mint lembut khas kosan Indonesia
-        perceptual_roughness: 0.85,
-        ..default()
-    });
-    let ceiling_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.92, 0.90, 0.85),
-        perceptual_roughness: 0.90,
-        ..default()
-    });
-    let wood_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.36, 0.22, 0.12),
-        perceptual_roughness: 0.58,
-        ..default()
-    });
-    let sheet_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.93, 0.93, 0.90),
-        perceptual_roughness: 0.88,
-        ..default()
-    });
-    let blanket_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.18, 0.42, 0.52),
-        perceptual_roughness: 0.90,
-        ..default()
-    });
-    let guling_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.86, 0.78, 0.64),
-        perceptual_roughness: 0.85,
-        ..default()
-    });
-    let lamp_shade = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.90, 0.65),
-        emissive: LinearRgba::new(2.2, 1.5, 0.6, 1.0),
-        ..default()
-    });
+
+    // Muat kamar Kos Putra hasil pahatan Blender `kos_room.glb`
+    commands.spawn((
+        WorldAssetRoot(
+            asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/kos_room.glb")),
+        ),
+        Transform::from_translation(ROOM),
+        Visibility::Visible,
+    ));
+
+    // Panel kaca jendela terpisah agar cahaya malam -> pagi bisa berubah halus secara dinamis!
     let win_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.08, 0.13, 0.24),
-        emissive: LinearRgba::new(0.10, 0.18, 0.36, 1.0),
+        base_color: Color::srgb(0.06, 0.12, 0.25),
+        emissive: LinearRgba::new(0.08, 0.16, 0.34, 1.0),
         unlit: true,
         ..default()
     });
-    let fan_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.75, 0.82, 0.85),
-        metallic: 0.35,
-        perceptual_roughness: 0.45,
-        ..default()
-    });
-
-    // Kotak kamar tertutup (4.8m x 4.2m x 2.9m)
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(4.8, 0.12, 4.2))),
-        MeshMaterial3d(floor_mat),
-        Transform::from_translation(ROOM + Vec3::new(0.0, -0.06, 0.0)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(4.8, 0.12, 4.2))),
-        MeshMaterial3d(ceiling_mat),
-        Transform::from_translation(ROOM + Vec3::new(0.0, 2.90, 0.0)),
-    ));
-    for (size, pos) in [
-        (Vec3::new(4.8, 2.9, 0.14), Vec3::new(0.0, 1.45, -2.10)),
-        (Vec3::new(4.8, 2.9, 0.14), Vec3::new(0.0, 1.45, 2.10)),
-        (Vec3::new(0.14, 2.9, 4.2), Vec3::new(-2.40, 1.45, 0.0)),
-        (Vec3::new(0.14, 2.9, 4.2), Vec3::new(2.40, 1.45, 0.0)),
-    ] {
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::from_size(size))),
-            MeshMaterial3d(wall_mat.clone()),
-            Transform::from_translation(ROOM + pos),
-        ));
-    }
-
-    // Pintu kayu kamar & bingkai
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.92, 2.08, 0.08))),
-        MeshMaterial3d(wood_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(-1.15, 1.04, 1.98)),
-    ));
-
-    // Jendela kamar terlihat di dinding belakang kiri (warna berubah dari biru malam -> sinar pagi hangat saat bangun!)
     commands.spawn((
         RoomWindow,
-        Mesh3d(meshes.add(Cuboid::new(1.06, 0.82, 0.06))),
+        Mesh3d(meshes.add(Cuboid::new(1.12, 0.84, 0.04))),
         MeshMaterial3d(win_mat),
         Transform::from_translation(ROOM + Vec3::new(-0.62, 1.72, -1.99)),
     ));
+    // Palang kayu tipis tengah jendela
+    let mullion_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.32, 0.19, 0.11),
+        perceptual_roughness: 0.50,
+        ..default()
+    });
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.05, 0.88, 0.08))),
-        MeshMaterial3d(wood_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(-0.62, 1.72, -1.98)),
+        Mesh3d(meshes.add(Cuboid::new(0.045, 0.84, 0.055))),
+        MeshMaterial3d(mullion_mat.clone()),
+        Transform::from_translation(ROOM + Vec3::new(-0.62, 1.72, -1.97)),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.12, 0.05, 0.08))),
-        MeshMaterial3d(wood_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(-0.62, 1.72, -1.98)),
-    ));
-
-    // Dipan kayu + kasur + sprei + selimut + bantal + GULING khas Indonesia!
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.24, 0.24, 2.04))),
-        MeshMaterial3d(wood_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(1.42, 0.22, -0.58)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.24, 0.88, 0.10))),
-        MeshMaterial3d(wood_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(1.42, 0.56, -1.60)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.16, 0.18, 1.96))),
-        MeshMaterial3d(sheet_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(1.42, 0.43, -0.58)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.18, 0.06, 1.18))),
-        MeshMaterial3d(blanket_mat),
-        Transform::from_translation(ROOM + Vec3::new(1.42, 0.54, -0.18)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.62, 0.14, 0.36))),
-        MeshMaterial3d(sheet_mat),
-        Transform::from_translation(ROOM + Vec3::new(1.42, 0.58, -1.32)),
-    ));
-    // Guling panjang di sisi dalam kasur (sejajar dinding, tidak bertabrakan dengan kaki!)
-    commands.spawn((
-        Mesh3d(meshes.add(Cylinder::new(0.10, 0.88))),
-        MeshMaterial3d(guling_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(1.82, 0.60, -0.62))
-            .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
-    ));
-    // Poster kalender & sajadah/karpet kecil khas kosan Indonesia
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.58, 0.72, 0.03))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.86, 0.80, 0.68),
-            perceptual_roughness: 0.75,
-            ..default()
-        })),
-        Transform::from_translation(ROOM + Vec3::new(1.38, 1.68, -2.02)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.50, 0.22, 0.035))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.76, 0.22, 0.20),
-            perceptual_roughness: 0.75,
-            ..default()
-        })),
-        Transform::from_translation(ROOM + Vec3::new(1.38, 1.90, -2.01)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.10, 0.02, 1.50))),
-        MeshMaterial3d(guling_mat),
-        Transform::from_translation(ROOM + Vec3::new(-0.02, 0.01, -0.45)),
-    ));
-    // Pindahkan jendela ke dinding belakang kanan atas agar tampak cahaya malam/pagi di kamera!
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.20, 0.96, 0.05))),
-        MeshMaterial3d(wood_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(-0.62, 1.72, -2.02)),
+        Mesh3d(meshes.add(Cuboid::new(1.12, 0.045, 0.055))),
+        MeshMaterial3d(mullion_mat),
+        Transform::from_translation(ROOM + Vec3::new(-0.62, 1.72, -1.97)),
     ));
 
-    // Nakas + lampu tidur hangat
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.50, 0.54, 0.48))),
-        MeshMaterial3d(wood_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(0.45, 0.27, -1.62)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cylinder::new(0.035, 0.22))),
-        MeshMaterial3d(wood_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(0.45, 0.65, -1.62)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cone::new(0.16, 0.22))),
-        MeshMaterial3d(lamp_shade),
-        Transform::from_translation(ROOM + Vec3::new(0.45, 0.80, -1.62)),
-    ));
+    // Cahaya hangat lampu tidur di atas nakas
     commands.spawn((
         RoomLamp,
         PointLight {
-            color: Color::srgb(1.0, 0.82, 0.56),
-            intensity: 18_000.0,
+            color: Color::srgb(1.0, 0.80, 0.52),
+            intensity: 26_000.0,
             range: 9.5,
             shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_translation(ROOM + Vec3::new(0.20, 1.85, -0.90)),
+        Transform::from_translation(ROOM + Vec3::new(0.44, 1.18, -1.35)),
     ));
-
-    // Meja kecil + kipas angin (muncul bila pemain punya kipas di kos!)
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.05, 0.06, 0.52))),
-        MeshMaterial3d(wood_mat.clone()),
-        Transform::from_translation(ROOM + Vec3::new(-1.55, 0.72, -1.42)),
-    ));
-    for lx in [-2.00_f32, -1.10] {
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.06, 0.72, 0.46))),
-            MeshMaterial3d(wood_mat.clone()),
-            Transform::from_translation(ROOM + Vec3::new(lx, 0.36, -1.42)),
-        ));
-    }
-    commands
-        .spawn((
-            RoomFan,
-            Transform::from_translation(ROOM + Vec3::new(-0.25, 0.0, -1.55)),
-            Visibility::Visible,
-        ))
-        .with_children(|f| {
-            f.spawn((
-                Mesh3d(meshes.add(Cylinder::new(0.20, 0.06))),
-                MeshMaterial3d(fan_mat.clone()),
-                Transform::from_xyz(0.0, 0.03, 0.0),
-            ));
-            f.spawn((
-                Mesh3d(meshes.add(Cylinder::new(0.035, 1.05))),
-                MeshMaterial3d(fan_mat.clone()),
-                Transform::from_xyz(0.0, 0.55, 0.0),
-            ));
-            f.spawn((
-                Mesh3d(meshes.add(Cylinder::new(0.22, 0.08))),
-                MeshMaterial3d(fan_mat),
-                Transform::from_xyz(0.0, 1.12, 0.04)
-                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
-            ));
-        });
 
     // Overlay fade hitam + teks tidur nyenyak / bangun pagi
     let bold: Handle<Font> = asset_server.load("fonts/Poppins-Bold.ttf");
@@ -370,6 +199,63 @@ pub fn setup_kos_bedroom(
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn animate_room_props(
+    mut commands: Commands,
+    time: Res<Time>,
+    seq: Res<SleepSeq>,
+    session: Res<GameSession>,
+    added_names: Query<(Entity, &Name), Added<Name>>,
+    mut fan_vis_q: Query<&mut Visibility, With<RoomFanPart>>,
+    mut fan_head_q: Query<&mut Transform, (With<RoomFanHead>, Without<RoomFanBlades>, Without<RoomCurtain>)>,
+    mut fan_blades_q: Query<&mut Transform, (With<RoomFanBlades>, Without<RoomFanHead>, Without<RoomCurtain>)>,
+    mut curtain_q: Query<(&RoomCurtain, &mut Transform), (Without<RoomFanHead>, Without<RoomFanBlades>)>,
+) {
+    for (ent, name) in &added_names {
+        match name.as_str() {
+            "FanStand" => {
+                commands.entity(ent).insert(RoomFanPart);
+            }
+            "FanHead" => {
+                commands.entity(ent).insert((RoomFanPart, RoomFanHead));
+            }
+            "FanBlades" => {
+                commands.entity(ent).insert(RoomFanBlades);
+            }
+            "CurtainL" => {
+                commands.entity(ent).insert(RoomCurtain(0.0));
+            }
+            "CurtainR" => {
+                commands.entity(ent).insert(RoomCurtain(1.7));
+            }
+            _ => {}
+        }
+    }
+    if !seq.active {
+        return;
+    }
+    let elapsed = time.elapsed_secs();
+    let fan_vis = if session.has_fan {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut v in &mut fan_vis_q {
+        *v = fan_vis;
+    }
+    if session.has_fan {
+        for mut tf in &mut fan_head_q {
+            tf.rotation = Quat::from_rotation_y((elapsed * 0.95).sin() * 0.36);
+        }
+        for mut tf in &mut fan_blades_q {
+            tf.rotation = Quat::from_rotation_z(elapsed * 18.0);
+        }
+    }
+    for (curtain, mut tf) in &mut curtain_q {
+        tf.rotation = Quat::from_rotation_x((elapsed * 1.15 + curtain.0).sin() * 0.032);
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_sleep_cutscene(
     time: Res<Time>,
     mut seq: ResMut<SleepSeq>,
@@ -379,11 +265,7 @@ pub fn update_sleep_cutscene(
     mut cam_q: Query<&mut Transform, (With<FollowCamera>, Without<Player>)>,
     mut lamp_q: Query<&mut PointLight, With<RoomLamp>>,
     win_q: Query<&MeshMaterial3d<StandardMaterial>, With<RoomWindow>>,
-    mut fan_q: Query<&mut Visibility, (With<RoomFan>, Without<Player>)>,
-    mut overlay_q: Query<
-        (&mut BackgroundColor, &mut Visibility),
-        (With<SleepOverlay>, Without<Player>, Without<RoomFan>),
-    >,
+    mut overlay_q: Query<(&mut BackgroundColor, &mut Visibility), (With<SleepOverlay>, Without<Player>)>,
     mut title_q: Query<(&mut Text, &mut TextColor), (With<SleepTitle>, Without<SleepSub>)>,
     mut sub_q: Query<(&mut Text, &mut TextColor), (With<SleepSub>, Without<SleepTitle>)>,
 ) {
@@ -395,8 +277,10 @@ pub fn update_sleep_cutscene(
         return;
     }
 
+    let elapsed = time.elapsed_secs();
+    let dt = time.delta_secs().min(0.08);
     if !seq.frozen {
-        seq.timer += time.delta_secs().min(0.08);
+        seq.timer += dt;
     }
     let t = seq.timer;
 
@@ -426,22 +310,19 @@ pub fn update_sleep_cutscene(
         return;
     }
 
-    if let Ok(mut fvis) = fan_q.single_mut() {
-        *fvis = if session.has_fan {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-    }
-
     let morning = t >= T_APPLY_DAY;
     if let Ok(mut pl) = lamp_q.single_mut() {
+        let flicker = (elapsed * 5.2).sin() * 750.0;
         pl.color = if morning {
-            Color::srgb(1.0, 0.94, 0.80)
+            Color::srgb(1.0, 0.95, 0.82)
         } else {
             Color::srgb(1.0, 0.78, 0.48)
         };
-        pl.intensity = if morning { 34_000.0 } else { 18_000.0 };
+        pl.intensity = if morning {
+            40_000.0
+        } else {
+            25_000.0 + flicker
+        };
     }
     if let Ok(mh) = win_q.single()
         && let Some(mut mat) = materials.get_mut(&mh.0)
@@ -457,7 +338,7 @@ pub fn update_sleep_cutscene(
 
     // Hitung alpha layar gelap + teks overlay
     let (fade, title, sub, text_alpha) = if t < T_ENTER_END {
-        (ease((t - 0.75) / 0.55), "", "", 0.0)
+        (ease((t - 0.80) / 0.55), "", "", 0.0)
     } else if t < T_FADE_DARK {
         (1.0 - ease((t - T_ENTER_END) / 0.55), "", "", 0.0)
     } else if t < T_DARK_END {
@@ -479,7 +360,12 @@ pub fn update_sleep_cutscene(
         )
     } else {
         let out = 1.0 - ease((t - T_DARK_END) / 0.65);
-        (out, "Selamat pagi!", "Hari baru dimulai di Kos Putra.", out * 0.9)
+        (
+            out,
+            "Selamat pagi!",
+            "Hari baru dimulai di Kos Putra.",
+            out * 0.9,
+        )
     };
 
     if let Ok((mut bg, mut vis)) = overlay_q.single_mut() {
@@ -499,7 +385,7 @@ pub fn update_sleep_cutscene(
         *sc = TextColor(Color::srgba(0.86, 0.90, 0.92, text_alpha));
     }
 
-    // Posisi pemain & kamera per fase: masuk kos -> tidur di kasur -> bangun pagi!
+    // Koreografi halus pemain & kamera drift lembut (bebas kaku & bebas clipping tumit!)
     let (Ok((mut ptf, mut pvis, mut anim)), Ok(mut ctf)) =
         (player_q.single_mut(), cam_q.single_mut())
     else {
@@ -516,34 +402,44 @@ pub fn update_sleep_cutscene(
         if dir.length_squared() > 0.01 {
             ptf.rotation = Quat::from_rotation_y(angle(dir));
         }
-        anim.stride_filtered(1.4, time.delta_secs().max(0.016));
-        ctf.translation = Vec3::new(KOS_POS.x + 2.8, 2.55, HOME_INTERACT_POS.y + 4.4);
+        anim.stride_filtered(1.4, dt.max(0.016));
+        ctf.translation = Vec3::new(KOS_POS.x + 2.8 - u * 0.4, 2.50, HOME_INTERACT_POS.y + 4.3);
         ctf.look_at(Vec3::new(KOS_POS.x, 1.35, KOS_POS.y + 1.8), Vec3::Y);
     } else if t < T_DARK_END {
-        // Duduk di tepi kasur menghadap keluar (-X = +PI/2!) lalu rebah telentang di bantal (-Z)
-        let lie = ease((t - 2.05) / 0.85);
+        let lie = ease((t - 2.15) / 0.85);
+        let breath = if lie >= 0.95 {
+            (elapsed * 2.1).sin() * 0.010
+        } else {
+            0.0
+        };
         let sit_pos = ROOM + Vec3::new(0.76, 0.14, -0.58);
-        let bed_pos = ROOM + Vec3::new(1.30, 0.60, 0.14);
+        // Y=0.68 agar kedua tumit/sepatu tetap bersih di atas selimut biru (tidak menembus!)
+        let bed_pos = ROOM + Vec3::new(1.36, 0.68 + breath, 0.16);
         let supine = Quat::from_rotation_y(PI) * Quat::from_rotation_x(FRAC_PI_2);
-        ptf.translation = sit_pos.lerp(bed_pos, lie);
+        // Gerak busur angkat kaki mulus ke atas kasur sebelum rebah telentang
+        let mut p = sit_pos.lerp(bed_pos, lie);
+        p.y += (PI * lie).sin() * 0.10;
+        ptf.translation = p;
         ptf.rotation = Quat::from_rotation_y(FRAC_PI_2).slerp(supine, lie);
         anim.set_locomotion(if lie > 0.45 {
             AnimClip::Idle
         } else {
             AnimClip::Sit
         });
-        ctf.translation = ROOM + Vec3::new(-1.35, 1.92, 1.32);
-        ctf.look_at(ROOM + Vec3::new(0.88, 0.92, -0.85), Vec3::Y);
+        let drift = (t - T_ENTER_END) * 0.08;
+        ctf.translation = ROOM + Vec3::new(-1.38 + drift, 1.92, 1.36 - drift * 0.5);
+        ctf.look_at(ROOM + Vec3::new(0.78, 0.92, -0.92), Vec3::Y);
     } else {
-        // Bangun pagi: duduk menghadap keluar (-X = +PI/2!) lalu berdiri segar di karpet samping kasur!
         let rise = ease((t - T_DARK_END) / 0.90);
-        let stand = ease((t - (T_DARK_END + 0.90)) / 0.70);
-        let bed_pos = ROOM + Vec3::new(1.30, 0.60, 0.14);
+        let stand = ease((t - (T_DARK_END + 0.90)) / 0.75);
+        let bed_pos = ROOM + Vec3::new(1.36, 0.68, 0.16);
         let sit_pos = ROOM + Vec3::new(0.76, 0.14, -0.58);
-        let stand_pos = ROOM + Vec3::new(0.16, 0.02, -0.45);
+        let stand_pos = ROOM + Vec3::new(0.14, 0.02, -0.44);
         let supine = Quat::from_rotation_y(PI) * Quat::from_rotation_x(FRAC_PI_2);
         if stand <= 0.01 {
-            ptf.translation = bed_pos.lerp(sit_pos, rise);
+            let mut p = bed_pos.lerp(sit_pos, rise);
+            p.y += (PI * rise).sin() * 0.08;
+            ptf.translation = p;
             ptf.rotation = supine.slerp(Quat::from_rotation_y(FRAC_PI_2), rise);
             anim.set_locomotion(AnimClip::Sit);
         } else {
@@ -551,7 +447,8 @@ pub fn update_sleep_cutscene(
             ptf.rotation = Quat::from_rotation_y(FRAC_PI_2).slerp(Quat::from_rotation_y(0.35), stand);
             anim.set_locomotion(AnimClip::Idle);
         }
-        ctf.translation = ROOM + Vec3::new(-1.35, 1.90, 1.32);
-        ctf.look_at(ROOM + Vec3::new(0.82, 0.98, -0.82), Vec3::Y);
+        let drift = (t - T_DARK_END) * 0.08;
+        ctf.translation = ROOM + Vec3::new(-1.36 + drift, 1.90, 1.36 - drift * 0.4);
+        ctf.look_at(ROOM + Vec3::new(0.74, 0.96, -0.88), Vec3::Y);
     }
 }

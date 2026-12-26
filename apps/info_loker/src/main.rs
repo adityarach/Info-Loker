@@ -174,7 +174,7 @@ fn main() {
             parking::animate_doors,
             parking::helmets,
             (jakarta::update, effects::update).chain(),
-            sleep::update_sleep_cutscene,
+            (sleep::animate_room_props, sleep::update_sleep_cutscene).chain(),
             anims::update_char_animations,
             (
                 weather_fx::update_weather_fx,
