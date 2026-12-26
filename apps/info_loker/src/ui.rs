@@ -939,11 +939,21 @@ pub fn handle_game_input(
                             {
                                 m.state = ParkState::MovingIn;
                                 anim.play_one_shot(AnimClip::Wave, 1.4);
-                                sfx.0.push(SfxKind::Whistle);
-                                let quote = session
-                                    .record_parking_cash_vehicle(Interact::ParkVehicle, m.is_car);
-                                m.speech = quote.to_string();
-                                m.speech_timer = 5.0;
+                                let (paid, quote) = session.record_parking_scenario(
+                                    Interact::ParkVehicle,
+                                    m.is_car,
+                                    m.scenario,
+                                    m.prepaid,
+                                );
+                                if paid > 0 {
+                                    m.prepaid = true;
+                                    m.speech = format!("{quote} (+Rp {})", fmt_rp(paid));
+                                    sfx.0.push(SfxKind::Cash);
+                                } else {
+                                    m.speech = quote.to_string();
+                                    sfx.0.push(SfxKind::Whistle);
+                                }
+                                m.speech_timer = 5.5;
                                 m.angry = false;
                                 m.skipped_attendant = false;
                             }
@@ -964,13 +974,20 @@ pub fn handle_game_input(
                                     sfx.0.push(SfxKind::Click);
                                 } else {
                                     anim.play_one_shot(AnimClip::Wave, 1.3);
-                                    sfx.0.push(SfxKind::Whistle);
-                                    let quote = session.record_parking_cash_vehicle(
+                                    let (paid, quote) = session.record_parking_scenario(
                                         Interact::HelpExitVehicle,
                                         m.is_car,
+                                        m.scenario,
+                                        m.prepaid,
                                     );
-                                    m.speech = quote.to_string();
-                                    m.speech_timer = 5.0;
+                                    if paid > 0 {
+                                        m.speech = format!("{quote} (+Rp {})", fmt_rp(paid));
+                                        sfx.0.push(SfxKind::Cash);
+                                    } else {
+                                        m.speech = quote.to_string();
+                                        sfx.0.push(SfxKind::Whistle);
+                                    }
+                                    m.speech_timer = 5.5;
                                     m.angry = false;
                                 }
                             }
@@ -1631,9 +1648,10 @@ pub fn update_park_bubbles(
                 Display::None
             };
             if show_cd {
-                let col = if m.countdown > 30.0 {
+                let frac = (m.countdown / m.max_countdown.max(1.0)).clamp(0.0, 1.0);
+                let col = if frac > 0.50 {
                     C_GREEN
-                } else if m.countdown > 15.0 {
+                } else if frac > 0.25 {
                     C_GOLD
                 } else {
                     C_RED
@@ -1642,10 +1660,12 @@ pub fn update_park_bubbles(
             }
         }
         if show_cd {
-            let pct = (m.countdown / 60.0).clamp(0.0, 1.0) * 100.0;
-            let col = if m.countdown > 30.0 {
+            let max_cd = m.max_countdown.max(1.0);
+            let frac = (m.countdown / max_cd).clamp(0.0, 1.0);
+            let pct = frac * 100.0;
+            let col = if frac > 0.50 {
                 C_GREEN
-            } else if m.countdown > 15.0 {
+            } else if frac > 0.25 {
                 C_GOLD
             } else {
                 C_RED
@@ -1656,7 +1676,11 @@ pub fn update_park_bubbles(
             }
             if let Ok((mut ctxt, mut ccol)) = text_q.get_mut(bubble.cd_text) {
                 let tag = if m.state == ParkState::WaitingToExit {
-                    "Keluar"
+                    if m.prepaid {
+                        "Keluar (lunas)"
+                    } else {
+                        "Keluar"
+                    }
                 } else if m.is_car {
                     "Mobil masuk"
                 } else {

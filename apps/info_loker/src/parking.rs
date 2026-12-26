@@ -4,11 +4,119 @@ use crate::{
     anims::{AnimClip, CharAnimState},
     district::{PARKING_BAYS, ground_height},
     motion::{Body, Contacts, angle},
-    state::{GamePhase, GameSession, ParkQuoteKind},
+    state::{GamePhase, GameSession, ParkQuoteKind, Weather},
     world_view::{ParkState, ParkableMotor, WorldColliders},
 };
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI};
+
+/// Skenario kedatangan pengunjung KOPDUS yang menyerupai kondisi nyata di Indonesia.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ParkScenario {
+    /// Mayoritas minimarket Indonesia: bayar tunai langsung saat keluar.
+    #[default]
+    PayOnExit,
+    /// Bayar di depan saat masuk ("nih duluan ya Bang").
+    PayOnArrive,
+    /// Mampir kilat (beli rokok/minum/ATM), durasi singkat & kadang gratis.
+    QuickErrand,
+    /// Belanja bulanan / bawaan banyak (lebih sering mobil), durasi lama & tip lebih.
+    BigShop,
+    /// Receh habis / uang besar: bayar separuh atau izin nyusul besok tanpa denda.
+    NoSmallChange,
+    /// Pengendara mandiri: langsung masuk bay sendiri, tapi tetap bisa dibantu keluar.
+    SelfParkStubborn,
+}
+
+impl ParkScenario {
+    pub fn roll(game: &mut GameSession, is_car: bool) -> Self {
+        let r = game.rng.next_u64() % 100;
+        if is_car {
+            match r {
+                0..=39 => Self::PayOnExit,
+                40..=54 => Self::PayOnArrive,
+                55..=84 => Self::BigShop,
+                85..=91 => Self::NoSmallChange,
+                92..=96 => Self::QuickErrand,
+                _ => Self::SelfParkStubborn,
+            }
+        } else {
+            match r {
+                0..=45 => Self::PayOnExit,
+                46..=63 => Self::PayOnArrive,
+                64..=77 => Self::QuickErrand,
+                78..=85 => Self::BigShop,
+                86..=93 => Self::NoSmallChange,
+                _ => Self::SelfParkStubborn,
+            }
+        }
+    }
+
+    pub fn entry_tag(self) -> &'static str {
+        match self {
+            Self::PayOnArrive => "bayar depan",
+            Self::QuickErrand => "mampir kilat",
+            Self::BigShop => "belanja banyak",
+            Self::PayOnExit | Self::NoSmallChange | Self::SelfParkStubborn => "bayar keluar",
+        }
+    }
+}
+
+pub fn roll_patience(game: &mut GameSession, scenario: ParkScenario, is_car: bool) -> f32 {
+    let base = match scenario {
+        ParkScenario::QuickErrand => 28.0 + (game.rng.next_u64() % 15) as f32,
+        ParkScenario::BigShop => 54.0 + (game.rng.next_u64() % 23) as f32,
+        _ => 38.0 + (game.rng.next_u64() % 27) as f32,
+    };
+    if is_car { base + 5.0 } else { base }
+}
+
+pub fn shopping_duration(game: &mut GameSession, scenario: ParkScenario, is_car: bool) -> f32 {
+    let rain_mul = match game.weather {
+        Weather::Rain | Weather::Storm => 1.25,
+        _ => 1.0,
+    };
+    let d = match scenario {
+        ParkScenario::QuickErrand => 7.0 + (game.rng.next_u64() % 10) as f32,
+        ParkScenario::BigShop => {
+            if is_car {
+                48.0 + (game.rng.next_u64() % 40) as f32
+            } else {
+                36.0 + (game.rng.next_u64() % 30) as f32
+            }
+        }
+        _ => {
+            if is_car {
+                24.0 + (game.rng.next_u64() % 28) as f32
+            } else {
+                16.0 + (game.rng.next_u64() % 24) as f32
+            }
+        }
+    };
+    d * rain_mul
+}
+
+/// Jeda antar kedatangan kendaraan mengikuti jam ramai/sepi KOPDUS & cuaca.
+pub fn next_arrival_delay(game: &mut GameSession, is_car: bool) -> f32 {
+    let h = game.clock_h.rem_euclid(24.0);
+    let (lo, span) = if (16.5..20.5).contains(&h) {
+        (1.5, 8.0) // Jam pulang kerja: ramai!
+    } else if (11.5..14.0).contains(&h) {
+        (4.0, 11.0) // Jam makan siang: lumayan ramai
+    } else if (6.0..10.5).contains(&h) {
+        (7.0, 16.0) // Pagi: santai
+    } else if (21.0..24.0).contains(&h) || h < 6.0 {
+        (13.0, 20.0) // Malam: sepi tapi tetap ada mampir
+    } else {
+        (5.5, 13.0) // Siang-sore normal
+    };
+    let weather_mul = match (game.weather, is_car) {
+        (Weather::Rain | Weather::Storm, false) => 1.45,
+        (Weather::Rain | Weather::Storm, true) => 0.90,
+        _ => 1.0,
+    };
+    (lo + (game.rng.next_u64() % (span as u64).max(1)) as f32) * weather_mul
+}
 
 pub const LANE: f32 = 2.25;
 pub const CAR_SEAT: Vec3 = Vec3::new(0.41, 0.18, -0.22);
@@ -162,6 +270,19 @@ fn wait(m: &mut ParkableMotor, game: &mut GameSession, dt: f32) {
     if !game.parking_started && game.parked_today == 0 {
         return;
     }
+    // Pengendara cuek/mandiri: langsung masuk sendiri dengan sopan (bukan marah!), tetap bisa dibantu keluar.
+    if m.state == ParkState::WaitingToPark && m.scenario == ParkScenario::SelfParkStubborn {
+        m.timer += dt;
+        if m.timer < 2.4 {
+            return;
+        }
+        m.timer = 0.;
+        m.state = ParkState::MovingIn;
+        m.speech = "Nggak apa Bang, saya masuk sendiri ya.".into();
+        m.speech_timer = 4.2;
+        m.angry = false;
+        return;
+    }
     let entering = m.state == ParkState::WaitingToPark;
     if m.skipped_attendant {
         m.timer += dt;
@@ -194,7 +315,7 @@ fn wait(m: &mut ParkableMotor, game: &mut GameSession, dt: f32) {
         }
     } else {
         m.state = ParkState::Leaving;
-        if !m.skipped_attendant && game.is_parking_job() && game.parked_today < 3 {
+        if !m.skipped_attendant && game.is_parking_job() {
             game.record_parking_complaint_quote(q, m.is_car);
         }
     }
@@ -290,7 +411,10 @@ fn drive(
     trip.speed = 0.;
     match m.state {
         ParkState::Arriving => {
-            m.countdown = 60.;
+            let p = roll_patience(game, m.scenario, m.is_car);
+            m.max_countdown = p;
+            m.countdown = p;
+            m.timer = 0.;
             m.state = ParkState::WaitingToPark;
         }
         ParkState::MovingIn => {
@@ -303,8 +427,9 @@ fn drive(
             contacts.remove(id);
             *vis = Visibility::Hidden;
             *tf = m.reset();
+            m.scenario = ParkScenario::roll(game, m.is_car);
             m.trip.distance = bay.x + R - FAR;
-            m.timer = 4. + (game.rng.next_u64() % 15) as f32;
+            m.timer = next_arrival_delay(game, m.is_car);
         }
     }
 }
@@ -401,7 +526,7 @@ fn visit(
                     trip.visit = Visit::Shopping;
                     c.on_foot = false;
                     contacts.remove(id);
-                    m.timer = 12. + (game.rng.next_u64() % 22) as f32;
+                    m.timer = shopping_duration(game, m.scenario, car);
                     *vis = Visibility::Hidden;
                 } else {
                     trip.visit = Visit::Boarding;
@@ -427,7 +552,9 @@ fn visit(
         } else if trip.progress <= 0. && !dismount {
             trip.visit = Visit::Riding;
             m.state = ParkState::WaitingToExit;
-            m.countdown = 60.;
+            let p = roll_patience(game, m.scenario, car);
+            m.max_countdown = p;
+            m.countdown = p;
             m.timer = 0.;
         }
     }

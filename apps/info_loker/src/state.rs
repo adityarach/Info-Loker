@@ -1032,23 +1032,37 @@ impl GameSession {
         if let Some(objective) = self.extra_objective() {
             return objective;
         }
-        if self.is_parking_job() && !done {
+        if self.is_parking_job() && !self.extra_paid && self.clock_h < 22.0 {
             let (target, car) = self.parking_target.unwrap_or((PARKING_DUTY_POS, false));
             let near = self.player_pos.distance(target) <= 5.;
             let kind = if car { "mobil" } else { "motor" };
+            let extra = if self.can_do_extra() {
+                " · [T] Kerja sampingan"
+            } else {
+                ""
+            };
             let hint = if !self.parking_started && self.player_pos.distance(PARKING_DUTY_POS) > 13.
             {
                 "Ikuti rute kuning ke Kopdus. [WASD] jalan, [Shift] lari, [M] peta.".into()
             } else if self.parking_target.is_none() {
-                "Tunggu kendaraan masuk. Bantu yang keluar untuk tip tambahan.".into()
+                format!(
+                    "Tunai langsung Rp {} · {} dilayani.\nTunggu kendaraan atau bebas pulang ke kos kapan saja.{extra}",
+                    fmt_rp(self.shift_cash_earned),
+                    self.parked_today
+                )
             } else if near {
-                format!("Tekan [E] untuk memandu {kind} masuk. Bantu keluar hanya menambah tip.")
+                format!(
+                    "Tekan [E] memandu {kind}. Uang parkir langsung masuk dompet!{extra}"
+                )
             } else {
-                format!("Dekati {kind} bertanda kuning, lalu tekan [E] sebelum waktunya habis.")
+                format!(
+                    "Tunai Rp {} · Dekati {kind} bertanda kuning, tekan [E] sebelum kabur.{extra}",
+                    fmt_rp(self.shift_cash_earned)
+                )
             };
             ObjectiveInfo {
                 title: format!(
-                    "Parkir masuk  {}/3  ·  Kopdus{}",
+                    "Jaga Kopdus · {} dilayani{}",
                     self.parked_today,
                     dist(target)
                 ),
@@ -1099,7 +1113,7 @@ impl GameSession {
                 ),
                 hint: if done {
                     format!(
-                        "Tunai Rp{} · Setoran Rp{}\n[E] Gajian di kos{}",
+                        "Tunai Rp{} · Setoran Rp{}\n[E] Istirahat & rekap hari di kos{}",
                         fmt_rp(self.shift_cash_earned),
                         fmt_rp(self.setoran()),
                         if self.can_do_extra() {
@@ -1795,9 +1809,7 @@ impl GameSession {
         if self.is_parking_job() && action == Interact::ParkVehicle {
             self.parking_started = true;
             self.parked_today += 1;
-            if self.parked_today >= 3 {
-                self.worked_today = true;
-            }
+            self.worked_today = true;
         }
         self.run.stats.add(StatKey::NamaBaik, 1);
         let kind = if is_car { "Mobil" } else { "Motor" };
@@ -1806,19 +1818,152 @@ impl GameSession {
         } else {
             "keluar aman"
         };
-        self.toast = if self.is_parking_job()
-            && action == Interact::ParkVehicle
-            && self.parked_today == 3
-        {
+        self.toast = format!("{kind} {label} +Rp {} tunai! “{quote}”", fmt_rp(paid));
+        self.persist_save();
+        quote
+    }
+
+    /// Bayar langsung di tempat sesuai skenario nyata pengunjung KOPDUS (tidak perlu pulang ke kos!).
+    pub fn record_parking_scenario(
+        &mut self,
+        action: Interact,
+        is_car: bool,
+        scenario: crate::parking::ParkScenario,
+        prepaid: bool,
+    ) -> (i64, &'static str) {
+        use crate::parking::ParkScenario;
+        let base = if is_car { 5_000 } else { 2_000 };
+        let vest_tip = if self.has_vest && self.is_parking_job() {
+            1_000
+        } else {
+            0
+        };
+        let is_park = self.is_parking_job();
+        let role_mul = |amt: i64| if is_park { amt } else { amt / 2 };
+        let r = self.rng.next_u64() % 100;
+        let (paid, quote, note): (i64, &'static str, &'static str) = match (action, scenario) {
+            (Interact::ParkVehicle, ParkScenario::PayOnArrive) => (
+                role_mul(base + vest_tip),
+                if is_car {
+                    "Nih duluan ya Bang, nanti saya buru-buru."
+                } else {
+                    "Nih Bang langsung bayar, makasih ya!"
+                },
+                "bayar depan",
+            ),
+            (Interact::ParkVehicle, ParkScenario::QuickErrand) => (
+                0,
+                "Bentar doang kok Bang, ambil minum di KOPDUS.",
+                "mampir kilat",
+            ),
+            (Interact::ParkVehicle, ParkScenario::BigShop) => (
+                0,
+                "Belanja banyak nih Bang, nanti sekalian pas keluar.",
+                "belanja banyak",
+            ),
+            (Interact::ParkVehicle, _) => (
+                0,
+                if is_car {
+                    "Pas di garis ya Bang? Ntar pas keluar saya kasih."
+                } else {
+                    "Ntar ya Bang sekalian pas keluar."
+                },
+                "bayar pas keluar",
+            ),
+            (Interact::HelpExitVehicle, ParkScenario::PayOnArrive) if prepaid => {
+                if r < 30 {
+                    (
+                        if is_car { 2_000 } else { 1_000 },
+                        "Makasih dibantuin keluar Bang, nih tambahan es teh!",
+                        "tip tambahan",
+                    )
+                } else {
+                    (0, "Makasih Bang! Tadi udah bayar di depan ya.", "sudah bayar depan")
+                }
+            }
+            (Interact::HelpExitVehicle, ParkScenario::QuickErrand) => {
+                if r < 25 {
+                    (0, "Bentar doang kok Bang, makasih ya!", "numpang sebentar")
+                } else {
+                    (
+                        role_mul(base),
+                        self.random_park_quote(ParkQuoteKind::HappyExit, is_car),
+                        "tunai langsung",
+                    )
+                }
+            }
+            (Interact::HelpExitVehicle, ParkScenario::BigShop) => {
+                let tip = if is_car {
+                    2_000 + ((r % 4) as i64) * 1_000
+                } else {
+                    1_000 + ((r % 3) as i64) * 1_000
+                };
+                (
+                    role_mul(base + tip + vest_tip),
+                    "Banyak nih belanjaan, ambil kembaliannya aja Bang!",
+                    "tip belanja besar",
+                )
+            }
+            (Interact::HelpExitVehicle, ParkScenario::NoSmallChange) => {
+                if r < 65 {
+                    let partial = if is_car { 2_000 } else { 1_000 };
+                    (
+                        role_mul(partial),
+                        "Waduh receh abis Bang, adanya segini dulu ya!",
+                        "uang receh kurang",
+                    )
+                } else {
+                    (
+                        0,
+                        "Lupa bawa dompet kecil Bang, besok saya lebihin ya!",
+                        "nyusul besok",
+                    )
+                }
+            }
+            (Interact::HelpExitVehicle, _) => {
+                let tip = if r < 25 { 1_000 } else { 0 };
+                (
+                    role_mul(base + tip + vest_tip),
+                    self.random_park_quote(ParkQuoteKind::HappyExit, is_car),
+                    if tip > 0 { "tunai + tip" } else { "tunai langsung" },
+                )
+            }
+            _ => (0, "Oke Bang, makasih!", ""),
+        };
+        if self.has_vest && self.is_parking_job() && paid > base {
+            self.park_tips += 1_000;
+        }
+        if paid > 0 {
+            self.run.uang = self.run.uang.saturating_add(paid);
+            self.shift_cash_earned += paid;
+        }
+        if self.is_parking_job() {
+            self.parking_started = true;
+            if action == Interact::ParkVehicle
+                || (action == Interact::HelpExitVehicle
+                    && scenario == ParkScenario::SelfParkStubborn)
+            {
+                self.parked_today += 1;
+                self.worked_today = true;
+            }
+        }
+        self.run.stats.add(StatKey::NamaBaik, 1);
+        let kind = if is_car { "Mobil" } else { "Motor" };
+        let step = if action == Interact::ParkVehicle {
+            "masuk"
+        } else {
+            "keluar"
+        };
+        self.toast = if paid > 0 {
             format!(
-                "Target tercapai! +Rp {}. Pulang ke Kos Putra untuk gajian atau lanjut cari tip.",
+                "{kind} {step} +Rp {} tunai ({note}) · “{quote}”",
                 fmt_rp(paid)
             )
         } else {
-            format!("{kind} {label} +Rp {}! “{quote}”", fmt_rp(paid))
+            format!("{kind} {step} ({note}) · “{quote}”")
         };
         self.persist_save();
-        quote
+        (paid, quote)
     }
 
     pub fn random_park_quote(&mut self, kind: ParkQuoteKind, is_car: bool) -> &'static str {
@@ -2249,8 +2394,9 @@ mod tests {
         for _ in 0..3 {
             game.record_parking_cash_vehicle(Interact::ParkVehicle, false);
         }
-        assert_eq!(game.current_objective().target_pos, Some(HOME_INTERACT_POS));
-        assert!(game.current_objective().title.contains("selesai"));
+        // Upah langsung masuk dompet tanpa harus pulang/tidur; misi tetap jaga KOPDUS!
+        assert!(game.run.uang > 450_000);
+        assert!(game.current_objective().title.contains("Kopdus"));
         game.try_sleep();
         assert_eq!(game.run.day, 1);
         assert!(game.parking_target.is_none() && !game.parking_started);
@@ -2408,9 +2554,12 @@ mod tests {
                         bay_idx: i,
                         trip: Trip::start(i, customer),
                         is_car,
+                        scenario: parking::ParkScenario::PayOnExit,
+                        prepaid: false,
                         state: ParkState::Leaving,
                         timer: 0.,
                         countdown: 0.,
+                        max_countdown: 60.,
                         skipped_attendant: true,
                         speech: "kemarin".into(),
                         speech_timer: 3.,
@@ -2621,6 +2770,73 @@ mod tests {
         assert_eq!(game.parked_today, 1);
         assert_eq!(game.run.uang - before, 5_000);
         assert!(game.toast.contains("2.000"));
+    }
+
+    #[test]
+    fn parking_scenarios_pay_immediately_with_varied_timing() {
+        use crate::parking::{ParkScenario, next_arrival_delay, roll_patience, shopping_duration};
+        let mut game = session();
+        let before = game.run.uang;
+        // PayOnExit: masuk Rp 0, keluar langsung masuk dompet!
+        let (p_in, _) =
+            game.record_parking_scenario(Interact::ParkVehicle, false, ParkScenario::PayOnExit, false);
+        assert_eq!(p_in, 0);
+        let (p_out, _) = game.record_parking_scenario(
+            Interact::HelpExitVehicle,
+            false,
+            ParkScenario::PayOnExit,
+            false,
+        );
+        assert!(p_out >= 2_000);
+        assert_eq!(game.run.uang - before, p_out);
+        // PayOnArrive: bayar di depan langsung masuk dompet!
+        let before_car = game.run.uang;
+        let (c_in, _) = game.record_parking_scenario(
+            Interact::ParkVehicle,
+            true,
+            ParkScenario::PayOnArrive,
+            false,
+        );
+        assert_eq!(c_in, 5_000);
+        assert_eq!(game.run.uang - before_car, 5_000);
+        // BigShop mobil keluar: bayar pokok + tip!
+        let (big_out, _) = game.record_parking_scenario(
+            Interact::HelpExitVehicle,
+            true,
+            ParkScenario::BigShop,
+            false,
+        );
+        assert!(big_out >= 7_000);
+        // SelfParkStubborn: masuk sendiri tapi tetap dihitung & dibayar saat dibantu keluar.
+        let prev_count = game.parked_today;
+        let (stub_out, _) = game.record_parking_scenario(
+            Interact::HelpExitVehicle,
+            false,
+            ParkScenario::SelfParkStubborn,
+            false,
+        );
+        assert!(stub_out >= 2_000);
+        assert_eq!(game.parked_today, prev_count + 1);
+        // Tidak memaksa pulang ke kos untuk gajian meskipun sudah melayani banyak kendaraan.
+        assert!(game.current_objective().title.contains("Kopdus"));
+        // Timing jam sibuk sore lebih rapat dibanding malam sepi.
+        game.clock_h = 18.0;
+        let rush_avg: f32 = (0..40)
+            .map(|_| next_arrival_delay(&mut game, false))
+            .sum::<f32>()
+            / 40.0;
+        game.clock_h = 23.0;
+        let night_avg: f32 = (0..40)
+            .map(|_| next_arrival_delay(&mut game, false))
+            .sum::<f32>()
+            / 40.0;
+        assert!(rush_avg < night_avg, "rush={rush_avg} night={night_avg}");
+        assert!(
+            shopping_duration(&mut game, ParkScenario::QuickErrand, false)
+                < shopping_duration(&mut game, ParkScenario::BigShop, true)
+        );
+        let pat = roll_patience(&mut game, ParkScenario::QuickErrand, false);
+        assert!((25.0..=50.0).contains(&pat));
     }
 
     #[test]

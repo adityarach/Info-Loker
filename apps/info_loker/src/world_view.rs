@@ -118,9 +118,12 @@ pub struct ParkableMotor {
     pub bay_idx: usize,
     pub trip: crate::parking::Trip,
     pub is_car: bool,
+    pub scenario: crate::parking::ParkScenario,
+    pub prepaid: bool,
     pub state: ParkState,
     pub timer: f32,
     pub countdown: f32,
+    pub max_countdown: f32,
     pub skipped_attendant: bool,
     pub speech: String,
     pub speech_timer: f32,
@@ -142,8 +145,10 @@ impl ParkableMotor {
         let (state, tf) = initial_motor_pose(self.bay_idx, self.target_pos.x);
         self.state = state;
         self.timer = 0.;
+        self.prepaid = false;
         self.trip = crate::parking::Trip::start(self.bay_idx, self.trip.customer);
         self.countdown = 60.;
+        self.max_countdown = 60.;
         self.skipped_attendant = false;
         self.angry = false;
         self.speech.clear();
@@ -196,7 +201,7 @@ const CAM_RADIUS: f32 = 0.40;
 #[allow(clippy::too_many_arguments)]
 pub fn setup_world(
     mut commands: Commands,
-    session: Res<GameSession>,
+    mut session: ResMut<GameSession>,
     asset_server: Res<AssetServer>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -577,6 +582,19 @@ pub fn setup_world(
         } else {
             motor_variants[i % motor_variants.len()].clone()
         };
+        let scenario = if session.debug_mode {
+            crate::parking::ParkScenario::PayOnExit
+        } else {
+            crate::parking::ParkScenario::roll(&mut session, is_car)
+        };
+        if !session.debug_mode && i > 0 && state == ParkState::Arriving {
+            timer = crate::parking::next_arrival_delay(&mut session, is_car) * (0.4 + i as f32 * 0.2);
+        }
+        let max_countdown = if session.debug_mode {
+            60.0
+        } else {
+            countdown.max(1.0)
+        };
         let ent = commands.spawn((
             body,
             machine,
@@ -584,9 +602,12 @@ pub fn setup_world(
                 bay_idx: i,
                 trip: crate::parking::Trip::new(i, customer, state),
                 is_car,
+                scenario,
+                prepaid: false,
                 state,
                 timer,
                 countdown,
+                max_countdown,
                 skipped_attendant: false,
                 speech,
                 speech_timer,
@@ -2477,30 +2498,48 @@ fn find_nearest_interact(
     }
     let p = session.player_pos;
     let mut best: Option<(Interact, String, Option<Entity>, f32)> = None;
-    let working = session.is_parking_job() && session.parked_today < 3;
-    // The same incoming vehicle is selected for the prompt, the map and the beacon.
+    let working = session.is_parking_job();
+    // Pilih kendaraan menunggu terdekat (baik masuk maupun keluar!) agar pemain bebas melayani terus.
     if working
         && let Some((id, _, m)) = motors
             .iter()
             .filter(|(_, tf, m)| {
-                m.state == ParkState::WaitingToPark && tf.translation.xz().distance(p) <= 5.
+                matches!(m.state, ParkState::WaitingToPark | ParkState::WaitingToExit)
+                    && tf.translation.xz().distance(p) <= 5.
             })
-            .min_by(|(_, a, _), (_, b, _)| {
-                a.translation
-                    .xz()
-                    .distance_squared(p)
-                    .total_cmp(&b.translation.xz().distance_squared(p))
+            .min_by(|(_, a, ma), (_, b, mb)| {
+                let da = a.translation.xz().distance_squared(p);
+                let db = b.translation.xz().distance_squared(p);
+                // Prioritaskan kendaraan keluar yang sudah hampir habis kesabaran, selain itu yang terdekat.
+                let ua = if ma.state == ParkState::WaitingToExit && ma.countdown < 15.0 {
+                    da * 0.25
+                } else {
+                    da
+                };
+                let ub = if mb.state == ParkState::WaitingToExit && mb.countdown < 15.0 {
+                    db * 0.25
+                } else {
+                    db
+                };
+                ua.total_cmp(&ub)
             })
     {
         let kind = if m.is_car { "mobil" } else { "motor" };
-        return Some((
-            Interact::ParkVehicle,
-            format!(
-                "Pandu {kind} masuk  +Rp{}",
-                crate::state::fmt_rp(session.parking_pay_vehicle(Interact::ParkVehicle, m.is_car))
-            ),
-            Some(id),
-        ));
+        if m.state == ParkState::WaitingToPark {
+            return Some((
+                Interact::ParkVehicle,
+                format!("Pandu {kind} masuk ({})", m.scenario.entry_tag()),
+                Some(id),
+            ));
+        }
+        let lbl = if m.skipped_attendant {
+            format!("{kind} langsung pergi (tadi dicuekin!)")
+        } else if m.prepaid {
+            format!("Bantu {kind} keluar (sudah bayar depan)")
+        } else {
+            format!("Bantu {kind} keluar (bayar tunai!)")
+        };
+        return Some((Interact::HelpExitVehicle, lbl, Some(id)));
     }
     let mut consider =
         |kind: Interact, label: String, ent: Option<Entity>, pos: Vec2, radius: f32| {
@@ -2683,13 +2722,11 @@ pub fn update_world_life(
         session.parking_target = if session.is_parking_job() {
             parked
                 .iter()
-                .filter(|(m, _)| m.state == ParkState::WaitingToPark)
-                .min_by(|(_, a), (_, b)| {
-                    a.translation
-                        .xz()
-                        .distance_squared(p)
-                        .total_cmp(&b.translation.xz().distance_squared(p))
+                .filter(|(m, _)| {
+                    matches!(m.state, ParkState::WaitingToPark | ParkState::WaitingToExit)
+                        && !m.skipped_attendant
                 })
+                .min_by(|(ma, _), (mb, _)| ma.countdown.total_cmp(&mb.countdown))
                 .map(|(m, tf)| (tf.translation.xz(), m.is_car))
         } else {
             None
