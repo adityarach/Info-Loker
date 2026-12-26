@@ -35,9 +35,11 @@ const BIGMAP_PX: f32 = 400.0;
 
 #[derive(Resource, Clone)]
 pub struct UiMapTex {
-    pub full: Handle<Image>,
-    pub mini: Handle<Image>,
+    pub full: [Handle<Image>; 4],
 }
+
+#[derive(Component)]
+pub struct DistrictMapImage;
 
 #[derive(Resource, Clone)]
 pub struct UiFonts {
@@ -255,7 +257,11 @@ type ToastTextFilter = (
     Without<HudObjectiveHint>,
 );
 
-pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
+pub fn setup_ui(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
+) {
     let fonts = UiFonts {
         body: asset_server.load("fonts/Poppins-Regular.ttf"),
         bold: asset_server.load("fonts/Poppins-Bold.ttf"),
@@ -264,8 +270,7 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
         hand: asset_server.load("fonts/PatrickHand-Regular.ttf"),
     };
     let map_tex = UiMapTex {
-        full: asset_server.load("textures/district_map.png"),
-        mini: asset_server.load("textures/district_minimap.png"),
+        full: ALL_DISTRICTS.map(|d| images.add(crate::atlas::basemap(d))),
     };
     commands.insert_resource(fonts.clone());
     commands.insert_resource(map_tex.clone());
@@ -497,11 +502,13 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
             })
             .with_children(|col| {
                 col.spawn(Node {
+                    border_radius: BorderRadius::MAX,
+                    overflow: Overflow::clip(),
                     width: Val::Px(MINIMAP_PX),
                     height: Val::Px(MINIMAP_PX),
                     ..default()
                 })
-                .with_children(|map| populate_map_canvas(map, MINIMAP_PX, true, &map_tex.mini));
+                .with_children(|map| populate_map_canvas(map, MINIMAP_PX, true, &map_tex.full[0]));
 
                 col.spawn((
                     Node {
@@ -613,6 +620,7 @@ fn populate_map_canvas(
 ) {
     // Peta ilustrasi distrik Kota Gemah Ripah (jalan, blok, KOPDUS, parkir, pohon, kompas U)
     map.spawn((
+        DistrictMapImage,
         ImageNode::new(map_tex.clone()),
         Node {
             position_type: PositionType::Absolute,
@@ -620,11 +628,29 @@ fn populate_map_canvas(
             top: Val::Px(0.0),
             width: Val::Px(size_px),
             height: Val::Px(size_px),
+            border_radius: if is_mini {
+                BorderRadius::MAX
+            } else {
+                BorderRadius::all(Val::Px(10.))
+            },
             ..default()
         },
     ));
 
-    for i in 0..48 {
+    if is_mini {
+        map.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.),
+                height: Val::Percent(100.),
+                border: UiRect::all(Val::Px(3.)),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BorderColor::all(C_TEXT),
+        ));
+    }
+    for i in 0..96 {
         let size = if is_mini { 3.5 } else { 6. };
         map.spawn((
             RouteDot(i, is_mini),
@@ -640,6 +666,17 @@ fn populate_map_canvas(
         ));
     }
     let (mx, my) = world_to_map(0.0, 0.0, size_px);
+    map.spawn((
+        HeadingDot(is_mini),
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Px(6.),
+            height: Val::Px(6.),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        BackgroundColor(Color::WHITE),
+    ));
     if is_mini {
         map.spawn((
             MinimapTargetDot,
@@ -1394,11 +1431,33 @@ type BigTargetFilter = (
 #[derive(Component)]
 pub struct RouteDot(usize, bool);
 
+#[derive(Component)]
+pub struct HeadingDot(bool);
+
 pub fn route_dots(
     route: Res<crate::navigation::Route>,
     session: Res<GameSession>,
     mut dots: Query<(&RouteDot, &mut Node)>,
+    mut bearings: Query<(&HeadingDot, &mut Node), Without<RouteDot>>,
 ) {
+    let yaw = if session.driving_angkot {
+        session.angkot_yaw
+    } else if session.driving_ambulans {
+        session.amb_yaw
+    } else {
+        session.player_yaw
+    };
+    for (dot, mut n) in &mut bearings {
+        let p = session.player_pos;
+        let (x, y) = if dot.0 {
+            mini_position(p, 5.)
+        } else {
+            world_to_map(p.x, p.y, BIGMAP_PX)
+        };
+        let offset = crate::motion::direction(yaw) * if dot.0 { 8. } else { 12. };
+        n.left = Val::Px(x + offset.x - 3.);
+        n.top = Val::Px(y + offset.y - 3.);
+    }
     let path = &route.path;
     for (dot, mut node) in &mut dots {
         if (dot.1 && session.phase != GamePhase::Playing)
@@ -1406,7 +1465,7 @@ pub fn route_dots(
         {
             continue;
         }
-        let stride = path.len().div_ceil(49).max(if dot.1 { 3 } else { 2 });
+        let stride = path.len().div_ceil(97).max(if dot.1 { 3 } else { 1 });
         let k = (dot.0 + 1) * stride;
         if k + 1 >= path.len() {
             if node.display != Display::None {
@@ -1433,11 +1492,19 @@ pub fn route_dots(
 }
 pub fn update_minimap_dots(
     session: Res<GameSession>,
+    maps: Res<UiMapTex>,
+    mut images: Query<&mut ImageNode, With<DistrictMapImage>>,
     mut mini_dot_q: Query<&mut Node, MiniDotFilter>,
     mut mini_target_q: Query<&mut Node, MiniTargetFilter>,
     mut big_dot_q: Query<&mut Node, BigDotFilter>,
     mut big_target_q: Query<&mut Node, BigTargetFilter>,
 ) {
+    let atlas = &maps.full[session.active_district as usize];
+    for mut image in &mut images {
+        if image.image != *atlas {
+            image.image = atlas.clone();
+        }
+    }
     if let Ok(mut dot) = mini_dot_q.single_mut() {
         let (px, py) = mini_position(session.player_pos, 5.);
         dot.left = Val::Px(px - 5.0);
@@ -1657,21 +1724,21 @@ pub fn update_hud(
     }
     if let Ok(mut t) = job_q.single_mut() {
         t.set_if_neq(Text(if session.wrong_way {
-            "⚠ LAWAN ARAH! Pindah ke lajur kiri (LHT)!".into()
+            "LAWAN ARAH · Kembali ke kiri".into()
         } else if session.driving_ambulans {
             format!(
-                "Ambulans · Sirene {} · {} · {}",
+                "{:.0} km/j · [G] Sirene {} · {} · {}",
+                session.amb_speed.abs() * 3.6,
                 if session.amb_siren { "ON" } else { "OFF" },
                 session.active_district.profile().short,
                 session.weather.label()
             )
         } else if session.driving_angkot {
             format!(
-                "Angkot · BBM {:.0}% · {} pnp · {} · {}",
+                "{:.0} km/j · BBM {:.0}% · {} penumpang",
+                session.angkot_speed.abs() * 3.6,
                 session.angkot_fuel,
-                session.angkot_passengers,
-                session.active_district.profile().short,
-                session.weather.label()
+                session.angkot_passengers
             )
         } else {
             format!(
@@ -2042,7 +2109,12 @@ pub fn rebuild_modal_ui(
             GamePhase::Help => build_help_card(root, &fonts, &session),
             GamePhase::Board => build_corkboard_card(root, &session, &fonts),
             GamePhase::Phone => build_phone_card(root, &session, &fonts),
-            GamePhase::Map => build_big_map_card(root, &session, &fonts, &map_tex.full),
+            GamePhase::Map => build_big_map_card(
+                root,
+                &session,
+                &fonts,
+                &map_tex.full[session.active_district as usize],
+            ),
             GamePhase::Event => build_event_card(root, &session, &fonts),
             GamePhase::BukuNasib => build_buku_nasib_card(root, &session, &fonts),
             GamePhase::Credits => build_credits_card(root, &fonts),
@@ -3138,13 +3210,13 @@ fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts, session: &G
                 for (col, title, desc) in [
                     (
                         C_GOLD,
-                        "1. Mulai dari Kos Putra",
-                        "Ikuti panah kuning atau buka Peta [M]. Mampir Warung Bu Sari bila butuh makan.",
+                        "1. Cek pekerjaanmu",
+                        "Kamu sudah punya pekerjaan. Baca target di kiri atas, ikuti panah kuning atau tekan [M] untuk melihat rute.",
                     ),
                     (
                         C_ORANGE,
-                        "2. Kerja Nyata (Parkir KOPDUS / Angkot / Ambulans)",
-                        "Motor & mobil datang acak dengan countdown 60 dtk. Tekan [E] sebelum habis (motor Rp2rb, mobil Rp5rb) atau pelanggan marah & pergi tanpa bayar!",
+                        "2. Tuntaskan satu shift",
+                        "Pandu 3 kendaraan masuk [E], layani 3 halte, antar 1 pasien, atau inspeksi kantor tambang [E]. Saat menyetir, berhenti di kotak kuning dan tunggu penumpang.",
                     ),
                     (
                         C_BLUE,
@@ -3203,8 +3275,8 @@ fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts, session: &G
                     ("Mouse", "Lihat sekitar & scroll zoom kamera"),
                     ("Shift", "Lari cepat (+15% dgn Sepatu Kerja)"),
                     ("E", "Interaksi: Parkir, Loker, Warung, Kos"),
-                    ("F / G", "Naik kendaraan / toggle sirene ambulans"),
-                    ("Spasi", "Rem kendaraan / lewati intro"),
+                    ("F / G", "Naik atau turun / sirene ambulans"),
+                    ("R / Spasi", "Tahan R bantu setir / Spasi rem"),
                     ("Tab", "Buka HP SakuWarga (Status/Chat/Toko)"),
                     ("M", "Peta kota & koridor Simpang Kemakmuran"),
                     ("O", "Pengaturan audio, sensitivitas, layar"),
@@ -3648,8 +3720,9 @@ fn build_big_map_card(
         .with_children(|row| {
             row.spawn((
                 Node {
-                    width: Val::Px(BIGMAP_PX),
-                    height: Val::Px(BIGMAP_PX),
+                    width: Val::Px(BIGMAP_PX + 6.),
+                    height: Val::Px(BIGMAP_PX + 6.),
+                    flex_shrink: 0.,
                     border: UiRect::all(Val::Px(3.0)),
                     border_radius: BorderRadius::all(Val::Px(14.0)),
                     overflow: Overflow::clip(),
@@ -3658,7 +3731,10 @@ fn build_big_map_card(
                 BackgroundColor(Color::srgb(0.36, 0.54, 0.32)),
                 BorderColor::all(Color::srgb(1.0, 0.95, 0.82)),
             ))
-            .with_children(|map| populate_map_canvas(map, BIGMAP_PX, false, map_tex));
+            .with_children(|map| {
+                populate_map_canvas(map, BIGMAP_PX, false, map_tex);
+                map_labels(map, session, fonts);
+            });
 
             row.spawn(Node {
                 flex_grow: 1.0,
@@ -3673,7 +3749,7 @@ fn build_big_map_card(
                     TextColor(C_GOLD),
                 ));
                 for (lbl, col) in [
-                    ("Kamu (Posisi Live)", Color::WHITE),
+                    ("Kamu dan arah hadap", Color::WHITE),
                     ("Rute dan tujuan shift", C_GOLD),
                     ("Kos Putra (Tidur & Gajian)", C_HOME),
                     ("Papan Info Loker", Color::srgb(0.94, 0.74, 0.18)),
@@ -3712,7 +3788,7 @@ fn build_big_map_card(
                     TextColor(C_HOME),
                 ));
                 leg.spawn((
-                    Text::new("PINDAH DISTRIK (KERAMAIAN & SUASANA)"),
+                    Text::new(if session.driving_angkot || session.driving_ambulans {"TURUN UNTUK PINDAH DISTRIK"} else {"PINDAH DISTRIK"}),
                     tf(&fonts.bold, 10.5),
                     TextColor(C_GOLD),
                 ));
@@ -3757,7 +3833,7 @@ fn build_big_map_card(
                     }
                 });
                 leg.spawn((
-                    Text::new(session.active_district.profile().vibe),
+                    Text::new(session.current_objective().hint),
                     tf(&fonts.body, 10.5),
                     TextColor(C_MUTED),
                 ));
@@ -4423,7 +4499,7 @@ fn build_credits_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             TextColor(C_GOLD),
         ));
         c.spawn((
-            Text::new("INFO LOKER v0.7 (Clean-Slate District Rebuild)\nEngine: Rust + Bevy 0.20.1 (Vulkan)\n\nAset Karakter, Animasi & Rambu:\nQuaternius (modular_men, modular_women, UAL1, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nBangunan, kendaraan, pengendara, vegetasi dan properti:\nSculta (wrong-nebula/sculta) + Blender 5 (bpy)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nTapak bangunan dan ruas jalan di sekitar distrik:\n© OpenStreetMap contributors (ODbL 1.0)\nhttps://www.openstreetmap.org/copyright\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh 100% fiktif."),
+            Text::new("INFO LOKER v0.23\nEngine: Rust + Bevy 0.20.1 (Vulkan)\n\nAset Karakter, Animasi & Rambu:\nQuaternius (modular_men, modular_women, UAL1, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nBangunan, kendaraan, pengendara, vegetasi dan properti:\nSculta (wrong-nebula/sculta) + Blender 5 (bpy)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nTapak bangunan dan ruas jalan di sekitar distrik:\n© OpenStreetMap contributors (ODbL 1.0)\nhttps://www.openstreetmap.org/copyright\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh 100% fiktif."),
             tf(&fonts.body, 12.0),
             TextColor(C_TEXT),
         ));
@@ -4499,4 +4575,93 @@ fn build_ending_card(root: &mut ChildSpawnerCommands, session: &GameSession, fon
             );
         });
     });
+}
+
+fn map_labels(map: &mut ChildSpawnerCommands, game: &GameSession, fonts: &UiFonts) {
+    use crate::district::*;
+    let mut label = |name: &str, p: Vec2, w: f32, color: Color| {
+        let (x, y) = world_to_map(p.x, p.y, BIGMAP_PX);
+        map.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(x - w * 0.5),
+                top: Val::Px(y - 8.),
+                width: Val::Px(w),
+                height: Val::Px(16.),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(Val::Px(4.)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.035, 0.085, 0.11, 0.93)),
+        ))
+        .with_children(|row| {
+            row.spawn((Text::new(name), tf(&fonts.bold, 10.), TextColor(color)));
+        });
+    };
+    label("U", Vec2::new(55., -55.), 20., Color::WHITE);
+    label("KOS", KOS_POS + Vec2::new(-6., -6.), 34., C_HOME);
+    label(
+        "WARUNG",
+        WARUNG_POS + Vec2::new(0., -16.),
+        58.,
+        Color::srgb(0.35, 0.86, 0.84),
+    );
+    label("LOKER", BOARD_POS + Vec2::new(2., -6.), 43., C_GOLD);
+    label(
+        "KLINIK",
+        KLINIK_POS - Vec2::Y * 7.,
+        46.,
+        Color::srgb(1., 0.49, 0.46),
+    );
+    label(
+        "TAMBANG",
+        TAMBANG_POS + Vec2::Y * 8.,
+        62.,
+        Color::srgb(1., 0.7, 0.33),
+    );
+    label(
+        "KOPDUS",
+        KOPDUS_POS + Vec2::Y * 6.,
+        54.,
+        Color::srgb(1., 0.55, 0.68),
+    );
+    label(
+        "PARKIR",
+        PARKING_DUTY_POS + Vec2::new(4., 9.),
+        46.,
+        Color::WHITE,
+    );
+    if game.is_angkot_job() || game.run.job_id == "supir_ambulans" {
+        for sign in [-1., 1.] {
+            label(
+                "PUTAR",
+                Vec2::new(sign * crate::transit::TURN_X, sign * 11.),
+                42.,
+                C_GOLD,
+            );
+        }
+        if game.is_angkot_job() {
+            label("ANGKOT", ANGKOT_BAY_POS - Vec2::Y * 11., 54., C_BLUE);
+            for (i, (stop, _)) in ANGKOT_STOPS.iter().enumerate().skip(1) {
+                let ink = if i <= game.angkot_stops_today as usize {
+                    C_HOME
+                } else {
+                    C_TEXT
+                };
+                label(
+                    &i.to_string(),
+                    *stop + Vec2::Y * stop.y.signum() * 5.4,
+                    16.,
+                    ink,
+                );
+            }
+        }
+    }
+    label(
+        "© OpenStreetMap contributors",
+        Vec2::new(-31., 55.),
+        177.,
+        C_MUTED,
+    );
 }

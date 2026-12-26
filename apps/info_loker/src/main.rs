@@ -2,6 +2,7 @@
 
 mod ambulance;
 mod anims;
+mod atlas;
 mod corridor;
 mod district;
 mod district_theme;
@@ -17,6 +18,7 @@ mod sfx;
 mod state;
 mod steering;
 mod textures;
+mod transit;
 mod ui;
 mod weather_fx;
 mod world_view;
@@ -160,7 +162,7 @@ fn main() {
         (
             anims::link_char_anim_players,
             ui::handle_game_input,
-            motion::collect_contacts,
+            (district_theme::sync_district_themes, motion::collect_contacts).chain(),
             world_view::sync_cursor_grab,
             world_view::move_player_angkot_and_camera,
             world_view::update_world_life,
@@ -171,7 +173,6 @@ fn main() {
             anims::update_char_animations,
             (
                 weather_fx::update_weather_fx,
-                district_theme::sync_district_themes,
                 ambulance::update_ambulance_and_pax,
                 procedural::update_foliage_and_puddles,
                 world_view::update_daylight,

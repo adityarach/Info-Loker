@@ -67,6 +67,19 @@ pub struct SkyDomeMat(pub Handle<StandardMaterial>);
 #[derive(Resource)]
 pub struct AsphaltMat(pub Handle<StandardMaterial>);
 
+pub const TRAFFIC_STARTS: [(f32, f32, f32); 10] = [
+    (-52.0_f32, -1.34_f32, 6.8_f32),
+    (56.0, crate::parking::LANE, -6.4),
+    (-18.0, -1.34, 7.6),
+    (24.0, -1.34, 6.4),
+    (-44.0, crate::parking::LANE, -7.2),
+    (8.0, crate::parking::LANE, -6.0),
+    (-8.0, -1.34, 5.4),
+    (40.0, crate::parking::LANE, -5.8),
+    (-34.0, -1.34, 6.1),
+    (72.0, -1.34, 6.6),
+];
+
 #[derive(Component)]
 pub struct AmbientTraffic {
     pub z_lane: f32,
@@ -147,9 +160,9 @@ fn initial_motor_pose(idx: usize, x: f32) -> (ParkState, Transform) {
 }
 
 #[derive(Component)]
-pub struct AngkotStopMarker;
+pub struct AngkotStopMarker(usize);
 
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct FollowCamera {
     pub yaw: f32,
     pub pitch: f32,
@@ -336,22 +349,19 @@ pub fn setup_world(
         ));
     }
 
+    let car_variants = [
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_city_silver.glb")),
+        asset_server
+            .load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_city_burgundy.glb")),
+    ];
     // Lalu lintas dinamis per distrik: 2 (Gang) -> 5 (Pasar) -> 6 (Arteri) -> 10 (Simpang macet!)
-    for (slot, (x, lane, speed)) in [
-        (-52.0_f32, -1.34_f32, 6.8_f32),
-        (56.0, crate::parking::LANE, -6.4),
-        (-18.0, -1.34, 7.6),
-        (24.0, -1.34, 6.4),
-        (-44.0, crate::parking::LANE, -7.2),
-        (8.0, crate::parking::LANE, -6.0),
-        (-8.0, -1.34, 5.4),
-        (40.0, crate::parking::LANE, -5.8),
-        (-34.0, -1.34, 6.1),
-        (72.0, -1.34, 6.6),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (slot, (x, lane, speed)) in TRAFFIC_STARTS.into_iter().enumerate() {
+        let minibus = slot % 3 == 0;
+        let model = if minibus {
+            angkot_scene.clone()
+        } else {
+            car_variants[slot % 2].clone()
+        };
         commands
             .spawn((
                 Body::Van,
@@ -365,7 +375,7 @@ pub fn setup_world(
                 },
                 DistrictTraffic { slot },
                 DistrictHidden(false),
-                WorldAssetRoot(angkot_scene.clone()),
+                WorldAssetRoot(model),
                 Visibility::Visible,
                 Body::Van.pose(
                     Vec2::new(x, lane),
@@ -373,6 +383,9 @@ pub fn setup_world(
                 ),
             ))
             .with_children(|r| {
+                if !minibus {
+                    return;
+                }
                 r.spawn((
                     Mesh3d(angkot_decal_mesh.clone()),
                     MeshMaterial3d(angkot_decal_mat.clone()),
@@ -398,7 +411,7 @@ pub fn setup_world(
         (-25.4_f32, 8.85_f32, 0.12_f32),
         (-27.2, 8.85, -0.08),
         (31.2, -8.85, std::f32::consts::PI + 0.15),
-        (-16.2, 8.85, 0.05),
+        (-13.35, 8.85, 0.05),
     ]
     .into_iter()
     .enumerate()
@@ -412,11 +425,6 @@ pub fn setup_world(
             Body::Bike.pose(Vec2::new(mx, mz), myaw),
         ));
     }
-    let car_variants = [
-        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_city_silver.glb")),
-        asset_server
-            .load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_city_burgundy.glb")),
-    ];
     let dbg_park = std::env::var("INFO_LOKER_DEBUG").unwrap_or_default();
     let mut car_n = 0_usize;
     for (i, &(bay_pos, bay_yaw, is_car)) in PARKING_BAYS.iter().enumerate() {
@@ -578,9 +586,9 @@ pub fn setup_world(
         ..default()
     });
     let stop_mesh = meshes.add(Annulus::new(0.76, 0.96));
-    for &(pos, _) in &ANGKOT_STOPS {
+    for (i, &(pos, _)) in ANGKOT_STOPS.iter().enumerate() {
         commands.spawn((
-            AngkotStopMarker,
+            AngkotStopMarker(i),
             Mesh3d(stop_mesh.clone()),
             MeshMaterial3d(stop_mat.clone()),
             Transform::from_xyz(pos.x, SIDEWALK_Y + 0.015, pos.y)
@@ -784,13 +792,13 @@ fn spawn_roads_and_ground(
 
     // Aspal Jalan Utama (East-West) & Jalan Pasar (North-South) menerus jauh ke kabut!
     commands.spawn((
-        Mesh3d(meshes.add(tile_cuboid_uv(280.0, ROAD_Y, ROAD_HALF_W * 2.0, 4.0))),
+        Mesh3d(meshes.add(tile_cuboid_uv(280.0, ROAD_Y, ROAD_HALF_W * 2.0, 10.0))),
         MeshMaterial3d(asphalt_mat.clone()),
         Transform::from_xyz(0.0, ROAD_Y * 0.5, 0.0),
     ));
     for z in [-67.5, 67.5] {
         commands.spawn((
-            Mesh3d(meshes.add(tile_cuboid_uv(10., ROAD_Y, 125., 4.))),
+            Mesh3d(meshes.add(tile_cuboid_uv(10., ROAD_Y, 125., 10.))),
             MeshMaterial3d(asphalt_mat.clone()),
             Transform::from_xyz(0., ROAD_Y * 0.5, z),
         ));
@@ -2128,7 +2136,11 @@ pub fn move_player_angkot_and_camera(
 
         // Masuk / turun angkot atau ambulans dengan [F]
         if keys.just_pressed(KeyCode::KeyF) {
-            if driving {
+            if session.transferring() {
+                session.toast = "Tunggu sampai proses naik atau turun selesai.".into();
+            } else if driving && session.angkot_speed.abs().max(session.amb_speed.abs()) > 0.25 {
+                session.toast = "Tahan [Spasi] sampai berhenti sebelum turun.".into();
+            } else if driving {
                 let (pos, yaw) = if session.driving_ambulans {
                     (session.amb_pos, session.amb_yaw)
                 } else {
@@ -2148,20 +2160,20 @@ pub fn move_player_angkot_and_camera(
                 *player_vis = Visibility::Visible;
                 session.toast = "Turun dari kendaraan.".into();
                 sfx.0.push(SfxKind::Click);
-            } else if session.player_pos.distance(session.amb_pos) <= 5.0 {
+            } else if session.can_enter_ambulance() {
                 session.driving_ambulans = true;
                 contacts.remove(player_id);
                 *player_vis = Visibility::Hidden;
-                session.toast =
-                    "Mengemudi Ambulans! [G] Sirene, jemput pasien lalu antar ke Klinik Harapan!"
-                        .into();
+                session.toast = "[G] Sirene · [J] Klakson · [F] Turun saat berhenti".into();
                 sfx.0.push(SfxKind::Click);
-            } else if session.player_pos.distance(session.angkot_pos) <= 4.8 {
+            } else if session.can_enter_angkot() {
                 session.driving_angkot = true;
                 contacts.remove(player_id);
                 *player_vis = Visibility::Hidden;
-                session.toast = "Mengemudi Angkot! WASD gas/belok, berhenti di halte hijau!".into();
+                session.toast = "Layani 3 halte · [J] Klakson · [F] Turun saat berhenti".into();
                 sfx.0.push(SfxKind::Whistle);
+            } else {
+                session.toast = "Dekati kendaraan yang ditugaskan untuk pekerjaanmu.".into();
             }
         }
 
@@ -2175,34 +2187,12 @@ pub fn move_player_angkot_and_camera(
                     session.toast = "Sirene ambulans dimatikan.".into();
                 }
             }
-            let accel = if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) {
-                16.0
-            } else if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) {
-                -12.0
-            } else {
-                0.0
-            };
-            if accel != 0.0 {
-                session.amb_speed = (session.amb_speed + accel * dt).clamp(-7.0, 19.0);
-            } else {
-                session.amb_speed *= (1.0 - dt * 3.5).max(0.0);
-            }
-            let steer = if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft) {
-                1.0
-            } else if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) {
-                -1.0
-            } else {
-                0.0
-            };
-            if keys.pressed(KeyCode::Space) {
-                session.amb_speed =
-                    (session.amb_speed.abs() - 24. * dt).max(0.) * session.amb_speed.signum();
-            }
+            let (steer, speed) = crate::transit::controls(&session, &keys, dt);
             let (next, yaw, speed) = contacts.drive(
                 amb_id,
                 session.amb_pos,
                 session.amb_yaw,
-                session.amb_speed,
+                speed,
                 steer,
                 dt,
                 &colliders.boxes,
@@ -2222,41 +2212,15 @@ pub fn move_player_angkot_and_camera(
                     || (next.y > 0.6 && fwd.x * speed.signum() > 0.45));
             // Alur naik/turun pasien nyata ditangani `ambulance::update_ambulance_and_pax`!
         } else if session.driving_angkot {
-            // Fisika mengemudi angkot + konsumsi BBM nyata!
-            let accel = if session.angkot_fuel <= 0.1 {
-                0.0
-            } else if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) {
-                12.0
-            } else if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) {
-                -10.0
-            } else {
-                0.0
-            };
-            if accel != 0.0 {
-                session.angkot_speed = (session.angkot_speed + accel * dt).clamp(-6.0, 14.5);
-                session.angkot_fuel = (session.angkot_fuel - dt * 0.65).max(0.0);
-            } else {
-                session.angkot_speed *= (1.0 - dt * 3.5).max(0.0);
-                if session.angkot_speed.abs() < 0.1 {
-                    session.angkot_speed = 0.0;
-                }
-            }
-            let steer = if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft) {
-                1.0
-            } else if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) {
-                -1.0
-            } else {
-                0.0
-            };
-            if keys.pressed(KeyCode::Space) {
-                session.angkot_speed =
-                    (session.angkot_speed.abs() - 24. * dt).max(0.) * session.angkot_speed.signum();
+            let (steer, speed) = crate::transit::controls(&session, &keys, dt);
+            if speed.abs() > session.angkot_speed.abs() {
+                session.angkot_fuel = (session.angkot_fuel - dt * 0.65).max(0.);
             }
             let (next, yaw, speed) = contacts.drive(
                 angkot_id,
                 session.angkot_pos,
                 session.angkot_yaw,
-                session.angkot_speed,
+                speed,
                 steer,
                 dt,
                 &colliders.boxes,
@@ -2274,30 +2238,6 @@ pub fn move_player_angkot_and_camera(
                 && speed.abs() > 1.5
                 && ((next.y < -0.6 && fwd.x * speed.signum() < -0.45)
                     || (next.y > 0.6 && fwd.x * speed.signum() > 0.45));
-
-            // Cek berhenti di halte tujuan!
-            let (stop_pos, stop_name) = ANGKOT_STOPS[session.angkot_target_stop];
-            if next.distance(stop_pos) <= 5.5 && session.angkot_speed.abs() < 3.5 {
-                let next_stop = (session.angkot_target_stop + 1) % ANGKOT_STOPS.len();
-                session.angkot_target_stop = next_stop;
-                let fare = 5_000_i64 + (session.angkot_passengers.min(4) as i64 * 1_500);
-                session.angkot_passengers = (session.angkot_passengers + 1).min(10);
-                session.angkot_quote = match session.angkot_passengers % 3 {
-                    0 => "\"Kiri di depan, Bang!\"".into(),
-                    1 => "\"Bang, kembaliannya tadi belum!\"".into(),
-                    _ => "\"Udah penuh, Bang, gas terus!\"".into(),
-                };
-                let quote = session.angkot_quote.clone();
-                session.record_angkot_fare(
-                    fare,
-                    format!(
-                        "{stop_name}: +Rp {}! {quote} -> {}",
-                        crate::state::fmt_rp(fare),
-                        ANGKOT_STOPS[next_stop].1
-                    ),
-                );
-                sfx.0.push(SfxKind::Cash);
-            }
         } else {
             // Jalan kaki normal dengan bonus sepatu kerja!
             let forward = Vec3::new(-cam.yaw.sin(), 0.0, -cam.yaw.cos());
@@ -2335,7 +2275,8 @@ pub fn move_player_angkot_and_camera(
                 session.player_yaw = follow(session.player_yaw, angle(actual), 14., dt);
             }
             player_tf.rotation = Quat::from_rotation_y(session.player_yaw);
-            player_tf.translation = Vec3::new(p.x, ground_height(p.x, p.y), p.y);
+            let y = step_height(player_tf.translation.y, p, dt);
+            player_tf.translation = Vec3::new(p.x, y, p.y);
             session.player_pos = p;
             contacts.place(player_id, Body::Person, p, 0.);
         }
@@ -2540,7 +2481,7 @@ fn find_nearest_interact(
             Interact::RefuelStation,
             "Isi BBM Angkot (Rp 15rb)".into(),
             None,
-            ANGKOT_BAY_POS + Vec2::new(-3.0, -3.2),
+            crate::district::REFUEL_POS,
             3.6,
         );
     }
@@ -2562,7 +2503,7 @@ fn find_nearest_interact(
             4.2,
         );
     }
-    if session.run.job_id == "supir_ambulans" || session.driving_ambulans {
+    if session.can_enter_ambulance() {
         consider(
             Interact::EnterAmbulans,
             "Naik Ambulans [F]".into(),
@@ -2571,7 +2512,7 @@ fn find_nearest_interact(
             4.8,
         );
     }
-    if session.is_angkot_job() || session.driving_angkot {
+    if session.can_enter_angkot() {
         consider(
             Interact::EnterAngkot,
             "Naik Angkot Biru [F]".into(),
@@ -2702,6 +2643,10 @@ pub fn update_world_life(
         return;
     }
     let boxes = &colliders.boxes;
+    let transport = session.is_angkot_job() || session.run.job_id == "supir_ambulans";
+    let driver = session.player_pos;
+    let turning = (session.driving_angkot || session.driving_ambulans)
+        && driver.x.abs() > crate::transit::TURN_X - 12.;
     let merge = parked.iter().any(|(m, tf)| crate::parking::merging(m, tf));
     for (id, mut tf, mut tr, dt_tag, vis_pair) in &mut traffic_q {
         let active = dt_tag.is_none_or(|d| d.slot < dprof.traffic_limit);
@@ -2731,6 +2676,13 @@ pub fn update_world_life(
                 break;
             }
         }
+        // Leave the crossover free for a van performing a U-turn.
+        if turning && driver.x.signum() == p.x.signum() {
+            let gap = (p.x.abs() - crate::transit::TURN_X) * -tr.speed.signum() * driver.x.signum();
+            if gap > 6. {
+                target = tr.speed.signum() * target.abs().min(((gap - 9.) * 1.8).max(0.));
+            }
+        }
         let yield_lane = merge && tr.speed < 0. && p.x >= crate::parking::YIELD_X;
         if yield_lane {
             target = target.max(-(p.x - crate::parking::YIELD_X) * 1.9);
@@ -2745,7 +2697,12 @@ pub fn update_world_life(
         } else if x < tr.min_x {
             x = tr.max_x
         }
-        let next = Vec2::new(x, tr.z_lane);
+        let z = if transport {
+            -tr.speed.signum() * 1.30
+        } else {
+            tr.z_lane
+        };
+        let next = Vec2::new(x, z);
         if contacts.clear(id, Body::Van, next, yaw, boxes) {
             *tf = Body::Van.pose(next, yaw);
             contacts.place(id, Body::Van, next, yaw);
@@ -2785,9 +2742,12 @@ pub fn update_world_life(
         let step = pace * dt;
         let lane = n.z_walk.signum() * 6.55 - n.dir * 0.49;
         let goal = Vec2::new(p.x + n.dir * 3.7, lane);
-        let heading = n.detour.heading(id, p, goal, dt, true, &contacts, boxes);
-        let speed = if n.pause > 0. { 0. } else { pace };
-        n.velocity = n.velocity.lerp(heading * speed, 1. - (-5.8 * dt).exp());
+        let heading = if n.pause > 0. {
+            Vec2::ZERO
+        } else {
+            n.detour.heading(id, p, goal, dt, true, &contacts, boxes)
+        };
+        n.velocity = n.velocity.lerp(heading * pace, 1. - (-5.8 * dt).exp());
         let q = contacts.walk(id, p, n.velocity * dt, boxes);
         let dist = q.distance(p);
         if n.pause > 0. {
@@ -2796,21 +2756,40 @@ pub fn update_world_life(
                 .rotation
                 .slerp(Quat::from_rotation_y(angle(look)), 1. - (-3.6 * dt).exp());
             n.blocked_time = 0.;
-        } else if dist < step * 0.08 {
-            n.blocked_time += dt;
-            if n.blocked_time > 2.4 {
+        } else {
+            // Sideways shuffling at a bottleneck is not forward progress. Let
+            // the two directions yield at different times to break a deadlock.
+            let progress = (q.x - p.x) * n.dir;
+            n.blocked_time =
+                (n.blocked_time + if progress < step * 0.18 { dt } else { -dt * 2. }).max(0.);
+            if n.blocked_time > if n.dir > 0. { 1.65 } else { 2.25 } {
                 n.dir = -n.dir;
+                n.detour = default();
                 n.blocked_time = 0.;
+                n.stroll_timer = n.stroll_timer.max(3.);
             }
-        } else if dist > 0.00001 {
-            n.blocked_time = 0.;
-            tf.rotation = tf
-                .rotation
-                .slerp(Quat::from_rotation_y(angle(q - p)), 1. - (-6.5 * dt).exp());
+            if dist > step * 0.12 {
+                // Turn towards the smoothed stride, not every tiny contact correction.
+                let look = (q - p) * 0.45 + n.velocity * dt * 0.55;
+                tf.rotation = tf
+                    .rotation
+                    .slerp(Quat::from_rotation_y(angle(look)), 1. - (-7.5 * dt).exp());
+            }
         }
         anim.stride_filtered(dist / dt.max(0.0001), dt);
-        tf.translation = Vec3::new(q.x, ground_height(q.x, q.y), q.y);
+        let y = step_height(tf.translation.y, q, dt);
+        tf.translation = Vec3::new(q.x, y, q.y);
         contacts.place(id, Body::Person, q, 0.);
+    }
+}
+
+fn step_height(y: f32, p: Vec2, dt: f32) -> f32 {
+    let ground = ground_height(p.x, p.y);
+    let delta = ground - y;
+    if delta.abs() < 0.001 {
+        ground
+    } else {
+        y + delta * (1. - (-28. * dt).exp())
     }
 }
 
@@ -2871,7 +2850,7 @@ pub fn update_daylight(
     mut cam_q: Query<(&mut DistanceFog, &mut ColorGrading), With<Camera3d>>,
     mut lamps_q: Query<&mut PointLight, With<NightLampLight>>,
     mut clouds_q: Query<&mut Visibility, With<CloudMesh>>,
-    mut stop_markers_q: Query<&mut Visibility, (With<AngkotStopMarker>, Without<CloudMesh>)>,
+    mut stop_markers_q: Query<(&AngkotStopMarker, &mut Visibility), Without<CloudMesh>>,
 ) {
     let h = session.clock_h.rem_euclid(24.0);
     let dprof = session.active_district.profile();
@@ -2990,8 +2969,11 @@ pub fn update_daylight(
         tf.look_at(Vec3::ZERO, Vec3::Y);
     }
     let show_stops = session.is_angkot_job() || session.driving_angkot;
-    for mut vis in &mut stop_markers_q {
-        *vis = if show_stops {
+    for (marker, mut vis) in &mut stop_markers_q {
+        *vis = if show_stops
+            && marker.0 == session.angkot_target_stop
+            && session.angkot_stops_today < 3
+        {
             Visibility::Visible
         } else {
             Visibility::Hidden

@@ -29,7 +29,7 @@ pub struct Route {
     open: Vec<bool>,
     costs: Vec<i32>,
     next: Vec<usize>,
-    key: Option<(usize, bool)>,
+    key: Option<usize>,
     pub path: Vec<Vec2>,
 }
 
@@ -45,9 +45,13 @@ impl Route {
         self.next = (0..COUNT).collect();
     }
     fn refresh(&mut self, from: Vec2, to: Vec2, driving: bool) {
+        if driving {
+            crate::transit::route(&mut self.path, from, to);
+            return;
+        }
         let goal = index(to);
-        if self.key != Some((goal, driving)) {
-            self.key = Some((goal, driving));
+        if self.key != Some(goal) {
+            self.key = Some(goal);
             self.costs.fill(i32::MAX);
             let mut queue = BinaryHeap::new();
             // A destination may be a sign, wall or vehicle; approach its nearest free pavement.
@@ -65,9 +69,7 @@ impl Route {
                 let p = point(i).abs();
                 let across = p.min_element();
                 let zebra = (p.max_element() - 6.5).abs() <= 1.;
-                let weight = if driving {
-                    if across < 4.5 { 1 } else { 6 }
-                } else if across <= 5. && !zebra {
+                let weight = if across <= 5. && !zebra {
                     8
                 } else if across > 7.5 {
                     2
@@ -115,6 +117,9 @@ impl Route {
 }
 
 #[derive(Component)]
+pub struct BoardingBay;
+
+#[derive(Component)]
 pub struct Waypoint(usize);
 
 pub fn setup(
@@ -129,7 +134,24 @@ pub fn setup(
         ..default()
     });
     let bar = meshes.add(Cuboid::new(0.40, 0.014, 0.115));
-    for i in 0..6 {
+    // A bumper-length outline shows where to brake without obscuring lane markings.
+    let long = meshes.add(Cuboid::new(6., 0.012, 0.115));
+    let short = meshes.add(Cuboid::new(0.115, 0.012, 2.3));
+    commands
+        .spawn((BoardingBay, Transform::default(), Visibility::Hidden))
+        .with_children(|bay| {
+            for side in [-1., 1.] {
+                for (mesh, x, z) in [(&long, 0., side * 1.15), (&short, side * 3., 0.)] {
+                    bay.spawn((
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(gold.clone()),
+                        bevy::light::NotShadowCaster,
+                        Transform::from_xyz(x, 0., z),
+                    ));
+                }
+            }
+        });
+    for i in 0..10 {
         commands
             .spawn((Waypoint(i), Transform::default(), Visibility::Hidden))
             .with_children(|parent| {
@@ -145,29 +167,44 @@ pub fn setup(
             });
     }
 }
+type BayFilter = (With<BoardingBay>, Without<Waypoint>);
 pub fn update(
     session: Res<GameSession>,
     world: Res<WorldColliders>,
     mut route: ResMut<Route>,
     mut markers: Query<(&Waypoint, &mut Transform, &mut Visibility)>,
+    mut bay: Single<(&mut Transform, &mut Visibility), BayFilter>,
 ) {
+    let driving = session.driving_angkot || session.driving_ambulans;
+    *bay.1 = if driving && session.phase == GamePhase::Playing {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
     if !matches!(session.phase, GamePhase::Playing | GamePhase::Map) {
+        for (_, _, mut v) in &mut markers {
+            *v = Visibility::Hidden;
+        }
         return;
     }
-    if route.open.is_empty() {
+    if route.open.is_empty() || world.is_changed() {
+        route.key = None;
         route.bake(&world.boxes);
     }
     let target = session
         .current_objective()
         .target_pos
         .unwrap_or(session.player_pos);
-    let driving = session.driving_angkot || session.driving_ambulans;
+    if driving {
+        bay.0.translation = Vec3::new(target.x, crate::district::ROAD_Y + 0.028, target.y);
+    }
     route.refresh(session.player_pos, target, driving);
     let path = &route.path;
     // Anchor the chevrons to the destination, so walking does not move the paint.
     for (marker, mut tf, mut vis) in &mut markers {
         let k = 3 + path.len() % 3 + marker.0 * 3;
-        if k + 2 >= path.len()
+        if (!driving && marker.0 >= 6)
+            || k + 2 >= path.len()
             || session.player_pos.distance(target) < 5.
             || session.phase != GamePhase::Playing
         {
@@ -179,6 +216,7 @@ pub fn update(
         *vis = Visibility::Inherited;
         tf.translation = Vec3::new(p.x, ground_height(p.x, p.y) + 0.041, p.y);
         tf.rotation = Quat::from_rotation_y(crate::motion::angle(d));
+        tf.scale = Vec3::splat(if driving { 1.75 } else { 1. });
     }
 }
 

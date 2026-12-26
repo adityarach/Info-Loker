@@ -461,7 +461,7 @@ pub struct GameSession {
     pub angkot_stops_today: u32,
     pub angkot_target_stop: usize,
     pub angkot_fuel: f32,
-    pub angkot_quote: String,
+    pub boarding_time: f32,
     pub reset_parking: bool,
     pub parked_today: u32,
     /// Waiting bay and vehicle type, refreshed from the live queue each frame.
@@ -560,7 +560,7 @@ impl GameSession {
             angkot_stops_today: 0,
             angkot_target_stop: 1,
             angkot_fuel: 100.0,
-            angkot_quote: String::new(),
+            boarding_time: 0.,
             reset_parking: true,
             parked_today: 0,
             parking_target: None,
@@ -617,11 +617,12 @@ impl GameSession {
     pub fn apply_fate_and_start(&mut self) {
         let fate = FATE_CARDS[self.roulette_target % FATE_CARDS.len()];
         // Reset penuh agar pekerjaan, timer parkir, pasien, dan angkot sebelumnya tidak pernah tersisa!
-        self.start_new_run();
+        self.prepare_new_run();
         self.run.job_id = fate.job_id.to_string();
         self.run.uang = fate.uang;
         self.run.utang = fate.utang;
         self.run.ijazah = fate.ijazah;
+        self.refresh_listings();
         self.active_district = fate.district_id;
         self.weather = match fate.district_id {
             DistrictId::ArteriMedikaJaya => Weather::Rain,
@@ -672,23 +673,31 @@ impl GameSession {
     /// Tentukan distrik acak/konsisten untuk jenis pekerjaan agar pindah kerja terasa pindah suasana.
     pub fn job_district(job_id: &str, salt: u64) -> DistrictId {
         match job_id {
-            "supir_angkot" | "kenek_angkot" => DistrictId::SimpangKemakmuran,
+            "supir_angkot" | "kenek_angkot" | "supir_travel" | "pemilik_rental" => {
+                DistrictId::SimpangKemakmuran
+            }
             "supir_ambulans" | "staf_klinik" => DistrictId::ArteriMedikaJaya,
-            "tukang_parkir" => DistrictId::PasarManggaMuda,
+            "tukang_parkir" | "juru_parkir_resmi" => DistrictId::PasarManggaMuda,
             _ => ALL_DISTRICTS[(salt as usize) % ALL_DISTRICTS.len()],
         }
     }
 
     pub fn travel_to_district(&mut self, district: DistrictId, move_player: bool) {
+        if self.driving_angkot || self.driving_ambulans || self.amb_has_patient {
+            self.toast = "Selesaikan pengantaran dan turun sebelum pindah distrik.".into();
+            return;
+        }
         let prof = district.profile();
         self.active_district = district;
-        self.clock_h = prof.default_clock_h;
+        if self.debug_mode {
+            self.clock_h = prof.default_clock_h;
+        }
         self.weather = match district {
             DistrictId::ArteriMedikaJaya => Weather::Rain,
             DistrictId::SimpangKemakmuran => Weather::Overcast,
             DistrictId::PasarManggaMuda | DistrictId::GangSempitHarapan => Weather::Clear,
         };
-        if move_player && !self.driving_angkot && !self.driving_ambulans {
+        if move_player {
             self.player_pos = prof.spawn;
         }
         self.driving_angkot = false;
@@ -913,15 +922,24 @@ impl GameSession {
                 self.park_tips = 1_000;
                 self.phase = GamePhase::Playing;
             }
-            "angkot" => {
+            "angkot" | "map_angkot" | "angkot_turn" => {
+                self.run.job_id = "supir_angkot".into();
+                self.active_district = DistrictId::SimpangKemakmuran;
                 self.driving_angkot = true;
                 self.angkot_passengers = 3;
                 self.angkot_fuel = 78.0;
-                self.angkot_stops_today = 1;
-                self.angkot_quote = "\"Kiri di depan papan loker, Bang!\"".into();
-                self.toast = "Antar penumpang ke halte hijau! (+Rp 5.000/halte)".into();
+                if mode != "angkot" {
+                    self.angkot_stops_today = 1;
+                    self.angkot_target_stop = 2;
+                    self.angkot_pos.x = if mode == "angkot_turn" { 43. } else { 32.5 };
+                }
+                self.toast = "Antar penumpang ke tiga halte, lalu pulang ke kos.".into();
                 self.player_pos = self.angkot_pos;
-                self.phase = GamePhase::Playing;
+                self.phase = if mode == "map_angkot" {
+                    GamePhase::Map
+                } else {
+                    GamePhase::Playing
+                };
             }
             "ambulans" => {
                 self.run.job_id = "supir_ambulans".into();
@@ -940,9 +958,7 @@ impl GameSession {
 
     pub fn workplace_for(&self, job_id: &str) -> (Vec2, String) {
         match job_id {
-            "tukang_parkir" | "juru_parkir_resmi" => {
-                (PARKING_DUTY_POS, "Lahan Parkir Pasar".into())
-            }
+            "tukang_parkir" | "juru_parkir_resmi" => (PARKING_DUTY_POS, "Parkiran KOPDUS".into()),
             "kenek_angkot" | "supir_angkot" | "supir_travel" | "pemilik_rental" => {
                 (ANGKOT_BAY_POS, "Pangkalan Angkot Timur".into())
             }
@@ -954,45 +970,38 @@ impl GameSession {
     pub fn current_objective(&self) -> ObjectiveInfo {
         let dist = |p: Vec2| format!(" ({:.0} m)", p.distance(self.player_pos));
         let done = self.shift_work_fraction() >= 1.;
-        if done && (self.driving_angkot || self.driving_ambulans) {
-            return ObjectiveInfo {
-                title: format!("Shift selesai  ·  Kos Putra{}", dist(HOME_INTERACT_POS)),
-                hint: "Menepi di dekat kos. [Spasi] rem, lalu [F] turun untuk mengambil upah."
-                    .into(),
-                target_pos: Some(HOME_INTERACT_POS),
-            };
-        }
-        if self.driving_ambulans {
-            let target = if self.amb_has_patient || self.amb_patient_phase == 3 {
-                AMB_BAY_POS
+        if self.driving_angkot || self.driving_ambulans {
+            let goal = self.transport_goal();
+            let meters = crate::transit::remaining(self.player_pos, goal);
+            let title = if done {
+                "Shift selesai · Kos Putra".into()
+            } else if self.driving_ambulans {
+                match self.amb_patient_phase {
+                    1 => "Pasien sedang naik".into(),
+                    3 => "Pasien menuju pintu klinik".into(),
+                    2 => "Antar ke Klinik Harapan".into(),
+                    _ => format!(
+                        "Jemput · {}",
+                        AMB_CALLS[self.amb_call_idx].1.split(" (").next().unwrap()
+                    ),
+                }
+            } else if self.boarding_time > 0. {
+                "Penumpang sedang naik".into()
             } else {
-                self.amb_call_pos
-            };
-            let label = match self.amb_patient_phase {
-                1 => "Pasien sedang naik... Tunggu sebentar",
-                3 => "Pasien sedang turun ke Klinik Harapan...",
-                2 => "Antar pasien ke Klinik Harapan",
-                _ => "Jemput pasien panggilan darurat",
+                format!(
+                    "Halte {}/3 · {}",
+                    (self.angkot_stops_today + 1).min(3),
+                    crate::district::ANGKOT_STOPS[self.angkot_target_stop].1
+                )
             };
             return ObjectiveInfo {
-                title: format!("{label}{}", dist(target)),
-                hint: "Patuhi jalur kiri (LHT)! [G] sirene, [Spasi] rem, [F] turun.".into(),
-                target_pos: Some(target),
-            };
-        }
-        if self.driving_angkot {
-            let (stop_pos, stop_name) = crate::district::ANGKOT_STOPS[self.angkot_target_stop];
-            return ObjectiveInfo {
-                title: format!(
-                    "Halte {}/3  ·  {stop_name}{}",
-                    self.angkot_stops_today.min(3),
-                    dist(stop_pos)
-                ),
-                hint: format!(
-                    "Rem [Spasi] di halte hijau. {} penumpang · BBM {:.0}% · [F] turun.",
-                    self.angkot_passengers, self.angkot_fuel
-                ),
-                target_pos: Some(stop_pos),
+                title: if self.transferring() {
+                    title
+                } else {
+                    format!("{title} ({meters:.0} m)")
+                },
+                hint: self.driving_hint(),
+                target_pos: Some(goal),
             };
         }
         if self.is_parking_job() && !done {
@@ -1018,6 +1027,13 @@ impl GameSession {
                 hint,
                 target_pos: Some(target),
             }
+        } else if self.is_angkot_job() && !done && self.angkot_fuel <= 0.1 {
+            let station = crate::district::REFUEL_POS;
+            ObjectiveInfo {
+                title: format!("Isi BBM · Pangkalan{}", dist(station)),
+                hint: "Tekan [E] di pangkalan untuk isi BBM Rp15.000.".into(),
+                target_pos: Some(station),
+            }
         } else if self.is_angkot_job() && self.angkot_stops_today < 3 {
             ObjectiveInfo {
                 title: format!(
@@ -1025,13 +1041,18 @@ impl GameSession {
                     self.angkot_stops_today,
                     dist(self.angkot_pos)
                 ),
-                hint: "Tekan [F] di dekat angkot biru lalu berhenti di halte hijau.".into(),
+                hint: "Naik angkot [F]. Berhenti di kotak kuning di setiap halte.".into(),
                 target_pos: Some(self.angkot_pos),
             }
         } else if self.run.job_id == "supir_ambulans" && self.amb_calls_done == 0 {
             ObjectiveInfo {
-                title: format!("Naik Ambulans{}", dist(self.amb_pos)),
-                hint: "Tekan [F] di dekat ambulans. Antar pasien ke Klinik Harapan.".into(),
+                title: format!("Naik ambulans{}", dist(self.amb_pos)),
+                hint: if self.amb_has_patient {
+                    "Naik lagi [F] untuk mengantar pasien ke Klinik Harapan."
+                } else {
+                    "Naik [F], jemput pasien, lalu antar ke Klinik Harapan."
+                }
+                .into(),
                 target_pos: Some(self.amb_pos),
             }
         } else if self.is_mining_job() && self.tambang_shifts_today == 0 && self.clock_h <= 20.5 {
@@ -1050,8 +1071,9 @@ impl GameSession {
                 ),
                 hint: if done {
                     format!(
-                        "Tunai Rp{}. Tekan [E] di kos untuk tidur dan menerima upah.",
-                        fmt_rp(self.shift_cash_earned)
+                        "Tunai Rp{} · Setoran Rp{}\n[E] di kos untuk tidur dan gajian.",
+                        fmt_rp(self.shift_cash_earned),
+                        fmt_rp(self.setoran())
                     )
                 } else {
                     "Pulang ke kos. Tekan [E] untuk beristirahat.".into()
@@ -1279,6 +1301,10 @@ impl GameSession {
 
     pub fn refuel_angkot(&mut self) -> bool {
         let cost = 15_000;
+        if self.angkot_fuel >= 99.99 {
+            self.toast = "Tangki angkot masih penuh.".into();
+            return false;
+        }
         if self.run.uang < cost {
             self.toast = "Uang kurang untuk isi BBM!".into();
             return false;
@@ -1342,10 +1368,8 @@ impl GameSession {
         self.run.uang += 50_000;
         self.shift_cash_earned += 50_000;
         self.run.stats.add(StatKey::NamaBaik, 4);
-        self.toast = format!(
-            "Pasien masuk Klinik Harapan! +Rp 50.000 · Panggilan baru: {}",
-            AMB_CALLS[self.amb_call_idx].1
-        );
+        self.amb_siren = false;
+        self.toast = "Pasien tiba · +Rp50.000. Pulang ke kos untuk gajian.".into();
         self.persist_save();
     }
 
@@ -1387,6 +1411,12 @@ impl GameSession {
     }
 
     pub fn start_new_run(&mut self) {
+        self.prepare_new_run();
+        self.refresh_listings();
+        self.persist_save();
+    }
+
+    fn prepare_new_run(&mut self) {
         self.reset_session();
         let seed = current_seed();
         let bg =
@@ -1394,7 +1424,6 @@ impl GameSession {
         let sim = Sim::new(&self.content, seed);
         self.run = sim.start_run(&bg.id);
         self.rng = Rng::new(seed.wrapping_add(17));
-        self.listings = generate_listings(&self.run, &self.content, &mut self.rng, 4);
         self.phase = if self.help_seen {
             GamePhase::Playing
         } else {
@@ -1406,7 +1435,6 @@ impl GameSession {
             bg.nama,
             self.job_name()
         );
-        self.persist_save();
     }
 
     pub fn continue_saved_run(&mut self) {
@@ -1459,6 +1487,15 @@ impl GameSession {
                         self.amb_has_patient = p.amb_has_patient;
                         self.amb_call_pos = Vec2::from_array(p.amb_call_pos);
                         self.amb_calls_done = p.amb_calls_done;
+                        self.amb_call_idx = AMB_CALLS
+                            .iter()
+                            .position(|(p, _)| p.distance(self.amb_call_pos) < 0.5)
+                            .unwrap_or(self.amb_calls_done as usize % AMB_CALLS.len());
+                        self.amb_call_pos = AMB_CALLS[self.amb_call_idx].0;
+                        self.amb_patient_phase = if self.amb_has_patient { 2 } else { 0 };
+                        self.driving_angkot &= self.is_angkot_job();
+                        self.driving_ambulans &= self.run.job_id == "supir_ambulans";
+                        self.amb_siren &= self.driving_ambulans;
                         self.tambang_shifts_today = p.tambang_shifts_today;
                     } else if self.worked_today {
                         // Save v0.16 belum menyimpan jumlah panggilan atau inspeksi.
@@ -1604,6 +1641,13 @@ impl GameSession {
     }
 
     pub fn apply_to_listing(&mut self, idx: usize) {
+        // The board is also accessible via the phone while driving.
+        if self.driving_angkot || self.driving_ambulans || self.amb_has_patient {
+            self.board_notice =
+                "Selesaikan pengantaran dan turun sebelum melamar pekerjaan lain.".into();
+            self.board_chat_reply.clear();
+            return;
+        }
         let Some(listing) = self.listings.get(idx).cloned() else {
             return;
         };
@@ -1623,6 +1667,13 @@ impl GameSession {
                 self.parking_started = false;
                 self.angkot_stops_today = 0;
                 self.angkot_target_stop = 1;
+                self.boarding_time = 0.;
+                self.angkot_passengers = 0;
+                self.angkot_pos = ANGKOT_BAY_POS;
+                self.angkot_yaw = AMB_BAY_YAW;
+                self.amb_pos = AMB_BAY_POS;
+                self.amb_yaw = AMB_BAY_YAW;
+                self.amb_siren = false;
                 self.amb_calls_done = 0;
                 self.amb_has_patient = false;
                 self.amb_patient_phase = 0;
@@ -1630,7 +1681,7 @@ impl GameSession {
                 self.wrong_way = false;
                 self.reset_parking = true;
                 format!(
-                    "DITERIMA sebagai {nama} di {}! Buka peta [M] untuk pindah lokasi.",
+                    "Diterima sebagai {nama} di {}. Ikuti rute kuning ke tempat kerja.",
                     target_d.profile().name
                 )
             }
@@ -1837,6 +1888,16 @@ impl GameSession {
         self.persist_save();
     }
 
+    pub fn setoran(&self) -> i64 {
+        if self.is_parking_job() && self.parked_today >= 3 {
+            20_000
+        } else if self.is_angkot_job() && self.angkot_stops_today >= 3 {
+            25_000
+        } else {
+            0
+        }
+    }
+
     pub fn try_sleep(&mut self) {
         if self.shift_work_fraction() <= 0.0 && self.clock_h < 18.0 {
             self.toast =
@@ -1851,13 +1912,7 @@ impl GameSession {
         let seed = self.rng.next_u64();
         let mut sim = Sim::new(&self.content, seed);
         let work_frac = self.shift_work_fraction();
-        let setoran = if self.is_parking_job() && self.parked_today >= 3 {
-            20_000
-        } else if self.is_angkot_job() && self.angkot_stops_today >= 3 {
-            25_000
-        } else {
-            0
-        };
+        let setoran = self.setoran();
         self.run.uang -= setoran;
         let report = sim.step_day_interactive(&mut self.run, work_frac);
         let net = report.wage_earned + self.shift_cash_earned
@@ -1915,7 +1970,17 @@ impl GameSession {
         self.amb_siren = false;
         self.angkot_speed = 0.0;
         self.amb_speed = 0.0;
-        self.angkot_quote.clear();
+        self.boarding_time = 0.;
+        self.angkot_target_stop = 1;
+        self.angkot_passengers = 0;
+        self.angkot_pos = ANGKOT_BAY_POS;
+        self.angkot_yaw = AMB_BAY_YAW;
+        self.amb_pos = AMB_BAY_POS;
+        self.amb_yaw = AMB_BAY_YAW;
+        self.amb_has_patient = false;
+        self.amb_patient_phase = 0;
+        self.amb_patient_timer = 0.;
+        self.wrong_way = false;
         self.clock_h = WORK_START_H;
         self.player_pos = PLAYER_SPAWN_POS;
         self.refresh_listings();
@@ -2742,6 +2807,210 @@ mod tests {
         reloaded.continue_saved_run();
         assert_eq!(reloaded.active_district, DistrictId::SimpangKemakmuran);
         assert_eq!(ALL_DISTRICTS.len(), 4);
+    }
+
+    #[test]
+    fn driving_is_job_specific_and_boarding_pays_once_after_a_full_stop() {
+        use crate::ambulance::advance;
+        use crate::sfx::SfxQueue;
+        let mut game = session();
+        let mut sounds = SfxQueue::default();
+        game.player_pos = game.amb_pos;
+        assert!(!game.can_enter_ambulance());
+        game.run.job_id = "supir_angkot".into();
+        game.player_pos = game.angkot_pos;
+        assert!(game.can_enter_angkot());
+        game.driving_angkot = true;
+        let before = game.run.uang;
+        for stop in 1..=3 {
+            let previous = game.run.uang;
+            let goal = game.transport_goal();
+            game.angkot_yaw = goal.y.signum() * std::f32::consts::FRAC_PI_2;
+            game.angkot_pos = goal;
+            game.angkot_speed = 2.;
+            advance(&mut game, 0.1, &mut sounds, 1., 1., 1.);
+            assert!(!game.transferring());
+            game.angkot_speed = 0.;
+            advance(&mut game, 0.1, &mut sounds, 1., 1., 1.);
+            assert!(game.transferring());
+            assert_eq!(game.run.uang, previous);
+            let mut input = ButtonInput::default();
+            input.press(KeyCode::KeyW);
+            assert_eq!(crate::transit::controls(&game, &input, 0.1), (0., 0.));
+            advance(&mut game, 1., &mut sounds, 1., 1., 1.);
+            assert_eq!(game.angkot_stops_today, stop);
+        }
+        assert_eq!(game.run.uang - before, 19_500);
+        assert_eq!(game.setoran(), 25_000);
+        assert_eq!(
+            game.transport_goal(),
+            crate::transit::berth(HOME_INTERACT_POS)
+        );
+        game.angkot_pos = game.transport_goal();
+        advance(&mut game, 2., &mut sounds, 1., 1., 1.);
+        assert_eq!(game.angkot_stops_today, 3);
+        game.try_sleep();
+        assert_eq!(game.angkot_target_stop, 1);
+        assert_eq!(game.angkot_pos, ANGKOT_BAY_POS);
+        assert_eq!(game.angkot_passengers, 0);
+    }
+
+    #[test]
+    fn patient_resumes_in_transit_and_next_call_waits_until_tomorrow() {
+        use crate::ambulance::advance;
+        use crate::sfx::SfxQueue;
+        let mut game = session();
+        let mut sounds = SfxQueue::default();
+        game.run.job_id = "supir_ambulans".into();
+        game.driving_ambulans = true;
+        game.amb_call_idx = 2;
+        game.amb_call_pos = AMB_CALLS[2].0;
+        game.amb_pos = game.transport_goal();
+        game.player_pos = game.amb_pos;
+        game.amb_speed = 4.;
+        advance(&mut game, 0.1, &mut sounds, 1., 1., 1.);
+        assert_eq!(game.amb_patient_phase, 0);
+        game.amb_speed = 0.;
+        advance(&mut game, 0.1, &mut sounds, 1., 1., 1.);
+        assert!(game.transferring());
+        let district = game.active_district;
+        let count = game.listings.len();
+        game.apply_to_listing(0);
+        assert_eq!(game.listings.len(), count);
+        assert!(game.board_notice.contains("turun"));
+        game.travel_to_district(DistrictId::SimpangKemakmuran, true);
+        assert!(game.driving_ambulans);
+        assert_eq!(game.active_district, district);
+        advance(&mut game, 1., &mut sounds, 1., 1., 1.);
+        game.continue_saved_run();
+        assert_eq!(game.amb_patient_phase, 2);
+        assert_eq!(game.transport_goal(), AMB_BAY_POS);
+        assert_eq!(game.amb_call_idx, 2);
+        let before = game.run.uang;
+        game.amb_pos = AMB_BAY_POS;
+        advance(&mut game, 0.1, &mut sounds, 1., 1., 1.);
+        assert!(game.transferring());
+        advance(&mut game, 1., &mut sounds, 1., 1., 1.);
+        assert_eq!(game.run.uang - before, 50_000);
+        assert_eq!(game.amb_call_pos, AMB_CALLS[3].0);
+        assert_eq!(game.amb_calls_done, 1);
+        game.try_sleep();
+        assert!(!game.amb_has_patient && !game.driving_ambulans);
+        assert_eq!(game.amb_calls_done, 0);
+        assert_eq!(game.amb_call_pos, AMB_CALLS[3].0);
+    }
+
+    #[test]
+    fn keyboard_transport_shifts_reach_home_in_live_traffic() {
+        use crate::anims::{AnimClip, CharAnimState};
+        use crate::motion::{Body, Contacts, collect_contacts};
+        use crate::world_view::*;
+        use bevy::input::mouse::{MouseMotion, MouseWheel};
+        for card in [2, 4] {
+            let mut game = session();
+            game.debug_mode = true;
+            game.roulette_target = card;
+            game.apply_fate_and_start();
+            let mut app = App::new();
+            let mut clock = Time::<()>::default();
+            clock.advance_by(std::time::Duration::from_secs_f32(0.05));
+            app.insert_resource(clock)
+                .insert_resource(game)
+                .init_resource::<ButtonInput<KeyCode>>()
+                .add_message::<MouseMotion>()
+                .add_message::<MouseWheel>()
+                .init_resource::<crate::sfx::SfxQueue>()
+                .init_resource::<Contacts>()
+                .init_resource::<WorldColliders>()
+                .add_systems(
+                    Update,
+                    (
+                        crate::district_theme::sync_district_themes,
+                        collect_contacts,
+                        move_player_angkot_and_camera,
+                        update_world_life,
+                        crate::ambulance::update_ambulance_and_pax,
+                    )
+                        .chain(),
+                );
+            let world = app.world_mut();
+            world.spawn((
+                Player,
+                Transform::default(),
+                Visibility::Visible,
+                CharAnimState::new("man_casual", AnimClip::Idle),
+                NearbyInteract(None),
+            ));
+            world.spawn((
+                PlayerAngkot,
+                Body::Angkot,
+                Transform::default(),
+                Visibility::Visible,
+            ));
+            world.spawn((
+                PlayerAmbulans,
+                Body::Ambulance,
+                Transform::default(),
+                Visibility::Visible,
+            ));
+            world.spawn((
+                Camera3d::default(),
+                Transform::default(),
+                FollowCamera::default(),
+            ));
+            for (slot, (x, z, speed)) in TRAFFIC_STARTS.into_iter().enumerate() {
+                world.spawn((
+                    Body::Van,
+                    Body::Van.pose(
+                        Vec2::new(x, z),
+                        -speed.signum() * std::f32::consts::FRAC_PI_2,
+                    ),
+                    AmbientTraffic {
+                        z_lane: z,
+                        velocity: speed,
+                        speed,
+                        min_x: -204.,
+                        max_x: 204.,
+                    },
+                    DistrictTraffic { slot },
+                    DistrictHidden(false),
+                    Visibility::Visible,
+                ));
+            }
+            for frame in 0..2400 {
+                let game = app.world().resource::<GameSession>();
+                let goal = game.transport_goal();
+                let braking = game.player_pos.distance(goal) < 1.5;
+                let exit = braking
+                    && game.shift_work_fraction() >= 1.
+                    && game.amb_speed.abs().max(game.angkot_speed.abs()) < 0.1;
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.reset_all();
+                if frame == 0 || exit {
+                    keys.press(KeyCode::KeyF);
+                } else if braking {
+                    keys.press(KeyCode::Space);
+                } else {
+                    keys.press(KeyCode::KeyR);
+                    keys.press(KeyCode::KeyW);
+                }
+                app.update();
+                if exit {
+                    break;
+                }
+            }
+            let game = app.world().resource::<GameSession>();
+            assert!(
+                game.shift_work_fraction() >= 1.
+                    && !game.driving_angkot
+                    && !game.driving_ambulans
+                    && game.player_pos.distance(HOME_INTERACT_POS) < 6.,
+                "card {card}, position {:?}, target {:?}, {}",
+                game.player_pos,
+                game.transport_goal(),
+                game.toast
+            );
+        }
     }
 
     #[test]

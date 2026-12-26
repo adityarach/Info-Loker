@@ -2,7 +2,10 @@
 
 > *Game simulasi karier 3rd-person bernuansa Indonesia: dari tukang parkir sampai bos tambang... atau bangkrut, terlilit pinjol, kena tipu "loker abal-abal".*
 
-Status: **Vertical Slice v0.22 (4 Distrik Berbeda Secara Fisik, Fix Reset Gacha & Job Leak, Ambulans LHT + Animasi Pasien Naik/Turun, Halte Angkot LHT, Peringatan Lawan Arah, + 11/11 Grafis & Audio Kondisional)** (26 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
+**Vertical Slice v0.23** · 26 Desember 2026 · Windows
+
+Peta dan minimap mengikuti geometri distrik. Rute angkot dan ambulans memakai lajur kiri dengan dua titik putar balik. [Lihat contoh rute halte seberang](screenshots/28_map_angkot.png).
+
 (Prototipe peta OSM v0.6 tersimpan aman di branch `archive/v0.6-osm-prototype`. Screenshot terbaru selalu menggantikan versi lama di folder **`screenshots/`**.)
 
 ## Cara Main Sekarang (Windows)
@@ -17,9 +20,9 @@ Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_lo
 
 ### Shift pertama
 
-1. **Berangkat.** Kamu sudah bekerja sebagai juru parkir. Jalan dengan WASD, tahan Shift untuk lari, dan ikuti panah kuning dari Kos Putra ke Kopdus. Tekan `M` untuk melihat rute. Waktu tunggu mulai berjalan ketika kamu mencapai area kerja.
-2. **Pandu 3 kendaraan masuk.** Dekati kendaraan bertanda kuning dan tekan `E`. Uang masuk langsung. Membantu kendaraan keluar memberi tip tanpa menaikkan target. Setelah target tercapai, kamu bisa lanjut bekerja atau pulang.
-3. **Gajian.** Ikuti rute kembali ke Kos Putra, tekan `E` untuk tidur, lalu baca rekap upah, uang tunai, komplain, setoran dan biaya hidup. Tekan `H` untuk melihat panduan lagi.
+1. **Cek tugas di kiri atas.** Roda Takdir menentukan pekerjaan dan titik awal. Kamu sudah punya pekerjaan. Ikuti panah kuning atau buka peta dengan `M`. Gunakan WASD untuk bergerak dan tahan Shift untuk lari.
+2. **Tuntaskan target pekerjaanmu.** Di Kopdus, dekati kendaraan bertanda kuning dan tekan `E` untuk memandu tiga kendaraan masuk. Bantuan keluar memberi tip. Untuk angkot, layani tiga halte. Untuk ambulans, jemput satu pasien dan antar ke Klinik Harapan. Untuk pekerjaan tambang, selesaikan satu inspeksi.
+3. **Pulang untuk gajian.** Saat target selesai, rute berganti ke Kos Putra. Berhenti dan turun dengan `F` jika berkendara. Tekan `E` di depan kos untuk tidur dan membaca rekap hari itu. Tekan `H` untuk membuka panduan.
 
 [Panduan](screenshots/17_panduan.png) · [Rute](screenshots/11_map.png) · [Akhir shift](screenshots/18_pulang.png)
 
@@ -28,8 +31,8 @@ Bila ingin pindah pekerjaan, buka papan loker dengan `E`. Pilih brosur, hubungi 
 ### Pekerjaan dan kegiatan
 
 - **Tukang Parkir KOPDUS**: datangi **4 motor + 2 mobil** (jumlah motor lebih banyak, jeda antarkunjungan acak) di parkiran **KOPDUS (Koperasi Dusun Merah Burgundi)** → countdown **60 detik** melayang di atas kendaraan → `[E]` (`Wave` + peluit, motor `+Rp 2.000` masuk / `+Rp 1.000` keluar, mobil `+Rp 5.000` masuk / `+Rp 2.000` keluar). Jika dibiarkan melewati 60 detik, pelanggan marah dengan kalimat acak Indonesia (`"woi tukang parkir pea mana ini??"`, dll.) dan parkir/pergi **tanpa membayar**.
-- **Supir Angkot**: `[F]` naik/turun angkot biru (ada **BBM**, kutipan penumpang `"Kiri di depan, Bang!"`, halte hijau, setoran `Rp 25.000`/shift, isi BBM `[E]` dekat pangkalan `-Rp 15.000`).
-- **Supir Ambulans**: `[F]` naik Ambulans depan **Klinik Harapan** → `[G]` nyalakan **Sirene** (lampu merah/biru berkedip + SFX), jemput pasien darurat & antar ke Klinik (`+Rp 50.000`).
+- **Sopir angkot** naik dengan `F` di dekat angkot biru. Berhenti di kotak kuning menghadap arah panah. Penumpang berjalan ke pintu dan ongkos masuk sesudah ia naik. Setoran untuk tiga halte Rp25.000. Isi BBM di pangkalan dengan `E` seharga Rp15.000.
+- **Sopir ambulans** naik di Klinik Harapan dengan `F`. Tekan `G` untuk sirene. Berhenti di titik jemput, tunggu pasien naik dari belakang, lalu antar kembali ke klinik untuk memperoleh Rp50.000. Panggilan selanjutnya tersedia esok hari.
 - **Tambang**: setelah promosi atau rekomendasi kerja tambang, tekan `[E]` di **Kantor Tambang** untuk inspeksi (+Rp 60.000, 2,5 jam). Mulai paling lambat pukul 20.30.
 - **Warung Bu Sari**: `[E]` makan nasi bungkus (`-Rp 10.000`, +Sehat +Waras +Relasi).
 - **HP (`[Tab]`)**: frame smartphone vertikal **SakuWarga** adaptif kondisi keuangan (**Sultan/Aman** emas-zamrud baterai 100%, **Normal**, **Kritis/Utang** layar retak + baterai 12% merah + peringatan DanaKilat) dengan 4 tab (`Status`, `Chat` gaya gelembung pesan, `Pinjol`, `Toko`).
@@ -44,6 +47,7 @@ Bila ingin pindah pekerjaan, buka papan loker dengan `E`. Pilih brosur, hubungi 
 | Gerak `Mouse` / `Scroll` | Lihat bebas / zoom kamera |
 | `E` | Interaksi (Papan Info Loker, Motor Parkir, Warung Bu Sari, BBM, Klinik, Tambang, Kos Putra) |
 | `J` / `N` / `Spasi` | Klakson saat menyetir atau di dekat motor / nyalakan lampu siang saat menyetir / rem kendaraan |
+| `W` + `R` | Maju dengan bantuan setir di koridor kerja, termasuk putar balik. Lepas R untuk mengemudi manual. Tekan Spasi untuk berhenti di kotak. |
 | `F` / `G` | Naik/turun **Angkot** & **Ambulans** / Toggle **Sirene** ambulans |
 | `1`–`4` / `C` / `I` / `Q` / `R` / `Enter` | Di Papan Info Loker: pilih brosur, chat perekrut, cek lokasi, lapor scam, ganti brosur (2×/hari), lamar kerja |
 | `Tab` (`1`–`4`) | HP In-Game (`Status`, `Ngobrol`, `DanaKilat`, `Toko`) |
@@ -53,7 +57,7 @@ Bila ingin pindah pekerjaan, buka papan loker dengan `E`. Pilih brosur, hubungi 
 
 Buka peta dengan `M`, lalu tekan `J`. Latihan ini menjeda karier. Ikuti lajur kiri di ruas Fatmawati–TB Simatupang sepanjang sekitar 393 m. Tekan `W` untuk melaju, `A/D` untuk menyesuaikan posisi dalam lajur dan Spasi untuk mengerem. Berhenti satu detik di dalam kotak kuning pada tiga halte. Gunakan `S` untuk mundur bila terlewat. Tekan `R` untuk mengulang atau Esc untuk kembali ke peta.
 
-[Lihat latihan](screenshots/19_jakarta.png). Sumbu jalan dan tapak gedung memakai data [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright). Lebar jalur, elevasi, fasad, halte, vegetasi dan lalu lintas disesuaikan untuk permainan. Kendali lajur berbantuan hanya berlaku pada latihan.
+[Lihat latihan](screenshots/19_jakarta.png). Sumbu jalan dan tapak gedung memakai data [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright). Lebar jalur, elevasi, fasad, halte, vegetasi dan lalu lintas disesuaikan untuk permainan. Di luar latihan, tahan `R` saat maju untuk mengikuti lajur koridor kerja.
 
 ### Distrik dan kendaraan
 
@@ -83,7 +87,7 @@ cargo test --locked --manifest-path apps/info_loker/Cargo.toml
 cargo run --locked --release -p balance-sim
 ```
 
-Untuk uji render, set `INFO_LOKER_DEBUG` ke `menu`, `playing`, `board_chat`, `parkir`, `parkir_angry`, `parkir_malam`, `kedatangan`, `pelanggan`, `pintu`, `angkot`, `ambulans`, `phone_broke`, `phone_sultan`, `pause`, `map`, `help`, `pulang`, `jakarta` atau `faces` dan `INFO_LOKER_CAPTURE` ke lokasi PNG sebelum membuka game. Set `INFO_LOKER_SHOW_FPS=1` bila ingin menampilkan angka FPS di HUD. Game menyimpan satu frame lalu keluar. Mode debug tidak menulis save atau Buku Nasib. Hapus kedua variabel dari sesi terminal untuk bermain normal.
+Untuk uji render, set `INFO_LOKER_DEBUG` ke `menu`, `playing`, `board_chat`, `parkir`, `parkir_angry`, `parkir_malam`, `kedatangan`, `pelanggan`, `pintu`, `angkot`, `map_angkot`, `angkot_turn`, `ambulans`, `phone_broke`, `phone_sultan`, `pause`, `map`, `help`, `pulang`, `jakarta` atau `faces` dan `INFO_LOKER_CAPTURE` ke lokasi PNG sebelum membuka game. Set `INFO_LOKER_SHOW_FPS=1` bila ingin menampilkan angka FPS di HUD. Game menyimpan satu frame lalu keluar. Mode debug tidak menulis save atau Buku Nasib. Hapus kedua variabel dari sesi terminal untuk bermain normal.
 
 ## Daftar Dokumen
 

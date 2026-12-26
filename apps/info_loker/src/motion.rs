@@ -204,8 +204,9 @@ impl Contacts {
     pub fn exit(&self, id: Entity, p: Vec2, yaw: f32, boxes: &[ColliderBox]) -> Option<Vec2> {
         let f = direction(yaw);
         let side = Vec2::new(-f.y, f.x);
-        for along in [0.68, 0., -0.75, -1.48] {
-            for sign in [1., -1.] {
+        // On Indonesia's left-hand lanes the pavement is on the left.
+        for sign in [-1., 1.] {
+            for along in [0.68, 0., -0.75, -1.48] {
                 let q = p + f * along + side * sign * 1.68;
                 if q.abs().max_element() < WORLD_MAX - 1.
                     && self.clear(id, Body::Person, q, 0., boxes)
@@ -234,8 +235,8 @@ impl Contacts {
         let steps = (speed.abs() * dt / 0.12).ceil().max(1.) as u32;
         let distance = speed * dt / steps as f32;
         for _ in 0..steps {
-            let heading = yaw + steer * distance * 0.224 / (1. + speed.abs() * 0.058);
-            let next = p + direction(heading) * distance;
+            let heading = yaw + steer * distance * crate::transit::curvature(speed);
+            let next = p + direction((yaw + heading) * 0.5) * distance;
             if next.abs().max_element() > WORLD_MAX - 3.
                 || !self.clear(id, Body::Van, next, heading, boxes)
             {
@@ -269,8 +270,34 @@ pub fn collect_contacts(
     player: Single<Entity, With<Player>>,
 ) {
     contacts.discs.clear();
+    // The other service vehicle is at its depot on transport shifts.
+    let hide_angkot =
+        session.run.job_id == "supir_ambulans" && session.phase != crate::state::GamePhase::Jakarta;
+    let hide_ambulance = session.is_angkot_job();
+    let parked_offsite = |kind: Body| {
+        (kind == Body::Angkot && hide_angkot) || (kind == Body::Ambulance && hide_ambulance)
+    };
     for (id, body, mut tf, mut vis, motor, customer, hidden) in &mut actors {
         if hidden.is_some_and(|h| h.0) {
+            continue;
+        }
+        if matches!(body, Body::Angkot | Body::Ambulance) {
+            let absent = parked_offsite(*body);
+            if let Some(v) = vis.as_deref_mut() {
+                *v = if absent {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
+            }
+            if absent {
+                continue;
+            }
+        }
+        if *body == Body::Person
+            && vis.as_deref() == Some(&Visibility::Hidden)
+            && customer.is_none()
+        {
             continue;
         }
         let doorstep = if let Some(mut c) = customer {
@@ -316,7 +343,7 @@ pub fn collect_contacts(
     }
     if session.reset_parking {
         for (id, kind, _, _, _, _, hidden) in &mut actors {
-            if hidden.is_some_and(|h| h.0) {
+            if parked_offsite(*kind) || hidden.is_some_and(|h| h.0) {
                 continue;
             }
             let (pos, yaw) = match kind {

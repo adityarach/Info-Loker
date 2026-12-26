@@ -10,6 +10,68 @@ use bevy::prelude::*;
 #[derive(Component)]
 pub struct DistrictThemeProp(pub DistrictId);
 
+const TENTS: &[(f32, f32)] = &[
+    (-16.5_f32, 9.2_f32),
+    (-34.8, 8.95),
+    (-30.5, 9.2),
+    (15.2, -9.2),
+    (20.5, -9.2),
+    (24.4, -9.0),
+    (39.9, 9.2),
+    (44.2, 9.2),
+];
+const BRIDGE_X: f32 = -30.9;
+const SEPARATORS: [f32; 6] = [-44., -32., -20., 22., 34., 46.];
+const BOLLARDS: [f32; 4] = [28.5, 31.8, 43.8, 46.8];
+const TOWERS: [(f32, f32, f32, f32, f32); 3] = [
+    (-52., -34., 18., 14., 46.),
+    (54., -34., 16., 16., 52.),
+    (-50., 36., 20., 15., 42.),
+];
+
+pub fn district_boxes(id: DistrictId) -> Vec<il_world::ColliderBox> {
+    let mut boxes = crate::district::build_district_colliders();
+    let mut add = |x, z, w, d, h| boxes.push(il_world::ColliderBox::from_center(x, z, w, d, h));
+    match id {
+        DistrictId::PasarManggaMuda => {
+            for &(x, z) in TENTS {
+                add(x, z, 1.32, 0.31, 0.65);
+                for dx in [-1.55, 1.55] {
+                    for dz in [-1.05, 1.05] {
+                        add(x + dx, z + dz, 0.06, 0.06, 2.4);
+                    }
+                }
+            }
+        }
+        DistrictId::SimpangKemakmuran => {
+            for z in [-6.8, 6.8] {
+                add(BRIDGE_X, z, 0.55, 0.55, 6.4);
+            }
+            for x in SEPARATORS {
+                add(x, 0., 1.3, 0.18, 0.68);
+                add(x + 1.8, 0., 0.18, 0.18, 0.71);
+            }
+            for (x, z, w, d, h) in TOWERS {
+                add(x, z, w * 0.5, d * 0.5, h);
+            }
+        }
+        DistrictId::GangSempitHarapan => {
+            for z in [-5.6, 5.6] {
+                add(-32.5, z, 0.325, 0.325, 5.);
+            }
+        }
+        DistrictId::ArteriMedikaJaya => {
+            for x in [34., 42.] {
+                add(x, -5.5, 0.18, 0.18, 4.4);
+            }
+            for x in BOLLARDS {
+                add(x, -5.25, 0.11, 0.11, 0.97);
+            }
+        }
+    }
+    boxes
+}
+
 pub fn setup_district_themes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -47,19 +109,7 @@ pub fn setup_district_themes(
     let tent_roof = meshes.add(Cuboid::new(3.4, 0.14, 2.5));
     let tent_leg = meshes.add(Cylinder::new(0.055, 2.35));
     let crate_mesh = meshes.add(Cuboid::new(0.72, 0.52, 0.56));
-    for (i, &(tx, tz)) in [
-        (-16.5_f32, 9.2_f32),
-        (-34.8, 9.2),
-        (-30.5, 9.2),
-        (15.2, -9.2),
-        (20.5, -9.2),
-        (31.5, -9.2),
-        (36.0, 9.2),
-        (41.5, 9.2),
-    ]
-    .iter()
-    .enumerate()
-    {
+    for (i, &(tx, tz)) in TENTS.iter().enumerate() {
         commands
             .spawn((
                 DistrictThemeProp(DistrictId::PasarManggaMuda),
@@ -112,7 +162,7 @@ pub fn setup_district_themes(
     commands
         .spawn((
             DistrictThemeProp(DistrictId::SimpangKemakmuran),
-            Transform::from_xyz(21.0, 0.0, 0.0),
+            Transform::from_xyz(BRIDGE_X, 0.0, 0.0),
             Visibility::Hidden,
         ))
         .with_children(|r| {
@@ -151,7 +201,7 @@ pub fn setup_district_themes(
     // Separator beton median jalan + traffic cones
     let sep_mesh = meshes.add(Cuboid::new(2.6, 0.62, 0.36));
     let cone_mesh = meshes.add(Cone::new(0.20, 0.65).mesh().resolution(10).build());
-    for sx in [-44.0_f32, -32.0, -20.0, 22.0, 34.0, 46.0] {
+    for sx in SEPARATORS {
         commands.spawn((
             DistrictThemeProp(DistrictId::SimpangKemakmuran),
             Mesh3d(sep_mesh.clone()),
@@ -168,11 +218,7 @@ pub fn setup_district_themes(
         ));
     }
     // Menara kaca CBD tinggi di sisi Utara & Selatan koridor
-    for (tx, tz, w, d, h) in [
-        (-52.0_f32, -34.0_f32, 18.0_f32, 14.0_f32, 46.0_f32),
-        (54.0, -34.0, 16.0, 16.0, 52.0),
-        (-50.0, 36.0, 20.0, 15.0, 42.0),
-    ] {
+    for (tx, tz, w, d, h) in TOWERS {
         commands.spawn((
             DistrictThemeProp(DistrictId::SimpangKemakmuran),
             Mesh3d(meshes.add(Cuboid::new(w, h, d))),
@@ -325,7 +371,7 @@ pub fn setup_district_themes(
         });
     // Bollard darurat merah menyala di tepi bay ambulans (bebas pilar kanopi 34.0 / 42.0!)
     let bollard_mesh = meshes.add(Cylinder::new(0.11, 0.85));
-    for bx in [28.5_f32, 31.8, 43.8, 46.8] {
+    for bx in BOLLARDS {
         commands.spawn((
             DistrictThemeProp(DistrictId::ArteriMedikaJaya),
             Mesh3d(bollard_mesh.clone()),
@@ -338,9 +384,16 @@ pub fn setup_district_themes(
 
 pub fn sync_district_themes(
     session: Res<GameSession>,
+    mut previous: Local<Option<DistrictId>>,
+    mut world: ResMut<crate::world_view::WorldColliders>,
     mut q: Query<(&DistrictThemeProp, &mut Visibility)>,
 ) {
     let cur = session.active_district;
+    if *previous == Some(cur) {
+        return;
+    }
+    *previous = Some(cur);
+    world.boxes = district_boxes(cur);
     for (p, mut vis) in &mut q {
         *vis = if p.0 == cur {
             Visibility::Visible

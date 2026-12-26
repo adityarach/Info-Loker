@@ -25,20 +25,27 @@ pub fn build_textures(images: &mut Assets<Image>) -> ProceduralTextures {
     let (wall_col, wall_nrm) = gen_concrete_wall(512);
 
     ProceduralTextures {
-        asphalt_albedo: images.add(make_image(512, asph_col, true)),
-        asphalt_normal: images.add(make_image(512, asph_nrm, false)),
-        asphalt_roughness: images.add(make_image(512, asph_rough, false)),
-        ground_albedo: images.add(make_image(256, ground_col, true)),
-        ground_normal: images.add(make_image(256, ground_nrm, false)),
-        ground_roughness: images.add(make_image(256, ground_rough, false)),
-        conblock_albedo: images.add(make_image(512, conblock_col, true)),
-        conblock_normal: images.add(make_image(512, conblock_nrm, false)),
-        wall_albedo: images.add(make_image(512, wall_col, true)),
-        wall_normal: images.add(make_image(512, wall_nrm, false)),
+        asphalt_albedo: images.add(make_image(512, asph_col, Layer::Albedo)),
+        asphalt_normal: images.add(make_image(512, asph_nrm, Layer::Normal)),
+        asphalt_roughness: images.add(make_image(512, asph_rough, Layer::Roughness)),
+        ground_albedo: images.add(make_image(256, ground_col, Layer::Albedo)),
+        ground_normal: images.add(make_image(256, ground_nrm, Layer::Normal)),
+        ground_roughness: images.add(make_image(256, ground_rough, Layer::Roughness)),
+        conblock_albedo: images.add(make_image(512, conblock_col, Layer::Albedo)),
+        conblock_normal: images.add(make_image(512, conblock_nrm, Layer::Normal)),
+        wall_albedo: images.add(make_image(512, wall_col, Layer::Albedo)),
+        wall_normal: images.add(make_image(512, wall_nrm, Layer::Normal)),
     }
 }
 
-fn make_image(size: u32, rgba: Vec<u8>, srgb: bool) -> Image {
+#[derive(Clone, Copy)]
+enum Layer {
+    Albedo,
+    Normal,
+    Roughness,
+}
+
+fn make_image(size: u32, rgba: Vec<u8>, layer: Layer) -> Image {
     let mut img = Image::new(
         Extent3d {
             width: size,
@@ -47,7 +54,7 @@ fn make_image(size: u32, rgba: Vec<u8>, srgb: bool) -> Image {
         },
         TextureDimension::D2,
         rgba,
-        if srgb {
+        if matches!(layer, Layer::Albedo) {
             TextureFormat::Rgba8UnormSrgb
         } else {
             TextureFormat::Rgba8Unorm
@@ -67,16 +74,16 @@ fn make_image(size: u32, rgba: Vec<u8>, srgb: bool) -> Image {
                     let i = start + (y * width + x + k) * 4;
                     let rgb =
                         Vec3::new(bytes[i] as f32, bytes[i + 1] as f32, bytes[i + 2] as f32) / 255.;
-                    sum += if srgb {
-                        rgb * rgb
-                    } else {
-                        rgb * 2. - Vec3::ONE
+                    sum += match layer {
+                        Layer::Albedo => rgb * rgb,
+                        Layer::Normal => rgb * 2. - Vec3::ONE,
+                        Layer::Roughness => rgb,
                     };
                 }
-                let out = if srgb {
-                    (sum * 0.25).map(f32::sqrt)
-                } else {
-                    sum.normalize_or_zero() * 0.5 + Vec3::splat(0.5)
+                let out = match layer {
+                    Layer::Albedo => (sum * 0.25).map(f32::sqrt),
+                    Layer::Normal => sum.normalize_or_zero() * 0.5 + Vec3::splat(0.5),
+                    Layer::Roughness => sum * 0.25,
                 };
                 bytes.extend((out * 255.).round().to_array().map(|c| c as u8));
                 bytes.push(255);
@@ -179,7 +186,7 @@ fn gen_asphalt(size: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
             let damp = ((puddle_n - 0.44) / 0.22).clamp(0.0, 1.0);
 
             let dry_base = 34.0 + macro_wear * 20.0 + (grain - 0.5) * 20.0 + (fine - 0.5) * 8.0;
-            let darken = (1.0 - 0.22 * damp - 0.24 * wet - 0.10 * tire) * crack;
+            let darken = (1.0 - 0.10 * damp - 0.10 * wet - 0.10 * tire) * crack;
             let base = dry_base * darken;
             let r = base.clamp(16.0, 74.0) as u8;
             let g = (base + 1.5).clamp(17.0, 76.0) as u8;
@@ -188,7 +195,7 @@ fn gen_asphalt(size: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 
             // Green channel = roughness (glTF/Bevy convention), Blue = metallic (0).
             let dry_r = 0.88 - tire * 0.12 + (grain - 0.5) * 0.08;
-            let rough = dry_r * (1.0 - damp * 0.32) * (1.0 - wet * 0.82);
+            let rough = dry_r * (1.0 - damp * 0.14) * (1.0 - wet * 0.29);
             let rg = (rough.clamp(0.07, 0.96) * 255.0) as u8;
             rough_rgba.extend_from_slice(&[255, rg, 0, 255]);
 
@@ -282,8 +289,20 @@ fn gen_concrete_wall(size: usize) -> (Vec<u8>, Vec<u8>) {
 mod tests {
     use super::*;
     #[test]
+    fn packed_roughness_mips_average_each_channel() {
+        let image = make_image(
+            2,
+            vec![
+                255, 40, 0, 255, 255, 80, 0, 255, 255, 120, 0, 255, 255, 160, 0, 255,
+            ],
+            Layer::Roughness,
+        );
+        assert_eq!(&image.data.unwrap()[16..], &[255, 100, 0, 255]);
+    }
+
+    #[test]
     fn full_mip_chain_preserves_flat_normals() {
-        let image = make_image(8, [128, 128, 255, 255].repeat(64), false);
+        let image = make_image(8, [128, 128, 255, 255].repeat(64), Layer::Normal);
         assert_eq!(image.texture_descriptor.mip_level_count, 4);
         let bytes = image.data.unwrap();
         assert_eq!(bytes.len(), 4 * (64 + 16 + 4 + 1));

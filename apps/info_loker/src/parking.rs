@@ -603,3 +603,51 @@ pub fn helmets(
         }
     }
 }
+
+#[cfg(test)]
+mod district_tests {
+    use super::*;
+    use crate::{
+        district::*,
+        motion::{Body, Contacts},
+        state::ALL_DISTRICTS,
+    };
+    #[test]
+    fn entrances_and_exits_clear_district_props() {
+        let id = Entity::from_bits(12);
+        let map = Contacts::default();
+        for district in ALL_DISTRICTS {
+            let boxes = crate::district_theme::district_boxes(district);
+            for (bay, _, car) in PARKING_BAYS {
+                let kind = if car { Body::Van } else { Body::Bike };
+                let end = WAIT + bay.y - STOP;
+                for i in 0..=500 {
+                    let t = i as f32 / 500.;
+                    for (p, yaw) in [
+                        arrival(bay.x, -45. + t * (end + 45.)),
+                        departure(bay, t * 80.),
+                    ] {
+                        assert!(
+                            map.clear(id, kind, p, yaw, &boxes),
+                            "{district:?}, bay {bay:?}, blocked at {p:?}"
+                        );
+                    }
+                }
+            }
+            for p in [
+                district.profile().spawn,
+                HOME_INTERACT_POS,
+                PLAYER_SPAWN_POS,
+                REFUEL_POS,
+            ]
+            .into_iter()
+            .chain(ANGKOT_STOPS.into_iter().chain(AMB_CALLS).map(|(p, _)| p))
+            {
+                assert!(
+                    map.clear(id, Body::Person, p, 0., &boxes),
+                    "{district:?} blocked at {p:?}"
+                );
+            }
+        }
+    }
+}

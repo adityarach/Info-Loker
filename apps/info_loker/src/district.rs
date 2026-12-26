@@ -28,6 +28,7 @@ pub const PARKING_DUTY_POS: Vec2 = Vec2::new(18.0, 15.6);
 pub const KIOSK_POS: Vec2 = Vec2::new(10.76, 29.);
 pub const KOPDUS_POS: Vec2 = Vec2::new(22.0, 31.4);
 pub const ANGKOT_BAY_POS: Vec2 = Vec2::new(16.0, -3.55);
+pub const REFUEL_POS: Vec2 = Vec2::new(13., -6.75);
 pub const KLINIK_POS: Vec2 = Vec2::new(38.0, -14.0);
 /// Bay ambulans berada di sisi KIRI jalan jalur Timur (LHT), tidak lagi di atas trotoar/lawan arah.
 pub const AMB_BAY_POS: Vec2 = Vec2::new(38.0, -3.55);
@@ -130,7 +131,7 @@ pub fn plots() -> impl Iterator<Item = &'static [f32; 5]> {
 /// Halte searah jarum jam (LHT Indonesia: Utara ke Timur +X, Selatan ke Barat -X) dan bebas tiang listrik.
 pub const ANGKOT_STOPS: [(Vec2, &str); 4] = [
     (Vec2::new(16.0, -6.3), "Pangkalan Angkot Timur"),
-    (Vec2::new(38.0, -6.3), "Klinik Harapan"),
+    (Vec2::new(32.5, -6.3), "Klinik Harapan"),
     (Vec2::new(38.0, 6.3), "Seberang Klinik Harapan"),
     (Vec2::new(-28.5, 6.3), "Seberang Kos Putra"),
 ];
