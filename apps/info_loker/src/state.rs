@@ -129,6 +129,7 @@ pub enum GamePhase {
     #[default]
     Opening,
     Menu,
+    CharCreator,
     Roulette,
     Playing,
     Pause,
@@ -911,9 +912,13 @@ impl GameSession {
                 self.toast = if mode == "faces" {
                     "Warga Kota Gemah Ripah (peci, hijab, helm, wajah berbeda).".into()
                 } else {
-                    "Hero: Ariyanto / IBOT13 (gondrong belah tengah, hoodie krem).".into()
+                    "Hero realistis MPFB2 (bisa dikustom ala GTA 5 di [U]).".into()
                 };
                 self.phase = GamePhase::Playing;
+            }
+            "creator_male" | "creator_alt" | "creator_full" | "creator_female" => {
+                self.board_seen = true;
+                self.phase = GamePhase::CharCreator;
             }
             "bonus_pasar" | "bonus_gang" | "bonus_simpang" | "bonus_arteri" => {
                 self.active_district = match mode.as_str() {
@@ -2443,6 +2448,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(game)
             .init_resource::<crate::sleep::SleepSeq>()
+            .init_resource::<crate::creator::CreatorState>()
             .init_resource::<crate::ui::PendingUiActions>()
             .init_resource::<crate::sfx::SfxQueue>()
             .add_systems(Update, crate::ui::handle_game_input);
@@ -2714,6 +2720,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(game)
             .init_resource::<crate::sleep::SleepSeq>()
+            .init_resource::<crate::creator::CreatorState>()
             .init_resource::<PendingUiActions>()
             .init_resource::<SfxQueue>()
             .add_systems(Update, handle_game_input);

@@ -33,6 +33,8 @@ const CHAR_MODELS: &[(&str, &str)] = &[
     ("bapak_peci", "models/kota/bapak_peci_anim.glb"),
     ("ibu_hijab", "models/kota/ibu_hijab_anim.glb"),
     ("hero_ibot", "models/kota/hero_ibot_anim.glb"),
+    ("hero_creator_male", crate::creator::MALE_GLB),
+    ("hero_creator_female", crate::creator::FEMALE_GLB),
 ];
 
 #[derive(Component)]
@@ -668,13 +670,13 @@ pub fn setup_world(
             .with_rotation(Quat::from_rotation_x(std::f32::consts::PI)),
     ));
 
-    // 7. Karakter pemain utama (Ariyanto / IBOT13 gondrong wolf-cut khusus hero!)
+    // 7. Karakter pemain utama realistis CC0 MPFB2 (bisa dikustom ala GTA 5 di Studio Dukcapil!)
     let sp = session.player_pos;
     let py = ground_height(sp.x, sp.y);
     commands
         .spawn((
             Player,
-            CharAnimState::new("hero_ibot", AnimClip::Idle),
+            CharAnimState::new("hero_creator_male", AnimClip::Idle),
             NearbyInteract(None),
             Transform::from_xyz(sp.x, py, sp.y)
                 .with_rotation(Quat::from_rotation_y(session.player_yaw)),
@@ -682,9 +684,10 @@ pub fn setup_world(
         ))
         .with_children(|root| {
             root.spawn((
+                crate::creator::PlayerModelSlot,
                 WorldAssetRoot(
                     asset_server.load(
-                        GltfAssetLabel::Scene(0).from_asset("models/kota/hero_ibot_anim.glb"),
+                        GltfAssetLabel::Scene(0).from_asset(crate::creator::MALE_GLB),
                     ),
                 ),
                 Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
@@ -2110,7 +2113,10 @@ pub fn move_player_angkot_and_camera(
     motors_q: Query<(Entity, &Transform, &ParkableMotor), MotorReadFilter>,
 ) {
     let dt = time.delta_secs().min(0.08);
-    if matches!(session.phase, GamePhase::Jakarta | GamePhase::Sleeping) {
+    if matches!(
+        session.phase,
+        GamePhase::Jakarta | GamePhase::Sleeping | GamePhase::CharCreator
+    ) {
         return;
     }
     session.tick_clock(time.delta_secs());

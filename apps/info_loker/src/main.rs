@@ -4,6 +4,7 @@ mod ambulance;
 mod anims;
 mod atlas;
 mod corridor;
+mod creator;
 mod district;
 mod district_theme;
 mod effects;
@@ -146,6 +147,8 @@ fn main() {
     .init_resource::<navigation::Route>()
     .init_resource::<jakarta::Lesson>()
     .init_resource::<sleep::SleepSeq>()
+    .init_resource::<creator::HeroAppearance>()
+    .init_resource::<creator::CreatorState>()
     .init_resource::<weather_fx::WeatherTimers>()
     .add_systems(
         Startup,
@@ -157,6 +160,7 @@ fn main() {
             navigation::setup,
             jakarta::setup,
             sleep::setup_kos_bedroom,
+            creator::setup_creator_studio,
             ui::setup_ui,
             sfx::setup_sfx,
         ),
@@ -175,6 +179,13 @@ fn main() {
             parking::helmets,
             (jakarta::update, effects::update).chain(),
             (sleep::animate_room_props, sleep::update_sleep_cutscene).chain(),
+            (
+                creator::handle_creator_input,
+                creator::sync_hero_appearance,
+                creator::update_creator_camera,
+                creator::rebuild_creator_ui,
+            )
+                .chain(),
             anims::update_char_animations,
             (
                 weather_fx::update_weather_fx,

@@ -69,6 +69,7 @@ pub enum UiAction {
     PlayOpening,
     SkipOpening,
     StartRoulette,
+    OpenCreator(crate::creator::CreatorReturn),
     ConfirmFate,
     OpenHowTo,
     OpenSettings,
@@ -816,6 +817,7 @@ pub fn handle_game_input(
     keys: Res<ButtonInput<KeyCode>>,
     mut session: ResMut<GameSession>,
     mut sleep_seq: ResMut<crate::sleep::SleepSeq>,
+    mut cstate: ResMut<crate::creator::CreatorState>,
     mut actions: ResMut<PendingUiActions>,
     mut sfx: ResMut<SfxQueue>,
     mut player_q: Query<(&NearbyInteract, &mut CharAnimState), With<Player>>,
@@ -823,23 +825,24 @@ pub fn handle_game_input(
 ) {
     // Satu aktivasi per frame agar klik + Enter tidak melewati konfirmasi timpa.
     if let Some(act) = actions.0.drain(..).next() {
-        apply_action(act, &mut session, &mut sfx);
+        apply_action(act, &mut session, &mut cstate, &mut sfx);
         return;
     }
 
     match session.phase {
+        GamePhase::CharCreator => {}
         GamePhase::Opening => {
             if keys.just_pressed(KeyCode::Space)
                 || keys.just_pressed(KeyCode::Enter)
                 || keys.just_pressed(KeyCode::Escape)
             {
-                apply_action(UiAction::SkipOpening, &mut session, &mut sfx);
+                apply_action(UiAction::SkipOpening, &mut session, &mut cstate, &mut sfx);
             }
         }
         GamePhase::Sleeping => {}
         GamePhase::Roulette => {
             if keys.just_pressed(KeyCode::Escape) {
-                apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut sfx);
+                apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {
                 if !session.roulette_settled {
                     session.roulette_settled = true;
@@ -847,13 +850,13 @@ pub fn handle_game_input(
                     session.roulette_time = 2.5;
                     sfx.0.push(SfxKind::Promo);
                 } else {
-                    apply_action(UiAction::ConfirmFate, &mut session, &mut sfx);
+                    apply_action(UiAction::ConfirmFate, &mut session, &mut cstate, &mut sfx);
                 }
             }
         }
         GamePhase::Menu => {
             if keys.just_pressed(KeyCode::KeyV) {
-                apply_action(UiAction::NextSlot, &mut session, &mut sfx);
+                apply_action(UiAction::NextSlot, &mut session, &mut cstate, &mut sfx);
                 return;
             }
             if keys.just_pressed(KeyCode::Escape) {
@@ -861,34 +864,43 @@ pub fn handle_game_input(
                 return;
             }
             if keys.just_pressed(KeyCode::Digit1) {
-                apply_action(UiAction::SelectBg(0), &mut session, &mut sfx);
+                apply_action(UiAction::SelectBg(0), &mut session, &mut cstate, &mut sfx);
             }
             if keys.just_pressed(KeyCode::Digit2) {
-                apply_action(UiAction::SelectBg(1), &mut session, &mut sfx);
+                apply_action(UiAction::SelectBg(1), &mut session, &mut cstate, &mut sfx);
             }
             if keys.just_pressed(KeyCode::Digit3) {
-                apply_action(UiAction::SelectBg(2), &mut session, &mut sfx);
+                apply_action(UiAction::SelectBg(2), &mut session, &mut cstate, &mut sfx);
             }
             if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {
-                apply_action(UiAction::StartRun, &mut session, &mut sfx);
+                apply_action(UiAction::StartRun, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyC) && session.has_saved_run {
-                apply_action(UiAction::ContinueSave, &mut session, &mut sfx);
+                apply_action(UiAction::ContinueSave, &mut session, &mut cstate, &mut sfx);
+            } else if keys.just_pressed(KeyCode::KeyU) {
+                apply_action(
+                    UiAction::OpenCreator(crate::creator::CreatorReturn::Menu),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if keys.just_pressed(KeyCode::KeyH) || keys.just_pressed(KeyCode::F1) {
-                apply_action(UiAction::OpenHowTo, &mut session, &mut sfx);
+                apply_action(UiAction::OpenHowTo, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyO) {
-                apply_action(UiAction::OpenSettings, &mut session, &mut sfx);
+                apply_action(UiAction::OpenSettings, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyI) {
-                apply_action(UiAction::PlayOpening, &mut session, &mut sfx);
+                apply_action(UiAction::PlayOpening, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyB) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::BukuNasib),
                     &mut session,
+                    &mut cstate,
                     &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::KeyK) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Credits),
                     &mut session,
+                    &mut cstate,
                     &mut sfx,
                 );
             }
@@ -900,14 +912,14 @@ pub fn handle_game_input(
                 || keys.just_pressed(KeyCode::KeyH)
                 || keys.just_pressed(KeyCode::F1)
             {
-                apply_action(UiAction::CloseHelp, &mut session, &mut sfx);
+                apply_action(UiAction::CloseHelp, &mut session, &mut cstate, &mut sfx);
             }
         }
         GamePhase::Settings => {
             if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::KeyO) {
-                apply_action(UiAction::CloseSettings, &mut session, &mut sfx);
+                apply_action(UiAction::CloseSettings, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyM) {
-                apply_action(UiAction::ToggleMute, &mut session, &mut sfx);
+                apply_action(UiAction::ToggleMute, &mut session, &mut cstate, &mut sfx);
             }
         }
         GamePhase::Playing => {
@@ -1047,37 +1059,51 @@ pub fn handle_game_input(
                         }
                     }
                 }
+            } else if keys.just_pressed(KeyCode::KeyU)
+                && session.player_pos.distance(crate::district::HOME_INTERACT_POS) < 5.0
+            {
+                apply_action(
+                    UiAction::OpenCreator(crate::creator::CreatorReturn::Playing),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if keys.just_pressed(KeyCode::Tab) {
-                apply_action(UiAction::SetPhase(GamePhase::Phone), &mut session, &mut sfx);
+                apply_action(UiAction::SetPhase(GamePhase::Phone), &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyM) {
-                apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut sfx);
+                apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyH) || keys.just_pressed(KeyCode::F1) {
-                apply_action(UiAction::OpenHowTo, &mut session, &mut sfx);
+                apply_action(UiAction::OpenHowTo, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyB) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::BukuNasib),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Escape) {
-                apply_action(UiAction::SetPhase(GamePhase::Pause), &mut session, &mut sfx);
+                apply_action(UiAction::SetPhase(GamePhase::Pause), &mut session, &mut cstate, &mut sfx);
             }
         }
         GamePhase::Pause => {
             if keys.just_pressed(KeyCode::Escape) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Playing),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::F5) {
-                apply_action(UiAction::SaveNow, &mut session, &mut sfx);
+                apply_action(UiAction::SaveNow, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyH) || keys.just_pressed(KeyCode::F1) {
-                apply_action(UiAction::OpenHowTo, &mut session, &mut sfx);
+                apply_action(UiAction::OpenHowTo, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyO) {
-                apply_action(UiAction::OpenSettings, &mut session, &mut sfx);
+                apply_action(UiAction::OpenSettings, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyM) {
-                apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut sfx);
+                apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut cstate, &mut sfx);
+            } else if keys.just_pressed(KeyCode::KeyU) {
+                apply_action(
+                    UiAction::OpenCreator(crate::creator::CreatorReturn::Playing),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             }
         }
         GamePhase::Board => {
@@ -1085,85 +1111,78 @@ pub fn handle_game_input(
             if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::KeyE) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Playing),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             } else if let Some(idx) = pressed_1_to_4(&keys)
                 && idx < count
             {
-                apply_action(UiAction::SelectBoardFlyer(idx), &mut session, &mut sfx);
+                apply_action(UiAction::SelectBoardFlyer(idx), &mut session, &mut cstate, &mut sfx);
             } else if count > 0
                 && (keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD))
             {
                 let next = (session.board_selected + 1) % count;
-                apply_action(UiAction::SelectBoardFlyer(next), &mut session, &mut sfx);
+                apply_action(UiAction::SelectBoardFlyer(next), &mut session, &mut cstate, &mut sfx);
             } else if count > 0
                 && (keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA))
             {
                 let next = (session.board_selected + count - 1) % count;
-                apply_action(UiAction::SelectBoardFlyer(next), &mut session, &mut sfx);
+                apply_action(UiAction::SelectBoardFlyer(next), &mut session, &mut cstate, &mut sfx);
             } else if count > 0 && keys.just_pressed(KeyCode::Enter) {
-                apply_action(UiAction::ApplySelectedListing, &mut session, &mut sfx);
+                apply_action(UiAction::ApplySelectedListing, &mut session, &mut cstate, &mut sfx);
             } else if count > 0 && keys.just_pressed(KeyCode::KeyC) {
-                apply_action(UiAction::ChatRecruiter, &mut session, &mut sfx);
+                apply_action(UiAction::ChatRecruiter, &mut session, &mut cstate, &mut sfx);
             } else if count > 0 && keys.just_pressed(KeyCode::KeyI) {
-                apply_action(UiAction::CheckAddress, &mut session, &mut sfx);
+                apply_action(UiAction::CheckAddress, &mut session, &mut cstate, &mut sfx);
             } else if count > 0 && keys.just_pressed(KeyCode::KeyQ) {
-                apply_action(UiAction::ReportListing, &mut session, &mut sfx);
+                apply_action(UiAction::ReportListing, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyR) {
-                apply_action(UiAction::RefreshListings, &mut session, &mut sfx);
+                apply_action(UiAction::RefreshListings, &mut session, &mut cstate, &mut sfx);
             }
         }
         GamePhase::Phone => {
             if keys.just_pressed(KeyCode::Tab) || keys.just_pressed(KeyCode::Escape) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Playing),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit1) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Status),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit2) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Inbox),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit3) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Pinjol),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit4) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Toko),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             } else if session.phone_tab == PhoneTab::Pinjol && keys.just_pressed(KeyCode::KeyP) {
-                apply_action(UiAction::TakePinjol, &mut session, &mut sfx);
+                apply_action(UiAction::TakePinjol, &mut session, &mut cstate, &mut sfx);
             } else if session.phone_tab == PhoneTab::Pinjol && keys.just_pressed(KeyCode::KeyT) {
-                apply_action(UiAction::RepayDebt, &mut session, &mut sfx);
+                apply_action(UiAction::RepayDebt, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyL) {
-                apply_action(UiAction::OpenBoard, &mut session, &mut sfx);
+                apply_action(UiAction::OpenBoard, &mut session, &mut cstate, &mut sfx);
             }
         }
         GamePhase::Jakarta => {
             if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::KeyM) {
-                apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut sfx);
+                apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut cstate, &mut sfx);
             }
         }
         GamePhase::Map => {
             if keys.just_pressed(KeyCode::KeyJ) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Jakarta),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::KeyM)
                 || keys.just_pressed(KeyCode::Escape)
@@ -1171,14 +1190,13 @@ pub fn handle_game_input(
             {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Playing),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             }
         }
         GamePhase::Event => {
             if let Some(idx) = pressed_1_to_4(&keys) {
-                apply_action(UiAction::EventChoice(idx), &mut session, &mut sfx);
+                apply_action(UiAction::EventChoice(idx), &mut session, &mut cstate, &mut sfx);
             }
         }
         GamePhase::BukuNasib | GamePhase::Credits => {
@@ -1187,24 +1205,28 @@ pub fn handle_game_input(
                 || keys.just_pressed(KeyCode::KeyK)
                 || keys.just_pressed(KeyCode::Enter)
             {
-                apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut sfx);
+                apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut cstate, &mut sfx);
             }
         }
         GamePhase::Ending => {
             if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {
-                apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut sfx);
+                apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyB) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::BukuNasib),
-                    &mut session,
-                    &mut sfx,
+                    &mut session, &mut cstate, &mut sfx,
                 );
             }
         }
     }
 }
 
-fn apply_action(act: UiAction, session: &mut GameSession, sfx: &mut SfxQueue) {
+fn apply_action(
+    act: UiAction,
+    session: &mut GameSession,
+    cstate: &mut crate::creator::CreatorState,
+    sfx: &mut SfxQueue,
+) {
     match act {
         UiAction::NextSlot => {
             session.next_slot();
@@ -1251,9 +1273,14 @@ fn apply_action(act: UiAction, session: &mut GameSession, sfx: &mut SfxQueue) {
                 sfx.0.push(SfxKind::Click);
             } else {
                 session.confirm_overwrite = false;
-                session.begin_roulette();
+                // Buka Kustom Karakter (Studio Dukcapil) dulu sebelum memutar Roda Takdir!
+                cstate.open(crate::creator::CreatorReturn::StartRoulette, session);
                 sfx.0.push(SfxKind::Whistle);
             }
+        }
+        UiAction::OpenCreator(ret) => {
+            cstate.open(ret, session);
+            sfx.0.push(SfxKind::Click);
         }
         UiAction::ConfirmFate => {
             session.apply_fate_and_start();
@@ -1804,18 +1831,18 @@ pub fn update_hud(
             ptxt.set_if_neq(Text(match kind {
                 Interact::Board => "[E] Cari pekerjaan lain (opsional)".into(),
                 Interact::Home if session.is_parking_job() && session.can_sleep_now() => {
-                    "[E] Masuk kos & tidur (rekap hari)".into()
+                    "[E] Tidur (rekap hari)  ·  [U] Cermin Kustom".into()
                 }
                 Interact::Home if session.shift_work_fraction() >= 1. => {
-                    "[E] Masuk kos & tidur (rekap hari)".into()
+                    "[E] Tidur (rekap hari)  ·  [U] Cermin Kustom".into()
                 }
                 Interact::Home if session.shift_work_fraction() > 0. => {
-                    "[E] Masuk kos & istirahat".into()
+                    "[E] Istirahat di kos  ·  [U] Cermin Kustom".into()
                 }
                 Interact::Home if session.clock_h < 18. => {
-                    "Kos Putra · Layani minimal 1 dulu sebelum tidur".into()
+                    "Kos Putra  ·  [U] Cermin Kustom Karakter".into()
                 }
-                Interact::Home => "[E] Masuk kos & tidur".into(),
+                Interact::Home => "[E] Masuk kos & tidur  ·  [U] Cermin Kustom".into(),
                 Interact::EnterAngkot => "[F] Naik angkot".into(),
                 Interact::EnterAmbulans => "[F] Naik ambulans".into(),
                 _ => format!("[E] {lbl}"),
@@ -2068,6 +2095,7 @@ pub fn rebuild_modal_ui(
         *bg = match session.phase {
             GamePhase::Playing
             | GamePhase::Sleeping
+            | GamePhase::CharCreator
             | GamePhase::Jakarta
             | GamePhase::Opening
             | GamePhase::Menu => {
@@ -2085,7 +2113,7 @@ pub fn rebuild_modal_ui(
     commands
         .entity(host)
         .with_children(|root| match session.phase {
-            GamePhase::Playing | GamePhase::Sleeping => {}
+            GamePhase::Playing | GamePhase::Sleeping | GamePhase::CharCreator => {}
             GamePhase::Opening => build_opening_overlay(root, &session, &fonts),
             GamePhase::Roulette => build_roulette_card(root, &session, &fonts),
             GamePhase::Settings => build_settings_card(root, &session, &fonts),
@@ -2301,6 +2329,12 @@ fn build_pause_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                 UiAction::OpenHowTo,
             ),
             ("Pengaturan [O]", C_BG_SOFT, C_TEXT, UiAction::OpenSettings),
+            (
+                "Kustom Karakter [U]",
+                Color::srgba(0.24, 0.34, 0.48, 0.96),
+                C_GOLD,
+                UiAction::OpenCreator(crate::creator::CreatorReturn::Playing),
+            ),
             (
                 "Kembali ke Menu Utama",
                 Color::srgba(0.66, 0.22, 0.20, 0.92),
@@ -3022,6 +3056,16 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                 spawn_menu_btn(
                     mid,
                     fonts,
+                    "Kustom Karakter  [U]",
+                    Color::srgba(0.20, 0.30, 0.44, 0.94),
+                    C_GOLD,
+                    Color::srgba(0.98, 0.80, 0.22, 0.45),
+                    UiAction::OpenCreator(crate::creator::CreatorReturn::Menu),
+                    12.5,
+                );
+                spawn_menu_btn(
+                    mid,
+                    fonts,
                     "Cara Bermain  [H]",
                     Color::srgba(0.16, 0.30, 0.25, 0.92),
                     C_TEXT,
@@ -3172,7 +3216,7 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                 } else if session.settings.muted {
                     "Audio dibisukan · Buka Pengaturan [O] untuk menyalakan."
                 } else {
-                    "Musik latar aktif · v0.22 Kota Gemah Ripah"
+                    "Musik latar aktif · v0.28 Kota Gemah Ripah"
                 };
                 bot.spawn((Text::new(note), tf(&fonts.body, 10.5), TextColor(C_GOLD)));
             });
