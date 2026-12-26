@@ -11,6 +11,9 @@ use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 pub const LANE: f32 = 2.25;
+pub const CAR_SEAT: Vec3 = Vec3::new(0.41, 0.18, -0.22);
+pub const VAN_SEAT: Vec3 = Vec3::new(0.43, 0.31, -1.06);
+pub const BIKE_SEAT: Vec3 = Vec3::new(0.0, 0.388, 0.195);
 const R: f32 = 4.65;
 const STOP: f32 = 11.4;
 const TURN: f32 = R * FRAC_PI_2;
@@ -309,7 +312,7 @@ fn drive(
 fn footpath(bay: Vec2, car: bool, entering: bool) -> [Vec2; 6] {
     let side = bay
         + if car {
-            Vec2::new(-1.64, 0.04)
+            Vec2::new(-1.62, 0.28)
         } else {
             Vec2::new(-0.99, -0.18)
         };
@@ -433,32 +436,53 @@ fn visit(
         contacts.remove(id);
     }
     let t = trip.progress;
-    let walk = ease((t - 0.22) / 0.55);
-    let rise = ease((t - 0.35) / 0.30);
-    let seat = if car {
-        Vec3::new(0.42, 0.035, -0.23)
+    let ground_y = ground_height(side.x, side.y);
+    let side_world = Vec3::new(side.x, ground_y, side.y);
+    if car {
+        let seated = vehicle.transform_point(CAR_SEAT);
+        // Step straight out through the doorway aft of the open door edge, never across the panel.
+        let sill = vehicle.transform_point(Vec3::new(1.14, 0.0, 0.10));
+        let sill_world = Vec3::new(sill.x, ground_y + 0.12, sill.z);
+        let out_to_sill = ease((t - 0.18) / 0.34);
+        let step_down = ease((t - 0.50) / 0.44);
+        driver.translation = if t < 0.50 {
+            let mut p = seated.lerp(sill_world, out_to_sill);
+            p.y = seated.y + (ground_y - seated.y) * ease((t - 0.28) / 0.26);
+            p
+        } else {
+            let mut p = sill_world.lerp(side_world, step_down);
+            p.y = ground_y;
+            p
+        };
+        let turn = if dismount {
+            FRAC_PI_2 * ease((t - 0.16) / 0.32) + 0.45 * (PI * step_down).sin()
+        } else {
+            PI * ease((t - 0.12) / 0.85)
+        };
+        driver.rotation = vehicle.rotation * Quat::from_rotation_y(-turn);
+        anim.set_locomotion(if t > 0.30 {
+            AnimClip::Idle
+        } else {
+            AnimClip::Drive
+        });
     } else {
-        Vec3::new(0., 0.324, 0.205)
-    };
-    let seated = vehicle.transform_point(seat);
-    driver.translation = seated.lerp(
-        Vec3::new(side.x, ground_height(side.x, side.y), side.y),
-        walk,
-    );
-    driver.translation.y = seated.y + (ground_height(side.x, side.y) - seated.y) * rise;
-    let turn = if dismount {
-        1.28 * (PI * walk).sin()
-    } else {
-        PI * ease((t - 0.15) / 0.85)
-    };
-    driver.rotation = vehicle.rotation * Quat::from_rotation_y(-turn);
-    anim.set_locomotion(if t > 0.50 {
-        AnimClip::Idle
-    } else if car {
-        AnimClip::Drive
-    } else {
-        AnimClip::Ride
-    });
+        let walk = ease((t - 0.22) / 0.55);
+        let rise = ease((t - 0.35) / 0.30);
+        let seated = vehicle.transform_point(BIKE_SEAT);
+        driver.translation = seated.lerp(side_world, walk);
+        driver.translation.y = seated.y + (ground_y - seated.y) * rise;
+        let turn = if dismount {
+            1.28 * (PI * walk).sin()
+        } else {
+            PI * ease((t - 0.15) / 0.85)
+        };
+        driver.rotation = vehicle.rotation * Quat::from_rotation_y(-turn);
+        anim.set_locomotion(if t > 0.42 {
+            AnimClip::Idle
+        } else {
+            AnimClip::Ride
+        });
+    }
     anim.pace = 1.;
 }
 
@@ -587,7 +611,7 @@ pub fn animate_doors(
             }
             Door::Vehicle(id) => {
                 if let Ok(m) = motors.get(*id) {
-                    tf.rotation = Quat::from_rotation_y(1.02 * m.trip.door());
+                    tf.rotation = Quat::from_rotation_y(1.22 * m.trip.door());
                 }
             }
         }
@@ -600,9 +624,11 @@ pub fn helmets(
     for (parent, mut tf) in &mut helmets {
         if let Ok(m) = motors.get(parent.parent()) {
             let t = ease(m.trip.progress / 0.45);
-            tf.translation = Vec3::new(0., 1.426, 0.015).lerp(Vec3::new(-0.245, 1.039, -0.32), t)
-                + Vec3::Y * (PI * t).sin() * 0.24;
-            tf.rotation = Quat::from_rotation_z(t * 0.55);
+            // Realistic helmet proportion (~0.28 m tall) resting cleanly on the motorbike saddle when parked.
+            tf.scale = Vec3::splat(0.78);
+            tf.translation = Vec3::new(0., 1.495, 0.052).lerp(Vec3::new(0.0, 0.785, 0.28), t)
+                + Vec3::Y * (PI * t).sin() * 0.20;
+            tf.rotation = Quat::from_rotation_z(t * 0.12);
         }
     }
 }

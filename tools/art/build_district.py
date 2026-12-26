@@ -22,11 +22,27 @@ parts = defaultdict(list)
 black, tyre, steel, silver = "192025", "111419", "566171", "bdcbd0"
 glass, lamp, brake, amber = "243c4b", "fff2c6", "bf2026", "ff981e"
 white, dark, tan, wood = "f8f4e7", "313236", "ae7247", "724433"
+car_glass = "car_glass"
+interior, upholstery, upholstery_trim = "232830", "383e48", "505866"
 group = "body"
 
 
 def material(color):
     if color not in palette:
+        if color == car_glass:
+            m = bpy.data.materials.new("car_glass")
+            m.diffuse_color = (0.24, 0.42, 0.56, 0.30)
+            m.metallic = 0.16
+            m.roughness = 0.06
+            m.blend_method = 'BLEND'
+            m.use_nodes = True
+            shader = m.node_tree.nodes.get("Principled BSDF")
+            shader.inputs["Base Color"].default_value = (0.24, 0.42, 0.56, 1.0)
+            shader.inputs["Metallic"].default_value = 0.16
+            shader.inputs["Roughness"].default_value = 0.06
+            shader.inputs["Alpha"].default_value = 0.30
+            palette[color] = m
+            return m
         m = bpy.data.materials.new(color)
         m.diffuse_color = [((int(color[i:i+2], 16)/255)**2.2) for i in (0, 2, 4)] + [1]
         m.metallic = .78 if color in (silver, steel) else .04
@@ -189,20 +205,22 @@ def bike(kind,paint):
                 for i in range(7):
                     f=.32+i*.065
                     oval((x,y+(.50*-1-y)*f,r+(.676-r)*f),(.036,.036,.012),black)
-    # Frame, saddle, grips and rear-view mirrors
-    tube((0,-.66,.64),(0,.20,.31),.061,black)
-    tube((0,.20,.31),(0,.398,.93),.059,steel)
-    hull([(-wb-.14,.72,.032,.018),(-wb,.75,.148,.058),(-.39,.74,.158,.064),
-          (-.18,.70,.134,.054),(-.08,.70,.083,.034)],"603a2d" if electric else "202024")
+    # Frame, saddle (authentic ~0.785m seat height), grips and rear-view mirrors
+    tube((0,-.66,.685),(0,.20,.30),.061,black)
+    tube((0,.20,.30),(0,.398,.985),.059,steel)
+    hull([(-wb-.14,.765,.032,.018),(-wb,.795,.148,.058),(-.39,.785,.158,.064),
+          (-.18,.745,.134,.054),(-.08,.745,.083,.034)],"603a2d" if electric else "202024")
     for side in (-1,1):
-        tube((0,.39,.95),(side*.29,.33,1.06),.017,chrome)
-        tube((side*.246,.34,1.054),(side*.377,.309,1.053),.024,black)
-        tube((side*.236,.34,1.056),(side*.332,.39,1.245),.008,chrome)
-        oval((side*.341,.385,1.245),(.069,.022,.042),black)
-        oval((side*.341,.375,1.245),(.06,.018,.033),silver)
-        tube((0,.018,.279),(side*.245,.018,.279),.024,black)
-        oval((side*.132,.495,.895),(.03,.042,.024),amber)
-        oval((side*.122,-wb-.135,.61),(.029,.044,.026),amber)
+        tube((0,.39,1.005),(side*.29,.33,1.115),.017,chrome)
+        tube((side*.246,.34,1.109),(side*.377,.309,1.108),.024,black)
+        tube((side*.236,.34,1.111),(side*.332,.39,1.300),.008,chrome)
+        oval((side*.341,.385,1.300),(.069,.022,.042),black)
+        oval((side*.341,.375,1.300),(.06,.018,.033),silver)
+        # Widened footrest bar aligned under Ride clip boots (z=0.26, y=-0.04, |x|=0.273)
+        tube((0,-.04,.255),(side*.305,-.04,.255),.022,black)
+        box((side*.255,-.04,.258),(.11,.13,.022),dark,.006)
+        oval((side*.118,.485,.940),(.026,.036,.020),amber)
+        oval((side*.116,-wb-.130,.645),(.025,.038,.022),amber)
     if cruiser:
         hull([(-.85,.64,.09,.02),(-.62,.65,.168,.063),(-.18,.61,.115,.05)],paint)
         hull([(-.137,.705,.055,.062),(.06,.756,.171,.131),(.245,.789,.178,.155),(.366,.778,.051,.061)],paint)
@@ -226,8 +244,9 @@ def bike(kind,paint):
             tube((-.17,-.083,.355),(.17,-.083,.355),.115,steel,32)
             box((0,-.48,.439),(.196,.39,.088),black)
         else:
-            box((.0,.053,.268),(.335,.528,.105),paint,.046)
-            box((.0,.047,.316),(.286,.469,.026),black)
+            # Lower scooter floorboard so Ride boots rest cleanly on top without clipping
+            box((.0,.053,.215),(.365,.538,.090),paint,.036)
+            box((.0,.047,.255),(.316,.489,.022),black)
             hull([(.14,.359,.135,.084),(.225,.498,.186,.225),(.364,.658,.213,.235),(.49,.8,.139,.086)],paint)
             box((-.085,-.446,.307),(.144,.47,.195),black,.064)
             if electric:
@@ -270,70 +289,145 @@ for model,col in [('klasik','672538'),('cruiser','272531'),('bebek','2260aa'),
     bike(model,col)
 
 
+def steering_wheel(cx, cy, cz, r, tilt=-0.42):
+    # Right-hand-drive steering wheel angled back toward the driver's hands.
+    m = Euler((tilt, 0, 0)).to_matrix()
+    center = Vector((cx, cy, cz))
+    pts_n = 16
+    ring = [center + m @ Vector((r * cos(i * tau / pts_n), 0, r * sin(i * tau / pts_n)))
+            for i in range(pts_n)]
+    for i in range(pts_n):
+        tube(ring[i], ring[(i + 1) % pts_n], 0.017, black, 8)
+    tube(center, center + m @ Vector((0, 0.24, -0.05)), 0.028, dark, 10)
+    oval(center, (0.055, 0.032, 0.055), upholstery_trim)
+    for a in (0, pi, -pi / 2):
+        tube(center, center + m @ Vector((r * cos(a), 0, r * sin(a))), 0.013, steel, 8)
+
+
 def van(medical):
     paint = "f6f4ed" if medical else "1389ab"
     trim = "cd3e36" if medical else "ffc93f"
-    top = 2.25 if medical else 1.96
-    for x in [-.78,.78]:
-        for y in [-1.32,1.32]:
-            wheel(y,.316,.112,8,True,x)
-    # Recess the sill between the axles, leave wheel arches clear
-    box((0,0,.44),(1.32,3.91,.29),black,.091)
-    box((0,0,.88),(1.79,4.27,.526),paint,.104)
-    for y,l in [(0,1.965),(-1.891,.454),(1.891,.454)]:
-        box((0,y,.502),(1.78,l,.301),paint,.057)
-    box((0,-.23,(1.02+top)/2),(1.746,3.715,top-1.02),paint,.118)
-    box((0,-.22,top-.04),(1.74,3.69,.137),white if not medical else paint,.064)
-    # Sloping windscreen, gasket and bonnet
-    hull([(1.21,1.435,.83,.386),(1.53,1.443,.857,.389),
-          (1.98,1.102,.852,.112),(2.094,1.041,.771,.046)],black,24,.18)
-    angle=.607
-    box((0,1.808,1.484),(1.577,.054,.79),glass,.023,(angle,0,0))
-    box((0,1.92,1.099),(1.72,.465,.126),paint,.049)
-    for x in (-.43,.23):
-        tube((x,2.018,1.242),(x+.29,1.923,1.362),.012,black)
-    for side in [-1,1]:
-        for y in (-1.32,1.32):
-            arc(side*.866,y,.316,.346,.026,black,.04,3.10,24)
-        for y,w in [(-1.392,1.077),(-.187,1.163),(1.018,1.035)]:
-            if not medical or y>0:
-                box((side*.871,y,1.47),(.041,w,.719),black)
-                box((side*.894,y,1.47),(.017,w-.084,.635),glass)
-                box((side*.907,y,1.47),(.011,.039,.652),black)
-            box((side*.902,y+w*.5+.027,.866),(.012,.018,.435),steel)
-            box((side*.907,y-.29,1.019),(.029,.173,.044),black)
-        box((side*.896,0,.816),(.021,4.117,.162),trim)
-        box((side*.898,0,.696),(.02,4.105,.035),white)
-        if medical:
-            box((side*.881,-.52,1.492),(.044,.621,.166),trim)
-            box((side*.881,-.52,1.492),(.042,.17,.629),trim)
-        else:
-            # Angkot side sliding door tracks and passenger step
-            box((side*.909,-.155,.343),(.162,1.06,.064),black)
-            box((side*.906,-.78,1.045),(.022,1.26,.028),steel)
-        tube((side*.81,1.429,1.31),(side*1.015,1.514,1.444),.025,black)
-        box((side*1.02,1.521,1.50),(.166,.137,.245),black,.051)
-        box((side*1.02,1.456,1.5),(.133,.024,.194),silver)
-        box((side*.658,2.125,.884),(.371,.056,.168),lamp)
-        box((side*.808,2.147,.89),(.059,.039,.147),amber)
-        box((side*.752,-2.122,.805),(.146,.064,.348),brake)
-        box((side*.752,-2.159,.868),(.135,.018,.072),amber)
-    box((0,-2.099,1.478),(1.49,.063,.748),black,.031)
-    box((0,-2.133,1.478),(1.412,.024,.665),glass)
-    for y in (-2.13,2.13):
-        box((0,y,.484),(1.823,.186,.193),black,.067)
-        box((0,y*1.049,.492),(.436,.021,.121),trim if not medical else white)
-    box((0,2.138,.864),(.931,.052,.327),black)
-    for i in range(4):
-        box((0,2.172,.76+i*.069),(.865,.024,.018),silver)
+    top = 2.25 if medical else 1.98
+    def pane(corners):
+        shape(corners, [(0, 1, 2, 3)], car_glass)
+    for x in [-.78, .78]:
+        for y in [-1.32, 1.32]:
+            wheel(y, .316, .112, 8, True, x)
+    # Hollow cab-over van: floor pan (top z=0.35), lower side walls, nose, roof, pillars
+    box((0, -0.02, 0.315), (1.66, 4.16, 0.07), black, 0.018)
+    # Dark interior carpet slab
+    box((0, -0.02, 0.355), (1.56, 4.02, 0.015), interior, 0.005)
+    # Front nose / lower cowl below windscreen (flush with bumper and side waist walls)
+    box((0, 1.88, 0.695), (1.76, 0.52, 0.69), paint, 0.065)
+    box((0, 1.90, 1.065), (1.74, 0.48, 0.09), paint, 0.038)
+    # Rear lower door / tailgate wall (below rear window)
+    box((0, -2.06, 0.695), (1.74, 0.14, 0.69), paint, 0.05)
+    # Roof shell
+    box((0, -0.26, top - 0.045), (1.72, 3.68, 0.11), white if not medical else paint, 0.055)
+    # Front windscreen bezel + translucent single-pane glass
+    pane([(-0.80, 1.91, 1.08), (0.80, 1.91, 1.08), (0.76, 1.48, top - 0.09), (-0.76, 1.48, top - 0.09)])
+    tube((-0.82, 1.91, 1.08), (0.82, 1.91, 1.08), 0.024, black, 10)
+    tube((-0.78, 1.48, top - 0.09), (0.78, 1.48, top - 0.09), 0.024, black, 10)
+    for x in (-.43, .23):
+        tube((x, 1.90, 1.11), (x + .27, 1.79, 1.29), 0.011, black)
+    # Dashboard + RHD steering wheel (driver sits at glTF (0.43, 0.31, -1.06) -> Bl (0.43, 1.06, 0.31))
+    box((0, 1.66, 0.90), (1.56, 0.36, 0.34), interior, 0.04)
+    box((0.43, 1.62, 1.10), (0.36, 0.24, 0.11), upholstery_trim, 0.025)
+    steering_wheel(0.43, 1.35, 1.26, 0.185, -0.52)
+    # Front driver & co-driver seats (cushion top z=0.75)
+    for sx in (-0.43, 0.43):
+        box((sx, 1.04, 0.52), (0.44, 0.42, 0.34), dark, 0.02)
+        box((sx, 1.04, 0.70), (0.48, 0.48, 0.11), upholstery, 0.035)
+        box((sx, 0.80, 1.02), (0.46, 0.11, 0.56), upholstery, 0.035, (0.14, 0, 0))
+        box((sx, 0.75, 1.38), (0.24, 0.09, 0.16), upholstery_trim, 0.03)
     if medical:
-        box((0,1.02,top+.072),(1.25,.323,.084),black)
-        for s,col in [(-1,brake),(1,"285fee")]:
-            box((s*.304,1.02,top+.156),(.596,.28,.117),col,.049)
+        # Bulkhead with clear interior window + medical stretcher + left attendant bench
+        box((0, 0.42, 0.72), (1.60, 0.06, 0.74), white, 0.015)
+        for sx in (-0.70, 0.70):
+            box((sx, 0.42, 1.56), (0.20, 0.06, 1.02), white, 0.015)
+        box((0, 0.42, top - 0.18), (1.60, 0.06, 0.24), white, 0.015)
+        pane([(-0.60, 0.42, 1.10), (0.60, 0.42, 1.10), (0.60, 0.42, 1.88), (-0.60, 0.42, 1.88)])
+        # Rear stretcher frame + white mattress + teal blanket + pillow
+        for sx in (-0.06, 0.46):
+            for sy in (-1.45, -0.15):
+                tube((sx, sy, 0.36), (sx, sy, 0.72), 0.022, silver, 8)
+            tube((sx, -1.55, 0.72), (sx, -0.05, 0.72), 0.024, silver, 8)
+        box((0.20, -0.80, 0.80), (0.62, 1.72, 0.12), white, 0.035)
+        box((0.20, -1.04, 0.87), (0.60, 1.08, 0.04), "2a8580", 0.015)
+        box((0.20, -0.14, 0.88), (0.42, 0.28, 0.08), "dce8eb", 0.025)
+        # Attendant bench along left wall
+        box((-0.62, -0.86, 0.56), (0.36, 1.76, 0.38), "2c4558", 0.03)
+        box((-0.76, -0.86, 0.94), (0.09, 1.76, 0.44), "2c4558", 0.025)
     else:
-        box((0,1.219,top+.118),(.80,.30,.211),white,.071)
-        box((0,1.374,top+.12),(.68,.02,.119),trim)
-    tube((.61,-1.71,.25),(.61,-2.18,.235),.036,steel,18)
+        # Authentic Indonesian angkot: opposing side-facing vinyl benches + overhead grab rails
+        for s in (-1, 1):
+            box((s * 0.62, -0.80, 0.56), (0.38, 2.02, 0.34), upholstery, 0.035)
+            box((s * 0.62, -0.80, 0.74), (0.40, 2.02, 0.07), "4e2f34", 0.025)
+            box((s * 0.77, -0.80, 0.98), (0.08, 2.02, 0.42), "4e2f34", 0.025)
+            tube((s * 0.52, -1.72, top - 0.22), (s * 0.52, 0.34, top - 0.22), 0.016, silver, 8)
+    for side in [-1, 1]:
+        # Thin lower body waist wall (leaves interior wide open!)
+        box((side * 0.845, -0.18, 0.695), (0.075, 3.84, 0.69), paint, 0.025)
+        # Inner trim band
+        box((side * 0.802, -0.18, 0.72), (0.02, 3.80, 0.62), interior, 0.008)
+        for y in (-1.32, 1.32):
+            arc(side * .866, y, .316, .346, .026, black, .04, 3.10, 24)
+        # Pillars connecting beltline (1.04) to roof (top - 0.09)
+        tube((side * 0.83, 1.92, 1.04), (side * 0.78, 1.48, top - 0.09), 0.044, paint, 10)
+        for py in (0.42, -0.78, -2.02):
+            tube((side * 0.83, py, 1.04), (side * 0.82, py, top - 0.09), 0.045, paint, 10)
+        # Front cab window (translucent car_glass on BOTH angkot & ambulans!)
+        pane([(side * 0.835, 0.46, 1.06), (side * 0.835, 1.88, 1.06),
+              (side * 0.79, 1.47, top - 0.11), (side * 0.825, 0.46, top - 0.11)])
+        # Top/bottom slim rubber window trim on front cab
+        tube((side * 0.84, 0.45, 1.055), (side * 0.84, 1.88, 1.055), 0.018, black, 8)
+        # Rear side body: solid medical panel with red cross on ambulans, translucent windows on angkot
+        if medical:
+            box((side * 0.84, -0.80, (1.04 + top - 0.07) * 0.5), (0.07, 2.50, top - 1.11), paint, 0.02)
+            box((side * 0.881, -0.52, 1.492), (.034, .621, .166), trim)
+            box((side * 0.881, -0.52, 1.492), (.032, .17, .629), trim)
+        else:
+            for ya, yb in [(-0.74, 0.38), (-1.98, -0.82)]:
+                pane([(side * 0.835, ya, 1.06), (side * 0.835, yb, 1.06),
+                      (side * 0.825, yb, top - 0.11), (side * 0.825, ya, top - 0.11)])
+                tube((side * 0.84, ya, 1.055), (side * 0.84, yb, 1.055), 0.018, black, 8)
+            # Angkot side sliding door track and passenger step
+            box((side * .909, -.155, .343), (.162, 1.06, .064), black)
+            box((side * .906, -.78, 1.045), (.022, 1.26, .028), steel)
+        # Door handles & livery stripes
+        box((side * .888, 0.72, 0.94), (.029, .173, .044), black)
+        box((side * .888, -0.45, 0.94), (.029, .173, .044), black)
+        box((side * .886, 0, .816), (.021, 4.117, .162), trim)
+        box((side * .888, 0, .696), (.02, 4.105, .035), white)
+        # Side mirrors anchored cleanly to lower A-pillar corner (never blocking cab glass!)
+        tube((side * 0.84, 1.72, 1.08), (side * 1.01, 1.76, 1.20), 0.020, black)
+        box((side * 1.02, 1.77, 1.26), (0.13, 0.11, 0.22), black, 0.04)
+        box((side * 1.02, 1.71, 1.26), (0.10, 0.02, 0.18), silver)
+        # Headlights & taillights (coords synced with effects.rs!)
+        box((side * .658, 2.125, .884), (.371, .056, .168), lamp)
+        box((side * .808, 2.147, .89), (.059, .039, .147), amber)
+        box((side * .752, -2.122, .805), (.146, .064, .348), brake)
+        box((side * .752, -2.159, .868), (.135, .018, .072), amber)
+    # Rear upper panel: solid shell for ambulance red-cross decal, translucent glass for angkot
+    if medical:
+        box((0, -2.06, (1.04 + top - 0.07) * 0.5), (1.72, 0.08, top - 1.11), paint, 0.025)
+    else:
+        pane([(-0.76, -2.04, 1.06), (0.76, -2.04, 1.06), (0.76, -2.04, top - 0.11), (-0.76, -2.04, top - 0.11)])
+        tube((-0.78, -2.05, 1.055), (0.78, -2.05, 1.055), 0.024, black, 8)
+    for y in (-2.13, 2.13):
+        box((0, y, .484), (1.823, .186, .193), black, .067)
+        box((0, y * 1.049, .492), (.436, .021, .121), trim if not medical else white)
+    box((0, 2.138, .864), (.931, .052, .327), black)
+    for i in range(4):
+        box((0, 2.172, .76 + i * .069), (.865, .024, .018), silver)
+    if medical:
+        box((0, 1.02, top + .072), (1.25, .323, .084), black)
+        for s, col in [(-1, brake), (1, "285fee")]:
+            box((s * .304, 1.02, top + .156), (.596, .28, .117), col, .049)
+    else:
+        box((0, 1.219, top + .118), (.80, .30, .211), white, .071)
+        box((0, 1.374, top + .12), (.68, .02, .119), trim)
+    tube((.61, -1.71, .25), (.61, -2.18, .235), .036, steel, 18)
     bake("ambulans" if medical else "angkot")
 
 
@@ -539,88 +633,128 @@ bake("helm")
 
 def family_car(name, paint, taller):
     global group
-    # Compact MPV, 2.64 m wheelbase. Coordinates of the lenses, pipe and
-    # hubs match the vehicle rig in effects.rs and motion.rs.
-    for x in (-.78,.78):
-        for y in (-1.32,1.32):
-            wheel(y,.316,.102,7,True,x)
-    box((0,0,.466),(1.39,3.98,.328),black,.111)
-    for y,length in [(0,1.963),(-1.89,.451),(1.89,.451)]:
-        box((0,y,.516),(1.75,length,.348),paint,.075)
-    hull([(-2.129,.79,.679,.112),(-2.074,.84,.841,.23),
-          (-1.921,.855,.888,.254),(-1.31,.85,.893,.244),
-          (.29,.84,.891,.225),(1.19,.826,.887,.208),
-          (1.71,.819,.88,.176),(2.031,.802,.827,.156),
-          (2.123,.798,.691,.126)],paint,36,.29)
-    # The roof slopes into the windscreen. The sill line rises toward the tailgate.
-    roof_z=1.727 if taller else 1.602
-    rear=-1.702 if taller else -1.52
-    front=.77 if taller else .61
-    def panel(corners,col):
-        shape(corners,[(0,1,2,3)],col)
-    for s in [-1,1]:
-        for y in (-1.32,1.32):
-            arc(s*.865,y,.316,.35,.023,black,0,pi,28,1.13)
-            arc(s*.86,y,.316,.369,.015,paint,0,pi,28)
-        tube((s*.874,-.972,.366),(s*.874,.972,.366),.031,black)
-        tube((s*.886,-1.967,.964),(s*.886,1.525,.914),.009,silver)
-        tube((s*.88,-1.947,1.052),(s*.88,1.392,1.013),.024,black)
-        for y in (-1.19,-.24):
-            if s==1 and y==-.24:
-                group="DriverDoor"
-                box((.877,.28,.713),(.044,1.30,.65),paint,.021)
-                box((.852,.28,.76),(.021,1.29,.556),black,.01)
-            box((s*.895,y,.911),(.031,.17,.036),silver,.015)
-        group="body"
-        for y in (-.382,.891):
-            tube((s*.882,y,.405),(s*.897,y,1.021),.006,steel,8)
-        # Glazing set back behind pillars
-        bottom=[-1.992,-1.29,-.351,1.45]
-        top=[rear,-1.193,-.32,front]
-        for k in range(3):
-            if k==2 and s==1:
-                group="DriverDoor"
-                tube((.86,-.35,1.03),(.724,-.32,roof_z-.05),.021,black)
-                tube((.86,-.35,1.03),(.86,1.,1.03),.022,black)
-            panel([(s*.863,bottom[k],1.03),(s*.863,bottom[k+1],1.03),
-                   (s*.724,top[k+1],roof_z-.056),(s*.724,top[k],roof_z-.056)],glass)
-        group="body"
-        for k,(a,b) in enumerate(zip(bottom,top)):
-            tube((s*.863,a,1.03),(s*.724,b,roof_z-.046),
-                 [.076,.033,.043,.046][k],paint if k in (0,3) else black,14)
-        tube((s*.726,rear,roof_z-.049),(s*.726,front,roof_z-.049),.044,paint)
-        tube((s*.84,1.047,1.101),(s*.953,1.066,1.154),.025,black)
-        oval((s*.97,1.075,1.163),(.111,.079,.062),paint)
-        oval((s*.97,1.027,1.163),(.091,.038,.047),steel)
+    # Compact MPV, 2.64 m wheelbase, hollow cabin + full RHD interior + translucent glass.
+    # Coordinates of lenses, pipe and hubs match effects.rs and motion.rs.
+    roof_z = 1.76 if taller else 1.74
+    rear = -1.72 if taller else -1.58
+    front = 0.76 if taller else 0.66
+    def panel(corners, col):
+        shape(corners, [(0, 1, 2, 3)], col)
+    for x in (-.78, .78):
+        for y in (-1.32, 1.32):
+            wheel(y, .316, .102, 7, True, x)
+    # Recessed floor pan (bottom z=0.18, carpet top z=0.23 -> feet rest on 0.232!)
+    box((0, -0.05, 0.205), (1.56, 3.84, 0.05), black, 0.015)
+    box((0, -0.08, 0.232), (1.46, 3.20, 0.014), interior, 0.005)
+    # Solid front engine bay / firewall + cowl + sculpted bonnet (flush with door width!)
+    box((0, 1.52, 0.60), (1.72, 1.18, 0.68), paint, 0.075)
+    box((0, 1.00, 0.96), (1.70, 0.18, 0.12), paint, 0.03)
+    hull([(0.92, 0.99, 0.845, 0.055), (1.35, 0.98, 0.845, 0.055),
+          (1.88, 0.93, 0.825, 0.050), (2.10, 0.86, 0.72, 0.042)], paint, 28, 0.30)
+    # Solid rear lower cargo body / tailgate below rear glass (flush with quarter walls!)
+    box((0, -1.66, 0.63), (1.74, 0.90, 0.74), paint, 0.075)
+    box((0, -1.64, 0.62), (1.56, 0.64, 0.56), interior, 0.02)
+    # Interior dashboard + instrument cluster hood + center console + RHD steering wheel
+    box((0, 0.86, 0.85), (1.56, 0.42, 0.28), interior, 0.04)
+    box((0.41, 0.83, 1.01), (0.36, 0.24, 0.11), upholstery_trim, 0.028)
+    box((0, 0.30, 0.40), (0.24, 0.94, 0.32), interior, 0.03)
+    tube((0, 0.36, 0.56), (0, 0.30, 0.74), 0.014, steel, 8)
+    oval((0, 0.30, 0.75), (0.028, 0.028, 0.036), silver)
+    steering_wheel(0.41, 0.56, 1.12, 0.175, -0.45)
+    # Two front bucket seats (cushion top z=0.615, matching driver butt z=0.636)
+    for sx in (-0.41, 0.41):
+        box((sx, 0.18, 0.38), (0.42, 0.40, 0.26), dark, 0.02)
+        box((sx, 0.20, 0.55), (0.48, 0.48, 0.13), upholstery, 0.04)
+        box((sx, -0.04, 0.86), (0.46, 0.12, 0.58), upholstery, 0.04, (0.20, 0, 0))
+        box((sx, -0.11, 1.24), (0.24, 0.10, 0.17), upholstery_trim, 0.035)
+    # Rear bench seat
+    box((0, -0.78, 0.42), (1.38, 0.44, 0.24), dark, 0.02)
+    box((0, -0.78, 0.56), (1.42, 0.46, 0.13), upholstery, 0.04)
+    box((0, -1.03, 0.88), (1.42, 0.12, 0.56), upholstery, 0.04, (0.18, 0, 0))
+    for sx in (-0.42, 0.42):
+        box((sx, -1.09, 1.24), (0.24, 0.09, 0.16), upholstery_trim, 0.03)
+    # Side sills, door walls (thin!), pillars, glazing, trim, mirrors & flush lights
+    bottom = [-1.992, -1.29, -0.351, 1.45]
+    top_y = [rear, -1.193, -0.32, front]
+    for s in [-1, 1]:
+        for y in (-1.32, 1.32):
+            arc(s * .865, y, .316, .35, .023, black, 0, pi, 28, 1.13)
+            arc(s * .86, y, .316, .369, .015, paint, 0, pi, 28)
+        # Side skirt rocker sill
+        box((s * 0.83, 0.0, 0.265), (0.12, 2.02, 0.11), black, 0.025)
+        # Thin rear quarter + rear door wall (z=0.31..0.99)
+        box((s * 0.84, -0.80, 0.65), (0.072, 0.94, 0.68), paint, 0.022)
+        box((s * 0.798, -0.80, 0.66), (0.018, 0.90, 0.60), interior, 0.008)
+        # Left front door stays on body; right front door moves to DriverDoor node!
+        if s == 1:
+            group = "DriverDoor"
+            box((0.842, 0.315, 0.65), (0.068, 1.33, 0.68), paint, 0.022)
+            box((0.802, 0.315, 0.66), (0.022, 1.28, 0.60), interior, 0.008)
+            box((0.778, 0.28, 0.72), (0.045, 0.56, 0.07), upholstery_trim, 0.018)
+            box((0.885, -0.20, 0.88), (0.031, 0.17, 0.036), silver, 0.015)
+            # Door window frame + translucent pane (hinge at y=0.98 so nothing clips into bonnet!)
+            tube((0.85, -0.35, 0.99), (0.73, -0.32, roof_z - 0.056), 0.022, black, 10)
+            tube((0.85, 0.98, 0.99), (0.73, front, roof_z - 0.056), 0.022, black, 10)
+            tube((0.85, -0.35, 0.99), (0.85, 0.98, 0.99), 0.022, black, 10)
+            tube((0.73, -0.32, roof_z - 0.056), (0.73, front, roof_z - 0.056), 0.020, black, 10)
+            panel([(0.845, -0.34, 1.00), (0.845, 0.98, 1.00),
+                   (0.73, front, roof_z - 0.056), (0.73, -0.32, roof_z - 0.056)], car_glass)
+            group = "body"
+            # Small fixed front mirror triangle ahead of door hinge
+            shape([(0.845, 0.98, 1.00), (0.845, 1.43, 1.00), (0.73, front, roof_z - 0.056)],
+                  [(0, 1, 2)], car_glass)
+        else:
+            box((-0.842, 0.315, 0.65), (0.068, 1.33, 0.68), paint, 0.022)
+            box((-0.802, 0.315, 0.66), (0.022, 1.28, 0.60), interior, 0.008)
+            box((-0.885, -0.20, 0.88), (0.031, 0.17, 0.036), silver, 0.015)
+            panel([(-0.845, -0.34, 1.00), (-0.845, 0.98, 1.00),
+                   (-0.73, front, roof_z - 0.056), (-0.73, -0.32, roof_z - 0.056)], car_glass)
+            shape([(-0.845, 0.98, 1.00), (-0.845, 1.43, 1.00), (-0.73, front, roof_z - 0.056)],
+                  [(0, 1, 2)], car_glass)
+        # Rear door handle + chrome beltline
+        box((s * 0.885, -1.16, 0.89), (0.031, 0.17, 0.036), silver, 0.015)
+        tube((s * 0.876, -1.94, 0.97), (s * 0.876, 1.48, 0.96), 0.010, silver, 8)
+        # Quarter & rear side translucent windows
+        for k in (0, 1):
+            panel([(s * 0.845, bottom[k], 1.00), (s * 0.845, bottom[k + 1], 1.00),
+                   (s * 0.73, top_y[k + 1], roof_z - 0.056), (s * 0.73, top_y[k], roof_z - 0.056)], car_glass)
+        # Structural A/B/C/D pillars (slimmer, tucked cleanly into corners)
+        for k, (a, b) in enumerate(zip(bottom, top_y)):
+            tube((s * 0.838, a, 1.00), (s * 0.73, b, roof_z - 0.055),
+                 [0.044, 0.028, 0.034, 0.032][k], paint if k in (0, 3) else black, 14)
+        tube((s * 0.73, rear, roof_z - 0.052), (s * 0.73, front, roof_z - 0.052), 0.036, paint)
+        # Side mirrors mounted cleanly on outer front door corner (never inside glass triangle!)
+        tube((s * 0.86, 0.88, 0.99), (s * 0.98, 0.87, 1.08), 0.020, black)
+        oval((s * 1.01, 0.87, 1.10), (0.105, 0.072, 0.056), paint)
+        oval((s * 1.01, 0.825, 1.10), (0.085, 0.032, 0.044), silver)
         if taller:
-            tube((s*.628,-1.386,roof_z+.041),(s*.628,.467,roof_z+.041),.026,black)
-        # Lens housings recessed into the bonnet and rear quarters.
-        box((s*.658,2.06,.884),(.37,.155,.157),black,.043)
-        box((s*.658,2.124,.884),(.33,.059,.143),lamp,.029)
-        box((s*.813,2.113,.886),(.054,.063,.115),amber,.02)
-        box((s*.752,-2.06,.86),(.17,.188,.354),brake,.052)
-        box((s*.752,-2.153,.904),(.14,.016,.065),amber,.008)
-        box((s*.706,-2.142,.982),(.235,.034,.056),brake,.012)
-    box((0,(front+rear)*.5,roof_z-.039),(1.506,front-rear+.113,.122),paint,.058)
-    for low,high in [(1.451,front),(-1.998,rear)]:
-        panel([(-.864,low,1.02),(.864,low,1.02),(.728,high,roof_z-.05),
-               (-.728,high,roof_z-.05)],glass)
-        tube((-.858,low,1.025),(.858,low,1.025),.029,black)
-    box((0,rear-.068,roof_z-.012),(1.492,.185,.073),paint,.034)
-    box((0,rear-.16,roof_z-.028),(.605,.023,.033),brake,.01)
-    hull([(1.16,1.013,.797,.042),(1.48,1.003,.815,.051),
-          (1.92,.96,.81,.044),(2.091,.934,.696,.029)],paint,28,.32)
-    for sign in (-1,1):
-        box((0,sign*2.09,.537),(1.744,.217,.278),paint,.109)
-        box((0,sign*2.173,.463),(1.538,.08,.109),black,.039)
-        box((0,sign*2.203,.579),(.449,.024,.132),black,.01)
-        for i in range(-5,6):
-            box((.034*i,sign*2.217,.588),(.015,.004,.059),white,.002)
-    box((0,2.123,.806),(.926,.067,.258),black,.029)
+            tube((s * 0.628, -1.386, roof_z + 0.041), (s * 0.628, 0.467, roof_z + 0.041), 0.026, black)
+        # Sleeker flush recessed headlights & rear taillights
+        box((s * 0.64, 2.04, 0.855), (0.34, 0.11, 0.135), black, 0.032)
+        box((s * 0.64, 2.085, 0.855), (0.30, 0.045, 0.115), lamp, 0.02)
+        box((s * 0.79, 2.076, 0.857), (0.05, 0.048, 0.095), amber, 0.015)
+        box((s * 0.70, -2.065, 0.855), (0.26, 0.10, 0.28), brake, 0.036)
+        box((s * 0.70, -2.112, 0.905), (0.22, 0.018, 0.06), amber, 0.008)
+    # Roof panel + spoiler lip + translucent windshield & rear hatch glass
+    box((0, (front + rear) * 0.5, roof_z - 0.039), (1.506, front - rear + 0.113, 0.115), paint, 0.055)
+    for low, high in [(1.451, front), (-1.998, rear)]:
+        panel([(-0.845, low, 0.995), (0.845, low, 0.995), (0.73, high, roof_z - 0.05),
+               (-0.73, high, roof_z - 0.05)], car_glass)
+        tube((-0.845, low, 1.00), (0.845, low, 1.00), 0.028, black)
+    box((0, rear - 0.068, roof_z - 0.012), (1.492, 0.185, 0.073), paint, 0.034)
+    box((0, rear - 0.16, roof_z - 0.028), (0.605, 0.023, 0.033), brake, 0.01)
+    # Bumpers, license plates, grille, rear chrome garnish & exhaust pipe
+    for sign in (-1, 1):
+        box((0, sign * 2.09, 0.52), (1.744, 0.217, 0.278), paint, 0.105)
+        box((0, sign * 2.173, 0.45), (1.538, 0.08, 0.105), black, 0.036)
+        box((0, sign * 2.203, 0.568), (0.449, 0.024, 0.132), black, 0.01)
+        for i in range(-5, 6):
+            box((0.034 * i, sign * 2.217, 0.577), (0.015, 0.004, 0.059), white, 0.002)
+    box((0, 2.123, 0.806), (0.926, 0.067, 0.258), black, 0.029)
     for i in range(3):
-        box((0,2.159,.757+.059*i),(.843,.018,.014),silver,.006)
-    box((0,-2.139,.944),(1.241,.033,.043),silver,.012)
-    tube((.61,-1.68,.25),(.61,-2.18,.235),.036,steel,18)
+        box((0, 2.159, 0.757 + 0.059 * i), (0.843, 0.018, 0.014), silver, 0.006)
+    box((0, -2.11, 0.94), (1.16, 0.028, 0.04), silver, 0.01)
+    tube((0.61, -1.68, 0.25), (0.61, -2.18, 0.235), 0.036, steel, 18)
     bake(name)
 
 

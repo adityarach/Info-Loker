@@ -929,7 +929,8 @@ impl GameSession {
                 self.player_pos = Vec2::new(12., 8.);
                 self.phase = GamePhase::Playing;
             }
-            "parkir" | "parkir_malam" | "parkir_angry" | "kedatangan" | "pelanggan" | "pintu" => {
+            "parkir" | "parkir_malam" | "parkir_angry" | "kedatangan" | "pelanggan" | "pintu"
+            | "car_seated" | "bike_rider" => {
                 if mode == "parkir_malam" {
                     self.clock_h = 19.5;
                 }
@@ -946,13 +947,13 @@ impl GameSession {
                 self.park_tips = 1_000;
                 self.phase = GamePhase::Playing;
             }
-            "angkot" | "map_angkot" | "angkot_turn" => {
+            "angkot" | "map_angkot" | "angkot_turn" | "angkot_driver" => {
                 self.run.job_id = "supir_angkot".into();
                 self.active_district = DistrictId::SimpangKemakmuran;
                 self.driving_angkot = true;
                 self.angkot_passengers = 3;
                 self.angkot_fuel = 78.0;
-                if mode != "angkot" {
+                if mode != "angkot" && mode != "angkot_driver" {
                     self.angkot_stops_today = 1;
                     self.angkot_target_stop = 2;
                     self.angkot_pos.x = if mode == "angkot_turn" { 43. } else { 32.5 };
@@ -965,7 +966,7 @@ impl GameSession {
                     GamePhase::Playing
                 };
             }
-            "ambulans" => {
+            "ambulans" | "amb_driver" => {
                 self.run.job_id = "supir_ambulans".into();
                 self.driving_ambulans = true;
                 self.amb_siren = true;

@@ -251,8 +251,8 @@ pub fn setup_world(
         ..default()
     });
     let angkot_decal_mesh = meshes.add(Rectangle::new(1.18, 0.36));
-    let tail_mesh = meshes.add(Cuboid::new(0.32, 0.14, 0.06));
-    let head_mesh = meshes.add(Cuboid::new(0.34, 0.15, 0.06));
+    let tail_mesh = meshes.add(Cuboid::new(0.14, 0.22, 0.04));
+    let head_mesh = meshes.add(Cuboid::new(0.32, 0.14, 0.04));
     let tail_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.12, 0.08),
         emissive: LinearRgba::new(8.5, 0.45, 0.30, 1.0),
@@ -282,16 +282,18 @@ pub fn setup_world(
                 MeshMaterial3d(angkot_decal_mat.clone()),
                 Transform::from_xyz(0.0, 1.50, 2.151),
             ));
-            for sx in [-0.62_f32, 0.62] {
+            for sx in [-0.752_f32, 0.752] {
                 r.spawn((
                     Mesh3d(tail_mesh.clone()),
                     MeshMaterial3d(tail_mat.clone()),
-                    Transform::from_xyz(sx, 0.62, 2.16),
+                    Transform::from_xyz(sx, 0.805, 2.145),
                 ));
+            }
+            for sx in [-0.658_f32, 0.658] {
                 r.spawn((
                     Mesh3d(head_mesh.clone()),
                     MeshMaterial3d(head_mat.clone()),
-                    Transform::from_xyz(sx, 0.68, -2.18),
+                    Transform::from_xyz(sx, 0.884, -2.145),
                 ));
             }
         });
@@ -393,6 +395,26 @@ pub fn setup_world(
                 ),
             ))
             .with_children(|r| {
+                // Pengemudi RHD terlihat jelas dari luar melalui kaca transparan!
+                let (drv_key, drv_path) = CHAR_MODELS[[0, 6, 2, 4, 1, 7, 3, 5][slot % 8]];
+                let drv_seat = if minibus {
+                    crate::parking::VAN_SEAT
+                } else {
+                    crate::parking::CAR_SEAT
+                };
+                r.spawn((
+                    CharAnimState::new(drv_key, AnimClip::Drive),
+                    Transform::from_translation(drv_seat),
+                    Visibility::Inherited,
+                ))
+                .with_children(|d| {
+                    d.spawn((
+                        WorldAssetRoot(
+                            asset_server.load(GltfAssetLabel::Scene(0).from_asset(drv_path)),
+                        ),
+                        Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                    ));
+                });
                 if !minibus {
                     return;
                 }
@@ -401,16 +423,18 @@ pub fn setup_world(
                     MeshMaterial3d(angkot_decal_mat.clone()),
                     Transform::from_xyz(0.0, 1.50, 2.151),
                 ));
-                for sx in [-0.62_f32, 0.62] {
+                for sx in [-0.752_f32, 0.752] {
                     r.spawn((
                         Mesh3d(tail_mesh.clone()),
                         MeshMaterial3d(tail_mat.clone()),
-                        Transform::from_xyz(sx, 0.62, 2.16),
+                        Transform::from_xyz(sx, 0.805, 2.145),
                     ));
+                }
+                for sx in [-0.658_f32, 0.658] {
                     r.spawn((
                         Mesh3d(head_mesh.clone()),
                         MeshMaterial3d(head_mat.clone()),
-                        Transform::from_xyz(sx, 0.68, -2.18),
+                        Transform::from_xyz(sx, 0.884, -2.145),
                     ));
                 }
             });
@@ -449,7 +473,7 @@ pub fn setup_world(
             state = ParkState::MovingIn;
         } else if matches!(
             dbg_park.as_str(),
-            "parkir" | "parkir_malam" | "parkir_angry"
+            "parkir" | "parkir_malam" | "parkir_angry" | "car_seated" | "bike_rider"
         ) {
             match i {
                 0 => {
@@ -2089,11 +2113,7 @@ pub fn move_player_angkot_and_camera(
     if driving || session.phase != GamePhase::Playing {
         *velocity = Vec2::ZERO;
     }
-    *player_vis = if driving {
-        Visibility::Hidden
-    } else {
-        Visibility::Visible
-    };
+    *player_vis = Visibility::Visible;
     if !driving && player_tf.translation.xz() != session.player_pos {
         let p = session.player_pos;
         player_tf.translation = Vec3::new(p.x, ground_height(p.x, p.y), p.y);
@@ -2104,6 +2124,16 @@ pub fn move_player_angkot_and_camera(
         (&mut *angkot_tf, session.angkot_pos, session.angkot_yaw),
     ] {
         *tf = Body::Van.pose(pos, yaw);
+    }
+    if driving {
+        let v_tf = if session.driving_ambulans {
+            *amb_tf
+        } else {
+            *angkot_tf
+        };
+        player_tf.translation = v_tf.transform_point(crate::parking::VAN_SEAT);
+        player_tf.rotation = v_tf.rotation;
+        anim.set_locomotion(AnimClip::Drive);
     }
 
     if session.phase == GamePhase::Opening {
@@ -2181,19 +2211,23 @@ pub fn move_player_angkot_and_camera(
                 session.angkot_speed = 0.;
                 session.player_pos = p;
                 player_tf.translation = Vec3::new(p.x, ground_height(p.x, p.y), p.y);
+                player_tf.rotation = Quat::from_rotation_y(session.player_yaw);
+                anim.set_locomotion(AnimClip::Idle);
                 *player_vis = Visibility::Visible;
                 session.toast = "Turun dari kendaraan.".into();
                 sfx.0.push(SfxKind::Click);
             } else if session.can_enter_ambulance() {
                 session.driving_ambulans = true;
                 contacts.remove(player_id);
-                *player_vis = Visibility::Hidden;
+                *player_vis = Visibility::Visible;
+                anim.set_locomotion(AnimClip::Drive);
                 session.toast = "[G] Sirene · [J] Klakson · [F] Turun saat berhenti".into();
                 sfx.0.push(SfxKind::Click);
             } else if session.can_enter_angkot() {
                 session.driving_angkot = true;
                 contacts.remove(player_id);
-                *player_vis = Visibility::Hidden;
+                *player_vis = Visibility::Visible;
+                anim.set_locomotion(AnimClip::Drive);
                 session.toast = "Layani 3 halte · [J] Klakson · [F] Turun saat berhenti".into();
                 sfx.0.push(SfxKind::Whistle);
             } else {
@@ -2226,6 +2260,9 @@ pub fn move_player_angkot_and_camera(
             session.amb_speed = speed;
             session.player_pos = next;
             *amb_tf = Body::Van.pose(next, yaw);
+            player_tf.translation = amb_tf.transform_point(crate::parking::VAN_SEAT);
+            player_tf.rotation = amb_tf.rotation;
+            anim.set_locomotion(AnimClip::Drive);
             contacts.place(amb_id, Body::Van, next, yaw);
             cam.yaw = follow(cam.yaw, yaw, 3.5, dt);
             let fwd = crate::motion::direction(yaw);
@@ -2254,6 +2291,9 @@ pub fn move_player_angkot_and_camera(
             session.angkot_speed = speed;
             session.player_pos = next;
             *angkot_tf = Body::Van.pose(next, yaw);
+            player_tf.translation = angkot_tf.transform_point(crate::parking::VAN_SEAT);
+            player_tf.rotation = angkot_tf.rotation;
+            anim.set_locomotion(AnimClip::Drive);
             contacts.place(angkot_id, Body::Van, next, yaw);
             cam.yaw = follow(cam.yaw, yaw, 3.5, dt);
             let fwd = crate::motion::direction(yaw);
@@ -2351,12 +2391,26 @@ pub fn move_player_angkot_and_camera(
     } else if dbg_cam == "pelanggan" {
         cam_tf.translation = Vec3::new(20.25, 2.45, 10.5);
         cam_tf.look_at(Vec3::new(23.5, 1.18, 14.8), Vec3::Y);
+    } else if dbg_cam == "car_seated" {
+        // Front-right 3/4 view looking straight through tinted glass at the RHD driver & interior!
+        cam_tf.translation = Vec3::new(23.1, 1.66, 13.95);
+        cam_tf.look_at(Vec3::new(25.55, 1.12, 11.55), Vec3::Y);
+    } else if dbg_cam == "bike_rider" {
+        // Side-front close-up verifying rider boots on footrests & hands on grips!
+        cam_tf.translation = Vec3::new(10.5, 1.16, 12.65);
+        cam_tf.look_at(Vec3::new(13.0, 0.84, 11.45), Vec3::Y);
+    } else if dbg_cam == "angkot_driver" {
+        cam_tf.translation = Vec3::new(20.1, 1.98, -0.85);
+        cam_tf.look_at(Vec3::new(16.85, 1.38, -3.22), Vec3::Y);
+    } else if dbg_cam == "amb_driver" {
+        cam_tf.translation = Vec3::new(3.85, 2.02, -0.15);
+        cam_tf.look_at(Vec3::new(7.15, 1.38, 2.25), Vec3::Y);
     } else if dbg_cam == "pintu" {
         cam_tf.translation = Vec3::new(23.7, 2.7, 19.75);
         cam_tf.look_at(Vec3::new(21.9, 1.53, 27.3), Vec3::Y);
     } else if dbg_cam == "kedatangan" {
-        cam_tf.translation = Vec3::new(35., 6.6, 16.);
-        cam_tf.look_at(Vec3::new(21., 1., 6.), Vec3::Y);
+        cam_tf.translation = Vec3::new(30.5, 6.4, 15.0);
+        cam_tf.look_at(Vec3::new(20.5, 1.0, 5.5), Vec3::Y);
     } else if dbg_cam == "parkir_malam" {
         cam_tf.translation = Vec3::new(31.5, 4.1, 21.0);
         cam_tf.look_at(Vec3::new(23., 1.05, 11.8), Vec3::Y);
