@@ -8,22 +8,29 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 pub struct ProceduralTextures {
     pub asphalt_albedo: Handle<Image>,
     pub asphalt_normal: Handle<Image>,
+    pub asphalt_roughness: Handle<Image>,
     pub ground_albedo: Handle<Image>,
     pub conblock_albedo: Handle<Image>,
     pub conblock_normal: Handle<Image>,
+    pub wall_albedo: Handle<Image>,
+    pub wall_normal: Handle<Image>,
 }
 
 pub fn build_textures(images: &mut Assets<Image>) -> ProceduralTextures {
-    let (asph_col, asph_nrm) = gen_asphalt(512);
+    let (asph_col, asph_nrm, asph_rough) = gen_asphalt(512);
     let ground_col = gen_tropical_ground(256);
     let (conblock_col, conblock_nrm) = gen_conblock(512);
+    let (wall_col, wall_nrm) = gen_concrete_wall(512);
 
     ProceduralTextures {
         asphalt_albedo: images.add(make_image(512, asph_col, true)),
         asphalt_normal: images.add(make_image(512, asph_nrm, false)),
+        asphalt_roughness: images.add(make_image(512, asph_rough, false)),
         ground_albedo: images.add(make_image(256, ground_col, true)),
         conblock_albedo: images.add(make_image(512, conblock_col, true)),
         conblock_normal: images.add(make_image(512, conblock_nrm, false)),
+        wall_albedo: images.add(make_image(512, wall_col, true)),
+        wall_normal: images.add(make_image(512, wall_nrm, false)),
     }
 }
 
@@ -148,26 +155,45 @@ fn height_to_normal(heights: &[f32], size: usize, strength: f32) -> Vec<u8> {
     out
 }
 
-fn gen_asphalt(size: usize) -> (Vec<u8>, Vec<u8>) {
+fn gen_asphalt(size: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut rgba = Vec::with_capacity(size * size * 4);
+    let mut rough_rgba = Vec::with_capacity(size * size * 4);
     let mut heights = Vec::with_capacity(size * size);
     for y in 0..size {
         for x in 0..size {
             let u = x as f32 / size as f32;
             let v = y as f32 / size as f32;
             let grain = hash2(x as i32, y as i32, 11);
-            let macro_wear = fbm(u, v, 6, 42);
-            let damp = smooth_noise(u, v, 3, 77);
-            let darken = 1. - 0.17 * ((damp - 0.48) / 0.42).clamp(0., 1.);
-            let base = (44.0 + macro_wear * 18.0 + (grain - 0.5) * 18.0) * darken;
-            let r = base.clamp(22.0, 95.0) as u8;
-            let g = (base + 2.0).clamp(22.0, 97.0) as u8;
-            let b = (base + 6.0).clamp(24.0, 102.0) as u8;
+            let fine = hash2(x as i32, y as i32, 53);
+            let macro_wear = fbm(u, v, 5, 42);
+            let puddle_n = fbm(u, v, 3, 77);
+            // Organic tire-track darkening & wet puddles reflecting brake lights/lamps!
+            let tire = (1.0 - ((v * 2.0 - 1.0).abs() - 0.35).abs() * 5.0).clamp(0.0, 1.0);
+            let crack_n = (fbm(u, v, 8, 913) - 0.50).abs();
+            let crack = if crack_n < 0.012 { 0.62 } else { 1.0 };
+            let wet = ((puddle_n - 0.54) / 0.16).clamp(0.0, 1.0);
+            let damp = ((puddle_n - 0.44) / 0.22).clamp(0.0, 1.0);
+
+            let dry_base = 34.0 + macro_wear * 20.0 + (grain - 0.5) * 20.0 + (fine - 0.5) * 8.0;
+            let darken = (1.0 - 0.22 * damp - 0.24 * wet - 0.10 * tire) * crack;
+            let base = dry_base * darken;
+            let r = base.clamp(16.0, 74.0) as u8;
+            let g = (base + 1.5).clamp(17.0, 76.0) as u8;
+            let b = (base + 4.5 + wet * 4.0).clamp(19.0, 84.0) as u8;
             rgba.extend_from_slice(&[r, g, b, 255]);
-            heights.push(grain * 0.65 + macro_wear * 0.35);
+
+            // Green channel = roughness (glTF/Bevy convention), Blue = metallic (0).
+            let dry_r = 0.88 - tire * 0.12 + (grain - 0.5) * 0.08;
+            let rough = dry_r * (1.0 - damp * 0.32) * (1.0 - wet * 0.82);
+            let rg = (rough.clamp(0.07, 0.96) * 255.0) as u8;
+            rough_rgba.extend_from_slice(&[255, rg, 0, 255]);
+
+            // Flatten height inside glossy wet puddles so reflections stay smooth!
+            let h = (grain * 0.60 + macro_wear * 0.30 + fine * 0.10) * (1.0 - wet * 0.90) * crack;
+            heights.push(h);
         }
     }
-    (rgba, height_to_normal(&heights, size, 0.48))
+    (rgba, height_to_normal(&heights, size, 0.72), rough_rgba)
 }
 
 fn gen_tropical_ground(size: usize) -> Vec<u8> {
@@ -179,9 +205,9 @@ fn gen_tropical_ground(size: usize) -> Vec<u8> {
             let n = fbm(u, v, 6, 809);
             let fine = hash2(x as i32, y as i32, 919);
             let dry = smooth_noise(u, v, 4, 333);
-            let r = (74.0 + n * 30.0 + dry * 22.0 + fine * 8.0).clamp(44.0, 140.0) as u8;
-            let g = (104.0 + n * 34.0 + fine * 10.0).clamp(62.0, 162.0) as u8;
-            let b = (50.0 + n * 18.0 + fine * 6.0).clamp(28.0, 96.0) as u8;
+            let r = (58.0 + n * 24.0 + dry * 16.0 + fine * 8.0).clamp(36.0, 118.0) as u8;
+            let g = (84.0 + n * 28.0 + fine * 10.0).clamp(50.0, 138.0) as u8;
+            let b = (40.0 + n * 16.0 + fine * 6.0).clamp(24.0, 82.0) as u8;
             rgba.extend_from_slice(&[r, g, b, 255]);
         }
     }
@@ -201,15 +227,46 @@ fn gen_conblock(size: usize) -> (Vec<u8>, Vec<u8>) {
             let bv = (v * 16.).fract();
             let sand = hash2(x as i32, y as i32, 701) - 0.5;
             let wear = hash2(block as i32 % 8, row, 20) - 0.5;
+            let grime = fbm(u, v, 4, 33);
             let edge = bu.min(1. - bu).min(0.5 * bv.min(1. - bv));
-            let bevel = ((edge - 0.009 + sand * 0.007) * 27.).clamp(0., 1.);
-            let col =
-                108. + bevel * (52. + wear * 22.) + sand * 15. + (fbm(u, v, 4, 33) - 0.5) * 16.;
-            rgba.extend_from_slice(&[col as u8, (col - 5.) as u8, (col - 15.) as u8, 255]);
-            height.push(bevel * 0.32 + sand * 0.082);
+            let bevel = ((edge - 0.011 + sand * 0.007) * 28.).clamp(0., 1.);
+            let col = 78. + bevel * (54. + wear * 24.) + sand * 16. + (grime - 0.5) * 22.;
+            let moss = ((0.52 - grime) * 18.0).max(0.0) * (1.0 - bevel * 0.65);
+            let r = (col - moss * 0.6).clamp(32.0, 178.0) as u8;
+            let g = (col - 4. + moss * 0.5).clamp(34.0, 174.0) as u8;
+            let b = (col - 12. - moss * 0.5).clamp(28.0, 162.0) as u8;
+            rgba.extend_from_slice(&[r, g, b, 255]);
+            height.push(bevel * 0.36 + sand * 0.09);
         }
     }
-    (rgba, height_to_normal(&height, size, 0.87))
+    (rgba, height_to_normal(&height, size, 1.05))
+}
+
+/// Tembok pagar beton kusam khas jalanan Indonesia: sambungan panel, lelehan hujan, & lumut dasar.
+fn gen_concrete_wall(size: usize) -> (Vec<u8>, Vec<u8>) {
+    let mut rgba = Vec::with_capacity(size * size * 4);
+    let mut height = Vec::with_capacity(size * size);
+    for y in 0..size {
+        for x in 0..size {
+            let u = x as f32 / size as f32;
+            let v = y as f32 / size as f32;
+            let grain = hash2(x as i32, y as i32, 313) - 0.5;
+            let macro_n = fbm(u, v, 5, 557);
+            let streak = smooth_noise(u, 0.2, 20, 619);
+            let seam = (u * 4.0).fract().min(1.0 - (u * 4.0).fract());
+            let joint = if seam < 0.015 { 0.72 } else { 1.0 };
+            let bot_moss = ((v - 0.68) / 0.32).clamp(0.0, 1.0);
+            let top_drip = ((0.22 - v) / 0.22).clamp(0.0, 1.0) * (0.4 + 0.6 * streak);
+            let grime = 1.0 - 0.30 * bot_moss - 0.24 * top_drip - 0.14 * (streak * macro_n);
+            let base = (128.0 + (macro_n - 0.5) * 32.0 + grain * 18.0) * grime * joint;
+            let r = (base - bot_moss * 14.0).clamp(24.0, 178.0) as u8;
+            let g = (base + bot_moss * 6.0).clamp(26.0, 178.0) as u8;
+            let b = (base - 6.0 - bot_moss * 12.0).clamp(22.0, 168.0) as u8;
+            rgba.extend_from_slice(&[r, g, b, 255]);
+            height.push((0.5 + grain * 0.22 + macro_n * 0.28) * joint);
+        }
+    }
+    (rgba, height_to_normal(&height, size, 0.90))
 }
 
 #[cfg(test)]

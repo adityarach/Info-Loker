@@ -1,10 +1,17 @@
-//! Generator efek suara (SFX) prosedural murni Rust dalam format WAV PCM 16-bit mono.
-//! Bebas hak cipta, tanpa file eksternal: peluit parkir, notif HP, klik UI, gaji cair, scam buzzer.
+//! Generator musik latar Indonesia & efek suara (SFX) prosedural murni Rust (WAV PCM 16-bit mono).
+//! Bebas hak cipta, tanpa file eksternal: musik pentatonis akustik, peluit parkir, notif HP, klik UI, sirene.
 
-use bevy::audio::{AudioPlayer, AudioSource, PlaybackMode, PlaybackSettings, Volume};
+use crate::state::{GamePhase, GameSession};
+use bevy::audio::{
+    AudioPlayer, AudioSink, AudioSinkPlayback, AudioSource, PlaybackMode, PlaybackSettings, Volume,
+};
 use bevy::prelude::*;
+use bevy::window::{MonitorSelection, WindowMode};
 use std::f32::consts::PI;
 use std::sync::Arc;
+
+#[derive(Component)]
+pub struct BgmTrack;
 
 #[derive(Clone, Copy, Debug)]
 pub enum SfxKind {
@@ -95,6 +102,18 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
         beep,
         horn,
     });
+    let bgm = sources.add(AudioSource {
+        bytes: Arc::from(synth_indonesian_bgm()),
+    });
+    commands.spawn((
+        BgmTrack,
+        AudioPlayer(bgm),
+        PlaybackSettings {
+            mode: PlaybackMode::Loop,
+            volume: Volume::Linear(0.32),
+            ..default()
+        },
+    ));
     let mut initial = Vec::new();
     if std::env::var_os("INFO_LOKER_SFX_TEST").is_some() {
         initial.push(SfxKind::Click);
@@ -103,12 +122,60 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
     commands.insert_resource(SfxQueue(initial));
 }
 
-pub fn flush_sfx(mut commands: Commands, bank: Option<Res<SfxBank>>, mut queue: ResMut<SfxQueue>) {
+pub fn sync_audio_and_window(
+    session: Res<GameSession>,
+    mut bgm_q: Query<&mut AudioSink, With<BgmTrack>>,
+    mut win_q: Query<&mut Window>,
+) {
+    let duck = match session.phase {
+        GamePhase::Pause | GamePhase::Settings | GamePhase::Help | GamePhase::Board => 0.42,
+        GamePhase::Opening | GamePhase::Menu => 0.95,
+        _ => 0.72,
+    };
+    let target_vol = if session.settings.muted {
+        0.0
+    } else {
+        (session.settings.bgm_volume * 0.55 * duck).clamp(0.0, 1.0)
+    };
+    for mut sink in &mut bgm_q {
+        sink.set_volume(Volume::Linear(target_vol));
+    }
+    if let Ok(mut win) = win_q.single_mut() {
+        let want = if session.settings.fullscreen {
+            WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+        } else {
+            WindowMode::Windowed
+        };
+        if win.mode != want {
+            win.mode = want;
+        }
+    }
+}
+
+pub fn flush_sfx(
+    mut commands: Commands,
+    bank: Option<Res<SfxBank>>,
+    session: Option<Res<GameSession>>,
+    mut queue: ResMut<SfxQueue>,
+) {
     let Some(bank) = bank else {
         queue.0.clear();
         return;
     };
+    let sfx_vol = session
+        .as_ref()
+        .map(|s| {
+            if s.settings.muted {
+                0.0
+            } else {
+                s.settings.sfx_volume.clamp(0.0, 1.0) * 0.75
+            }
+        })
+        .unwrap_or(0.55);
     for kind in queue.0.drain(..) {
+        if sfx_vol <= 0.001 {
+            continue;
+        }
         let handle = match kind {
             SfxKind::Click => bank.click.clone(),
             SfxKind::Notif => bank.notif.clone(),
@@ -126,7 +193,7 @@ pub fn flush_sfx(mut commands: Commands, bank: Option<Res<SfxBank>>, mut queue: 
             AudioPlayer(handle),
             PlaybackSettings {
                 mode: PlaybackMode::Despawn,
-                volume: Volume::Linear(0.55),
+                volume: Volume::Linear(sfx_vol),
                 ..default()
             },
         ));
@@ -202,6 +269,111 @@ fn synth_siren(dur: f32) -> Vec<u8> {
         let env = (i as f32 / 120.0).min(1.0) * (1.0 - i as f32 / count as f32).powf(0.3);
         samples.push((phase.sin() * 0.12 * env * i16::MAX as f32) as i16);
     }
+    encode_wav(&samples)
+}
+
+/// Musik latar pentatonis tropis khas Nusantara (loop mulus 16 detik):
+/// paduan melodi gambang/saron hangat, petikan kentrung akustik, denyut kendang/gong lembut, dan angin pagi.
+fn synth_indonesian_bgm() -> Vec<u8> {
+    const DUR: f32 = 16.0;
+    let n = (SAMPLE_RATE as f32 * DUR) as usize;
+    let mut mix = vec![0.0_f32; n];
+
+    // Tangga nada Slendro/pentatonis hangat (C4, D4, E4, G4, A4, C5, D5, E5)
+    let melody: &[(f32, f32, f32)] = &[
+        (0.0, 523.25, 0.22),
+        (0.5, 587.33, 0.18),
+        (1.0, 659.25, 0.24),
+        (2.0, 587.33, 0.19),
+        (2.5, 440.00, 0.20),
+        (3.0, 392.00, 0.23),
+        (4.0, 440.00, 0.22),
+        (4.5, 523.25, 0.19),
+        (5.0, 659.25, 0.24),
+        (6.0, 587.33, 0.20),
+        (6.5, 523.25, 0.22),
+        (7.5, 440.00, 0.17),
+        (8.0, 392.00, 0.22),
+        (8.5, 440.00, 0.18),
+        (9.0, 523.25, 0.23),
+        (10.0, 587.33, 0.21),
+        (10.5, 659.25, 0.20),
+        (11.0, 523.25, 0.22),
+        (12.0, 440.00, 0.21),
+        (12.5, 392.00, 0.19),
+        (13.0, 329.63, 0.23),
+        (14.0, 392.00, 0.20),
+        (14.5, 440.00, 0.18),
+        (15.0, 523.25, 0.21),
+    ];
+    for &(start_s, freq, amp) in melody {
+        let s0 = (start_s * SAMPLE_RATE as f32) as usize;
+        let len = (SAMPLE_RATE as f32 * 1.15) as usize;
+        for k in 0..len {
+            let t = k as f32 / SAMPLE_RATE as f32;
+            let env = (t * 90.0).min(1.0) * (-t * 3.1).exp();
+            // Sedikit overtone kayu-logam lembut ala gambang/saron
+            let tone = (2.0 * PI * freq * t).sin() * 0.72
+                + (2.0 * PI * (freq * 2.01) * t).sin() * 0.19
+                + (2.0 * PI * (freq * 3.0) * t).sin() * 0.09 * (-t * 5.0).exp();
+            let idx = (s0 + k) % n;
+            mix[idx] += tone * amp * env;
+        }
+    }
+
+    // Petikan akor akustik ringan (C - Am - F/G pentatonis) tiap setengah detik
+    let chords: &[[f32; 3]] = &[
+        [130.81, 196.00, 261.63],
+        [110.00, 164.81, 220.00],
+        [146.83, 220.00, 293.66],
+        [196.00, 246.94, 293.66],
+    ];
+    for bar in 0..8 {
+        let chord = chords[bar % chords.len()];
+        for beat in [0.0_f32, 0.75, 1.25] {
+            let s0 = ((bar as f32 * 2.0 + beat) * SAMPLE_RATE as f32) as usize;
+            let len = (SAMPLE_RATE as f32 * 0.65) as usize;
+            let accent = if beat == 0.0 { 0.09 } else { 0.055 };
+            for (ci, &freq) in chord.iter().enumerate() {
+                let offset = ci * 280;
+                for k in 0..len {
+                    let t = k as f32 / SAMPLE_RATE as f32;
+                    let env = (t * 140.0).min(1.0) * (-t * 4.8).exp();
+                    let w =
+                        (2.0 * PI * freq * t).sin() * 0.8 + (2.0 * PI * freq * 2.0 * t).sin() * 0.2;
+                    let idx = (s0 + offset + k) % n;
+                    mix[idx] += w * accent * env;
+                }
+            }
+        }
+        // Gong/kendang bass hangat di awal tiap 2 bar
+        let g0 = (bar as f32 * 2.0 * SAMPLE_RATE as f32) as usize;
+        let glen = (SAMPLE_RATE as f32 * (if bar % 2 == 0 { 1.8 } else { 0.35 })) as usize;
+        let base_f = if bar % 2 == 0 { 65.41 } else { 98.0 };
+        let gamp = if bar % 2 == 0 { 0.20 } else { 0.10 };
+        for k in 0..glen {
+            let t = k as f32 / SAMPLE_RATE as f32;
+            let env = (t * 50.0).min(1.0) * (-t * if bar % 2 == 0 { 1.55 } else { 9.0 }).exp();
+            let f = base_f * (1.0 + 0.14 * (-t * 12.0).exp());
+            let idx = (g0 + k) % n;
+            mix[idx] += (2.0 * PI * f * t).sin() * gamp * env;
+        }
+    }
+
+    // Semilir pagi tipis agar suasana hangat dan loop tidak terasa kaku
+    let mut seed: u32 = 0x51A7_9921;
+    let mut lp = 0.0_f32;
+    for sample in &mut mix {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        lp += (noise - lp) * 0.02;
+        *sample += lp * 0.045;
+    }
+
+    let samples: Vec<i16> = mix
+        .into_iter()
+        .map(|v| (v.tanh() * 0.72 * i16::MAX as f32) as i16)
+        .collect();
     encode_wav(&samples)
 }
 

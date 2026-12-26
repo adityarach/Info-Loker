@@ -19,7 +19,6 @@ const C_GREEN: Color = Color::srgb(0.24, 0.76, 0.45);
 const C_RED: Color = Color::srgb(0.92, 0.30, 0.28);
 const C_BLUE: Color = Color::srgb(0.28, 0.64, 0.94);
 const C_HOME: Color = Color::srgb(0.32, 0.92, 0.66);
-const C_WORK: Color = Color::srgb(0.26, 0.76, 0.98);
 const C_TEXT: Color = Color::srgb(0.96, 0.95, 0.90);
 const C_MUTED: Color = Color::srgb(0.74, 0.77, 0.82);
 
@@ -62,6 +61,20 @@ pub enum UiAction {
     StartRun,
     ContinueSave,
     SetPhase(GamePhase),
+    PlayOpening,
+    SkipOpening,
+    StartRoulette,
+    ConfirmFate,
+    OpenHowTo,
+    OpenSettings,
+    CloseHelp,
+    CloseSettings,
+    AdjBgm(i8),
+    AdjSfx(i8),
+    ToggleMute,
+    AdjSens(i8),
+    ToggleFullscreen,
+    ResetSettings,
     SaveNow,
     OpenBoard,
     SelectBoardFlyer(usize),
@@ -119,6 +132,12 @@ pub struct MinimapTargetDot;
 pub struct BigMapPlayerDot;
 #[derive(Component)]
 pub struct BigMapTargetDot;
+#[derive(Component)]
+pub struct OpeningShotText;
+#[derive(Component)]
+pub struct OpeningSubText;
+#[derive(Component)]
+pub struct OpeningBarFill;
 #[derive(Component)]
 pub struct ParkBubblesLayer;
 #[derive(Component)]
@@ -768,6 +787,28 @@ pub fn handle_game_input(
     }
 
     match session.phase {
+        GamePhase::Opening => {
+            if keys.just_pressed(KeyCode::Space)
+                || keys.just_pressed(KeyCode::Enter)
+                || keys.just_pressed(KeyCode::Escape)
+            {
+                apply_action(UiAction::SkipOpening, &mut session, &mut sfx);
+            }
+        }
+        GamePhase::Roulette => {
+            if keys.just_pressed(KeyCode::Escape) {
+                apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut sfx);
+            } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {
+                if !session.roulette_settled {
+                    session.roulette_settled = true;
+                    session.roulette_shown = session.roulette_target;
+                    session.roulette_time = 2.5;
+                    sfx.0.push(SfxKind::Promo);
+                } else {
+                    apply_action(UiAction::ConfirmFate, &mut session, &mut sfx);
+                }
+            }
+        }
         GamePhase::Menu => {
             if keys.just_pressed(KeyCode::KeyV) {
                 apply_action(UiAction::NextSlot, &mut session, &mut sfx);
@@ -790,6 +831,12 @@ pub fn handle_game_input(
                 apply_action(UiAction::StartRun, &mut session, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyC) && session.has_saved_run {
                 apply_action(UiAction::ContinueSave, &mut session, &mut sfx);
+            } else if keys.just_pressed(KeyCode::KeyH) || keys.just_pressed(KeyCode::F1) {
+                apply_action(UiAction::OpenHowTo, &mut session, &mut sfx);
+            } else if keys.just_pressed(KeyCode::KeyO) {
+                apply_action(UiAction::OpenSettings, &mut session, &mut sfx);
+            } else if keys.just_pressed(KeyCode::KeyI) {
+                apply_action(UiAction::PlayOpening, &mut session, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyB) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::BukuNasib),
@@ -811,11 +858,14 @@ pub fn handle_game_input(
                 || keys.just_pressed(KeyCode::KeyH)
                 || keys.just_pressed(KeyCode::F1)
             {
-                apply_action(
-                    UiAction::SetPhase(GamePhase::Playing),
-                    &mut session,
-                    &mut sfx,
-                );
+                apply_action(UiAction::CloseHelp, &mut session, &mut sfx);
+            }
+        }
+        GamePhase::Settings => {
+            if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::KeyO) {
+                apply_action(UiAction::CloseSettings, &mut session, &mut sfx);
+            } else if keys.just_pressed(KeyCode::KeyM) {
+                apply_action(UiAction::ToggleMute, &mut session, &mut sfx);
             }
         }
         GamePhase::Playing => {
@@ -933,7 +983,7 @@ pub fn handle_game_input(
             } else if keys.just_pressed(KeyCode::KeyM) {
                 apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyH) || keys.just_pressed(KeyCode::F1) {
-                apply_action(UiAction::SetPhase(GamePhase::Help), &mut session, &mut sfx);
+                apply_action(UiAction::OpenHowTo, &mut session, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyB) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::BukuNasib),
@@ -954,7 +1004,9 @@ pub fn handle_game_input(
             } else if keys.just_pressed(KeyCode::F5) {
                 apply_action(UiAction::SaveNow, &mut session, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyH) || keys.just_pressed(KeyCode::F1) {
-                apply_action(UiAction::SetPhase(GamePhase::Help), &mut session, &mut sfx);
+                apply_action(UiAction::OpenHowTo, &mut session, &mut sfx);
+            } else if keys.just_pressed(KeyCode::KeyO) {
+                apply_action(UiAction::OpenSettings, &mut session, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyM) {
                 apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut sfx);
             }
@@ -1118,6 +1170,95 @@ fn apply_action(act: UiAction, session: &mut GameSession, sfx: &mut SfxQueue) {
             } else {
                 SfxKind::Click
             });
+        }
+        UiAction::StartRoulette => {
+            if session.has_saved_run && !session.confirm_overwrite {
+                session.confirm_overwrite = true;
+                sfx.0.push(SfxKind::Click);
+            } else {
+                session.confirm_overwrite = false;
+                session.begin_roulette();
+                sfx.0.push(SfxKind::Whistle);
+            }
+        }
+        UiAction::ConfirmFate => {
+            session.apply_fate_and_start();
+            sfx.0.push(SfxKind::Cash);
+        }
+        UiAction::PlayOpening => {
+            session.opening_time = 0.0;
+            session.phase = GamePhase::Opening;
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::SkipOpening => {
+            session.opening_time = 0.0;
+            session.phase = GamePhase::Menu;
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::OpenHowTo => {
+            session.help_return = session.phase;
+            session.phase = GamePhase::Help;
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::CloseHelp => {
+            let ret = if session.help_return == GamePhase::Help {
+                GamePhase::Playing
+            } else {
+                session.help_return
+            };
+            session.phase = ret;
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::OpenSettings => {
+            session.settings_return = session.phase;
+            session.phase = GamePhase::Settings;
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::CloseSettings => {
+            let ret = if session.settings_return == GamePhase::Settings {
+                GamePhase::Menu
+            } else {
+                session.settings_return
+            };
+            session.phase = ret;
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::AdjBgm(step) => {
+            session.settings.bgm_volume =
+                ((session.settings.bgm_volume * 10.0).round() + step as f32).clamp(0.0, 10.0)
+                    / 10.0;
+            session.settings.muted = false;
+            session.save_settings();
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::AdjSfx(step) => {
+            session.settings.sfx_volume =
+                ((session.settings.sfx_volume * 10.0).round() + step as f32).clamp(0.0, 10.0)
+                    / 10.0;
+            session.settings.muted = false;
+            session.save_settings();
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::ToggleMute => {
+            session.settings.muted = !session.settings.muted;
+            session.save_settings();
+        }
+        UiAction::AdjSens(step) => {
+            session.settings.mouse_sens =
+                ((session.settings.mouse_sens * 10.0).round() + step as f32).clamp(5.0, 20.0)
+                    / 10.0;
+            session.save_settings();
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::ToggleFullscreen => {
+            session.settings.fullscreen = !session.settings.fullscreen;
+            session.save_settings();
+            sfx.0.push(SfxKind::Click);
+        }
+        UiAction::ResetSettings => {
+            session.settings = crate::state::GameSettings::default();
+            session.save_settings();
+            sfx.0.push(SfxKind::Notif);
         }
         UiAction::SaveNow => {
             session.toast = if session.debug_mode {
@@ -1692,6 +1833,49 @@ pub fn update_board_selection_ui(
     }
 }
 
+fn opening_captions(t: f32) -> (&'static str, &'static str) {
+    if t < 3.5 {
+        (
+            "OPENING  ·  KOTA GEMAH RIPAH  ·  07.00",
+            "Satu kota. Ribuan mimpi. Sedikit loker yang jujur.",
+        )
+    } else if t < 7.0 {
+        (
+            "KOS PUTRA  &  WARUNG BU SARI",
+            "Mulai dari nol. Jaga motor, tahan lapar, cari jalan naik.",
+        )
+    } else if t < 10.5 {
+        (
+            "PARKIRAN KOPDUS  ·  MERAH BURGUNDI",
+            "Jangan cuekin pelanggan... atau pulang tanpa bayar.",
+        )
+    } else {
+        ("INFO LOKER", "Hidup itu keras. Untung ada info loker.")
+    }
+}
+
+pub fn update_opening_ui(
+    session: Res<GameSession>,
+    mut shot_q: Query<&mut Text, (With<OpeningShotText>, Without<OpeningSubText>)>,
+    mut sub_q: Query<&mut Text, (With<OpeningSubText>, Without<OpeningShotText>)>,
+    mut bar_q: Query<&mut Node, With<OpeningBarFill>>,
+) {
+    if session.phase != GamePhase::Opening {
+        return;
+    }
+    let (shot, sub) = opening_captions(session.opening_time);
+    if let Ok(mut t) = shot_q.single_mut() {
+        **t = shot.into();
+    }
+    if let Ok(mut t) = sub_q.single_mut() {
+        **t = sub.into();
+    }
+    if let Ok(mut n) = bar_q.single_mut() {
+        let pct = (session.opening_time / crate::state::OPENING_DURATION).clamp(0.0, 1.0) * 100.0;
+        n.width = Val::Percent(pct);
+    }
+}
+
 pub fn rebuild_modal_ui(
     mut commands: Commands,
     session: Res<GameSession>,
@@ -1723,7 +1907,20 @@ pub fn rebuild_modal_ui(
         ^ (if session.has_fan { 1 << 51 } else { 0 })
         ^ (if session.has_vest { 1 << 52 } else { 0 })
         ^ (if session.has_laptop { 1 << 53 } else { 0 })
-        ^ ((session.buku_nasib.unlocked_endings.len() as u64) << 40);
+        ^ ((session.buku_nasib.unlocked_endings.len() as u64) << 40)
+        ^ (((session.settings.bgm_volume * 100.0).round() as u64) << 3)
+        ^ (((session.settings.sfx_volume * 100.0).round() as u64) << 10)
+        ^ (((session.settings.mouse_sens * 100.0).round() as u64) << 26)
+        ^ (if session.settings.muted { 1 << 61 } else { 0 })
+        ^ (if session.settings.fullscreen {
+            1 << 62
+        } else {
+            0
+        })
+        ^ ((session.roulette_shown as u64) << 33)
+        ^ (if session.roulette_settled { 1 << 39 } else { 0 })
+        ^ ((session.help_return as u64) << 47)
+        ^ ((session.settings_return as u64) << 54);
 
     if cache.last_phase == Some(session.phase) && cache.last_revision == rev {
         return;
@@ -1741,9 +1938,12 @@ pub fn rebuild_modal_ui(
     }
     if let Ok(mut bg) = bg_q.single_mut() {
         *bg = match session.phase {
-            GamePhase::Playing | GamePhase::Jakarta => BackgroundColor(Color::NONE),
-            GamePhase::Menu => BackgroundColor(Color::srgba(0.03, 0.06, 0.06, 0.30)),
-            GamePhase::Pause => BackgroundColor(Color::srgba(0.03, 0.05, 0.07, 0.56)),
+            GamePhase::Playing | GamePhase::Jakarta | GamePhase::Opening | GamePhase::Menu => {
+                BackgroundColor(Color::NONE)
+            }
+            GamePhase::Pause | GamePhase::Settings => {
+                BackgroundColor(Color::srgba(0.03, 0.05, 0.07, 0.54))
+            }
             GamePhase::Board => BackgroundColor(Color::srgba(0.05, 0.03, 0.01, 0.52)),
             GamePhase::Phone => BackgroundColor(Color::srgba(0.02, 0.04, 0.05, 0.50)),
             _ => BackgroundColor(Color::srgba(0.03, 0.04, 0.06, 0.56)),
@@ -1754,6 +1954,9 @@ pub fn rebuild_modal_ui(
         .entity(host)
         .with_children(|root| match session.phase {
             GamePhase::Playing => {}
+            GamePhase::Opening => build_opening_overlay(root, &session, &fonts),
+            GamePhase::Roulette => build_roulette_card(root, &session, &fonts),
+            GamePhase::Settings => build_settings_card(root, &session, &fonts),
             GamePhase::Jakarta => {
                 root.spawn((
                     Node {
@@ -1770,12 +1973,12 @@ pub fn rebuild_modal_ui(
                 ))
                 .with_children(|c| {
                     c.spawn((
-                        Text::new("JAKARTA   /   LATIHAN ANGKOT"),
+                        Text::new("SIMPANG KEMAKMURAN  ·  LATIHAN ANGKOT"),
                         tf(&fonts.bold, 13.),
                         TextColor(C_GOLD),
                     ));
                     c.spawn((
-                        Text::new("Fatmawati  ·  Jl. TB Simatupang"),
+                        Text::new("Jl. Raya Kemakmuran  ·  Koridor Layang"),
                         tf(&fonts.bold, 17.),
                         TextColor(C_TEXT),
                     ));
@@ -1958,8 +2161,9 @@ fn build_pause_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                 "Panduan Kontrol [H]",
                 C_BG_SOFT,
                 C_TEXT,
-                UiAction::SetPhase(GamePhase::Help),
+                UiAction::OpenHowTo,
             ),
+            ("Pengaturan [O]", C_BG_SOFT, C_TEXT, UiAction::OpenSettings),
             (
                 "Kembali ke Menu Utama",
                 Color::srgba(0.66, 0.22, 0.20, 0.92),
@@ -1986,250 +2190,1031 @@ fn build_pause_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
     });
 }
 
-fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts: &UiFonts) {
+fn build_opening_overlay(root: &mut ChildSpawnerCommands, session: &GameSession, fonts: &UiFonts) {
+    let (shot, sub) = opening_captions(session.opening_time);
+    let pct = (session.opening_time / crate::state::OPENING_DURATION).clamp(0.0, 1.0) * 100.0;
+
+    // Bar sinematik atas (widescreen letterbox)
     root.spawn((
         Node {
-            width: Val::Percent(90.0),
-            max_width: Val::Px(790.0),
-            padding: UiRect::all(Val::Px(26.0)),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(12.0),
-            border: UiRect::all(Val::Px(2.5)),
-            border_radius: BorderRadius::all(Val::Px(20.0)),
+            position_type: PositionType::Absolute,
+            top: Val::Px(0.0),
+            left: Val::Px(0.0),
+            right: Val::Px(0.0),
+            height: Val::Px(62.0),
+            padding: UiRect::axes(Val::Px(28.0), Val::Px(0.0)),
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
             ..default()
         },
-        BackgroundColor(Color::srgba(0.07, 0.16, 0.13, 0.95)),
-        BorderColor::all(C_GOLD),
+        BackgroundColor(Color::srgba(0.03, 0.05, 0.05, 0.86)),
     ))
-    .with_children(|c| {
-        c.spawn((
+    .with_children(|top| {
+        top.spawn((
+            OpeningShotText,
+            Text::new(shot),
+            tf(&fonts.bold, 12.5),
+            TextColor(C_GOLD),
+        ));
+        top.spawn((
+            Button,
             Node {
-                align_self: AlignSelf::FlexStart,
-                padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)),
+                padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
                 border_radius: BorderRadius::all(Val::Px(99.0)),
-                border: UiRect::all(Val::Px(1.2)),
+                border: UiRect::all(Val::Px(1.5)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.98, 0.80, 0.22, 0.18)),
+            BackgroundColor(Color::srgba(0.98, 0.80, 0.22, 0.16)),
             BorderColor::all(C_GOLD),
+            observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                q.0.push(UiAction::SkipOpening)
+            }),
             children![(
-                Text::new("KOTA GEMAH RIPAH  ·  TELUK AMBO, MALUKA"),
-                tf(&fonts.bold, 11.0),
+                Text::new("Lewati Intro [Esc]"),
+                tf(&fonts.bold, 12.0),
                 TextColor(C_GOLD)
             )],
         ));
-        c.spawn((
-            Text::new("INFO LOKER"),
-            tf(&fonts.bold, 42.0),
-            TextColor(C_TEXT),
-        ));
-        c.spawn((
-            Text::new("\"Hidup itu keras. Untung ada info loker.\""),
-            tf(&fonts.hand, 19.0),
-            TextColor(C_GOLD),
-        ));
-        c.spawn(Node {
-            flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(10.0),
-            width: Val::Percent(100.0),
+    });
+
+    // Bar sinematik bawah + narasi + progress bar emas
+    root.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(0.0),
+            left: Val::Px(0.0),
+            right: Val::Px(0.0),
+            height: Val::Px(92.0),
+            padding: UiRect::axes(Val::Px(32.0), Val::Px(12.0)),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(10.0),
             ..default()
-        })
-        .with_children(|row| {
-            for (i, bg) in session.content.backgrounds().iter().enumerate() {
-                let sel = i == session.selected_bg_idx;
-                row.spawn((
-                    Button,
-                    Node {
-                        flex_grow: 1.0,
-                        flex_basis: Val::Px(0.0),
-                        padding: UiRect::all(Val::Px(12.0)),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(4.0),
-                        border: UiRect::all(Val::Px(if sel { 2.5 } else { 1.0 })),
-                        border_radius: BorderRadius::all(Val::Px(10.0)),
-                        ..default()
-                    },
-                    BackgroundColor(if sel {
-                        Color::srgba(0.98, 0.80, 0.22, 0.16)
-                    } else {
-                        C_BG_SOFT
-                    }),
-                    BorderColor::all(if sel {
-                        C_GOLD
-                    } else {
-                        Color::srgba(1.0, 1.0, 1.0, 0.15)
-                    }),
-                    observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
-                        q.0.push(UiAction::SelectBg(i))
-                    }),
-                ))
-                .with_children(|card| {
-                    card.spawn((
-                        Text::new(format!("[{}] {}", i + 1, bg.nama)),
-                        tf(&fonts.bold, 13.5),
-                        TextColor(if sel { C_GOLD } else { C_TEXT }),
-                    ));
-                    card.spawn((
-                        Text::new(format!(
-                            "Modal: Rp {}\nUtang: Rp {}\nIjazah: {}",
-                            fmt_rp(bg.uang),
-                            fmt_rp(bg.utang),
-                            if bg.ijazah { "Ada" } else { "Tidak" }
-                        )),
-                        tf(&fonts.body, 11.5),
-                        TextColor(C_MUTED),
+        },
+        BackgroundColor(Color::srgba(0.03, 0.05, 0.05, 0.86)),
+    ))
+    .with_children(|bot| {
+        bot.spawn((
+            OpeningSubText,
+            Text::new(sub),
+            tf(&fonts.hand, 23.0),
+            TextColor(Color::srgb(1.0, 0.96, 0.86)),
+        ));
+        bot.spawn((
+            Node {
+                width: Val::Px(460.0),
+                height: Val::Px(4.0),
+                border_radius: BorderRadius::all(Val::Px(99.0)),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.18)),
+            children![(
+                OpeningBarFill,
+                Node {
+                    width: Val::Percent(pct),
+                    height: Val::Percent(100.0),
+                    border_radius: BorderRadius::all(Val::Px(99.0)),
+                    ..default()
+                },
+                BackgroundColor(C_GOLD)
+            )],
+        ));
+    });
+}
+
+fn spawn_setting_row(
+    parent: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    label: &str,
+    value_text: String,
+    pct: f32,
+    dec: UiAction,
+    inc: UiAction,
+) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Percent(100.0),
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(9.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                border_radius: BorderRadius::all(Val::Px(10.0)),
+                border: UiRect::all(Val::Px(1.2)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.05)),
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.14)),
+        ))
+        .with_children(|box_col| {
+            box_col
+                .spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                })
+                .with_children(|hdr| {
+                    hdr.spawn((Text::new(label), tf(&fonts.bold, 12.5), TextColor(C_TEXT)));
+                    hdr.spawn((
+                        Text::new(value_text),
+                        tf(&fonts.typewriter, 12.5),
+                        TextColor(C_GOLD),
                     ));
                 });
-            }
+            box_col
+                .spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(10.0),
+                    ..default()
+                })
+                .with_children(|ctrl| {
+                    spawn_action_button(ctrl, fonts, " - ", C_BG_SOFT, C_TEXT, dec);
+                    ctrl.spawn((
+                        Node {
+                            flex_grow: 1.0,
+                            height: Val::Px(9.0),
+                            border_radius: BorderRadius::all(Val::Px(99.0)),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.16)),
+                        children![(
+                            Node {
+                                width: Val::Percent(pct.clamp(0.0, 100.0)),
+                                height: Val::Percent(100.0),
+                                border_radius: BorderRadius::all(Val::Px(99.0)),
+                                ..default()
+                            },
+                            BackgroundColor(C_GOLD)
+                        )],
+                    ));
+                    spawn_action_button(ctrl, fonts, " + ", C_BG_SOFT, C_TEXT, inc);
+                });
         });
+}
+
+fn build_roulette_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts: &UiFonts) {
+    let idx = session.roulette_shown % crate::state::FATE_CARDS.len();
+    let card = crate::state::FATE_CARDS[idx];
+    let rarity_col = match card.rarity {
+        "HOKI" => C_GOLD,
+        "LANGKA" => Color::srgb(0.76, 0.48, 0.98),
+        "BIASA" => C_BLUE,
+        _ => C_GREEN,
+    };
+
+    root.spawn((
+        Node {
+            width: Val::Px(640.0),
+            padding: UiRect::all(Val::Px(26.0)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(13.0),
+            border: UiRect::all(Val::Px(3.0)),
+            border_radius: BorderRadius::all(Val::Px(22.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.05, 0.12, 0.11, 0.96)),
+        BorderColor::all(if session.roulette_settled {
+            rarity_col
+        } else {
+            C_GOLD
+        }),
+    ))
+    .with_children(|c| {
+        c.spawn((
+            Text::new(if session.roulette_settled {
+                "TAKDIRMU SUDAH DITENTUKAN!"
+            } else {
+                "MEMUTAR RODA TAKDIR NASIB..."
+            }),
+            tf(&fonts.bold, 13.0),
+            TextColor(C_GOLD),
+        ));
+
         c.spawn(Node {
             flex_direction: FlexDirection::Row,
-            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(8.0),
+            ..default()
+        })
+        .with_children(|dots| {
+            for i in 0..crate::state::FATE_CARDS.len() {
+                let active = i == idx;
+                dots.spawn((
+                    Node {
+                        width: Val::Px(if active { 46.0 } else { 18.0 }),
+                        height: Val::Px(10.0),
+                        border_radius: BorderRadius::all(Val::Px(99.0)),
+                        border: UiRect::all(Val::Px(if active { 2.0 } else { 0.0 })),
+                        ..default()
+                    },
+                    BackgroundColor(if active {
+                        rarity_col
+                    } else {
+                        Color::srgba(1.0, 1.0, 1.0, 0.18)
+                    }),
+                    BorderColor::all(Color::WHITE),
+                ));
+            }
+        });
+
+        c.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                padding: UiRect::all(Val::Px(20.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                border: UiRect::all(Val::Px(2.5)),
+                border_radius: BorderRadius::all(Val::Px(16.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.11, 0.18, 0.17, 0.96)),
+            BorderColor::all(rarity_col),
+        ))
+        .with_children(|f| {
+            f.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|hdr| {
+                hdr.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(3.0)),
+                        border_radius: BorderRadius::all(Val::Px(99.0)),
+                        ..default()
+                    },
+                    BackgroundColor(rarity_col),
+                    children![(
+                        Text::new(card.rarity),
+                        tf(&fonts.bold, 10.5),
+                        TextColor(C_INK)
+                    )],
+                ));
+                hdr.spawn((
+                    Text::new(format!(
+                        "{:02}:{:02} · {}",
+                        card.clock_h.floor() as u32,
+                        (card.clock_h.fract() * 60.0) as u32,
+                        card.district
+                    )),
+                    tf(&fonts.bold, 11.5),
+                    TextColor(C_HOME),
+                ));
+            });
+            f.spawn((
+                Text::new(card.title),
+                tf(&fonts.bold, 30.0),
+                TextColor(C_TEXT),
+            ));
+            f.spawn((
+                Text::new(format!("Suasana: {}", card.crowd_vibe)),
+                tf(&fonts.body, 12.5),
+                TextColor(Color::srgb(0.86, 0.94, 0.90)),
+            ));
+            f.spawn((
+                Text::new(format!("\"{}\"", card.twist)),
+                tf(&fonts.hand, 20.0),
+                TextColor(C_GOLD),
+            ));
+            f.spawn((
+                Text::new(format!(
+                    "Modal: Rp {}   ·   Utang: Rp {}   ·   Ijazah: {}",
+                    fmt_rp(card.uang),
+                    fmt_rp(card.utang),
+                    if card.ijazah { "Ada" } else { "Tidak" }
+                )),
+                tf(&fonts.typewriter, 12.0),
+                TextColor(C_TEXT),
+            ));
+        });
+
+        c.spawn(Node {
+            flex_direction: FlexDirection::Row,
             column_gap: Val::Px(10.0),
-            row_gap: Val::Px(8.0),
             ..default()
         })
         .with_children(|btns| {
-            let status = if session.has_saved_run {
-                "Terisi"
-            } else {
-                "Kosong"
-            };
-            spawn_action_button(
-                btns,
-                fonts,
-                &format!("[V] Slot {} · {status}", session.save_slot + 1),
-                C_BLUE,
-                Color::WHITE,
-                UiAction::NextSlot,
-            );
-            spawn_action_button(
-                btns,
-                fonts,
-                if session.confirm_overwrite {
-                    "TIMPA SAVE [Enter]"
-                } else {
-                    "MULAI RUN BARU [Enter]"
-                },
-                if session.confirm_overwrite {
-                    C_RED
-                } else {
-                    C_ORANGE
-                },
-                Color::WHITE,
-                UiAction::StartRun,
-            );
-            if session.has_saved_run {
+            if session.roulette_settled {
                 spawn_action_button(
                     btns,
                     fonts,
-                    "LANJUT SAVE [C]",
+                    "GAS MULAI! [Enter]",
                     C_GREEN,
                     Color::WHITE,
-                    UiAction::ContinueSave,
+                    UiAction::ConfirmFate,
+                );
+            } else {
+                spawn_action_button(
+                    btns,
+                    fonts,
+                    "Hentikan Sekarang [Spasi]",
+                    C_ORANGE,
+                    Color::WHITE,
+                    UiAction::ConfirmFate,
                 );
             }
             spawn_action_button(
                 btns,
                 fonts,
-                "BUKU NASIB [B]",
-                C_BG_SOFT,
-                C_TEXT,
-                UiAction::SetPhase(GamePhase::BukuNasib),
-            );
-            spawn_action_button(
-                btns,
-                fonts,
-                "KREDIT [K]",
+                "Kembali [Esc]",
                 C_BG_SOFT,
                 C_MUTED,
-                UiAction::SetPhase(GamePhase::Credits),
+                UiAction::SetPhase(GamePhase::Menu),
             );
         });
-        let note = if session.confirm_overwrite {
-            "Progres lama di slot ini akan diganti. [Enter] Timpa atau [Esc] Batal."
-        } else if session.save_failed {
-            "Gagal membaca atau menulis save. Periksa folder penyimpanan atau pilih slot lain."
-        } else {
-            "[V] Ganti slot   ·   [F5] Simpan saat bermain   ·   Buku Nasib berlaku untuk semua slot."
-        };
-        c.spawn((Text::new(note), tf(&fonts.body, 12.0), TextColor(C_GOLD)));
     });
 }
 
-fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts, session: &GameSession) {
-    let objective = session.current_objective();
-    let parking = session.is_parking_job() && !session.driving_angkot && !session.driving_ambulans;
-    spawn_card(root, 720.0, C_GOLD, |c| {
+fn build_settings_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts: &UiFonts) {
+    let s = &session.settings;
+    root.spawn((
+        Node {
+            width: Val::Px(490.0),
+            padding: UiRect::all(Val::Px(24.0)),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(11.0),
+            border: UiRect::all(Val::Px(2.5)),
+            border_radius: BorderRadius::all(Val::Px(18.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.06, 0.14, 0.12, 0.96)),
+        BorderColor::all(C_GOLD),
+    ))
+    .with_children(|c| {
         c.spawn((
-            Text::new(if parking {
-                "PANDUAN SHIFT  /  KOPDUS"
-            } else {
-                "PANDUAN SHIFT  /  PEKERJAAN AKTIF"
-            }),
-            tf(&fonts.bold, 19.0),
+            Text::new("PENGATURAN"),
+            tf(&fonts.bold, 26.0),
             TextColor(C_GOLD),
         ));
-        for (col, title, desc) in [
-            (
-                C_GOLD,
-                "1   Berangkat dari Kos Putra",
-                "Gerakkan mouse untuk melihat sekitar, jalan dengan WASD, tahan Shift untuk lari. Ikuti panah kuning ke tujuan. Tekan M untuk melihat rute atau mencoba latihan angkot TB Simatupang.",
-            ),
-            (
-                C_ORANGE,
-                if parking {
-                    "2   Pandu tiga kendaraan masuk"
-                } else {
-                    objective.title.as_str()
-                },
-                if parking {
-                    "Kamu sudah bekerja di Kopdus. Dekati kendaraan bertanda kuning dan tekan E dalam 60 detik. Motor memberi Rp2.000, mobil Rp5.000. Bantu keluar untuk tip. Hanya kendaraan masuk yang menambah target."
-                } else {
-                    objective.hint.as_str()
-                },
-            ),
-            (
-                C_HOME,
-                "3   Pulang untuk gajian",
-                if parking {
-                    "Saat hitungan mencapai 3/3, ikuti rute pulang. Tekan E di Kos Putra untuk tidur. Upah, setoran Rp20.000 dan biaya hidup dihitung saat berganti hari."
-                } else {
-                    "Selesaikan target lalu kembali ke Kos Putra. Turun dari kendaraan dengan F. Tekan E di depan kos untuk tidur dan menerima upah."
-                },
-            ),
-            (
-                C_WORK,
-                "Setelah itu, pilih kariermu",
-                "Buka HP dengan Tab untuk melihat status dan membeli perlengkapan. Ingin ganti kerja? Tekan E di papan loker, cek perekrut [C] dan alamat [I] sebelum melamar [Enter]. Buka lagi panduan dengan H.",
-            ),
-        ] {
-            c.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    padding: UiRect::all(Val::Px(10.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(2.0),
-                    border: UiRect::all(Val::Px(1.5)),
-                    border_radius: BorderRadius::all(Val::Px(8.0)),
-                    ..default()
-                },
-                BackgroundColor(C_BG_SOFT),
-                BorderColor::all(col),
-                children![
-                    (Text::new(title), tf(&fonts.bold, 13.0), TextColor(col)),
-                    (Text::new(desc), tf(&fonts.body, 11.5), TextColor(C_TEXT)),
-                ],
-            ));
-        }
-        spawn_action_button(
+        c.spawn((
+            Text::new("Perubahan langsung aktif & tersimpan otomatis."),
+            tf(&fonts.body, 11.5),
+            TextColor(C_MUTED),
+        ));
+        spawn_setting_row(
             c,
             fonts,
-            "LANJUT BERMAIN  [Enter]",
-            C_ORANGE,
-            Color::WHITE,
-            UiAction::SetPhase(GamePhase::Playing),
+            "Musik Latar (BGM)",
+            format!("{:.0}%", s.bgm_volume * 100.0),
+            s.bgm_volume * 100.0,
+            UiAction::AdjBgm(-1),
+            UiAction::AdjBgm(1),
         );
+        spawn_setting_row(
+            c,
+            fonts,
+            "Efek Suara (SFX)",
+            format!("{:.0}%", s.sfx_volume * 100.0),
+            s.sfx_volume * 100.0,
+            UiAction::AdjSfx(-1),
+            UiAction::AdjSfx(1),
+        );
+        spawn_setting_row(
+            c,
+            fonts,
+            "Sensitivitas Mouse",
+            format!("{:.1}x", s.mouse_sens),
+            ((s.mouse_sens - 0.5) / 1.5) * 100.0,
+            UiAction::AdjSens(-1),
+            UiAction::AdjSens(1),
+        );
+        c.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(10.0),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Button,
+                Node {
+                    flex_grow: 1.0,
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(10.0)),
+                    justify_content: JustifyContent::Center,
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(10.0)),
+                    ..default()
+                },
+                BackgroundColor(if s.muted { C_RED } else { C_GREEN }),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.2)),
+                observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                    q.0.push(UiAction::ToggleMute)
+                }),
+                children![(
+                    Text::new(if s.muted {
+                        "Audio: BISU [M]"
+                    } else {
+                        "Audio: AKTIF [M]"
+                    }),
+                    tf(&fonts.bold, 12.0),
+                    TextColor(Color::WHITE)
+                )],
+            ));
+            row.spawn((
+                Button,
+                Node {
+                    flex_grow: 1.0,
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(10.0)),
+                    justify_content: JustifyContent::Center,
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(10.0)),
+                    ..default()
+                },
+                BackgroundColor(if s.fullscreen { C_BLUE } else { C_BG_SOFT }),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.2)),
+                observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                    q.0.push(UiAction::ToggleFullscreen)
+                }),
+                children![(
+                    Text::new(if s.fullscreen {
+                        "Layar: Penuh"
+                    } else {
+                        "Layar: Jendela"
+                    }),
+                    tf(&fonts.bold, 12.0),
+                    TextColor(Color::WHITE)
+                )],
+            ));
+        });
+        c.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            margin: UiRect::top(Val::Px(4.0)),
+            ..default()
+        })
+        .with_children(|bot| {
+            spawn_action_button(
+                bot,
+                fonts,
+                "Reset Default",
+                C_BG_SOFT,
+                C_MUTED,
+                UiAction::ResetSettings,
+            );
+            spawn_action_button(
+                bot,
+                fonts,
+                "Kembali [Esc]",
+                C_ORANGE,
+                Color::WHITE,
+                UiAction::CloseSettings,
+            );
+        });
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_menu_btn(
+    parent: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    label: &str,
+    bg: Color,
+    fg: Color,
+    border: Color,
+    action: UiAction,
+    size: f32,
+) {
+    parent.spawn((
+        Button,
+        Node {
+            width: Val::Percent(100.0),
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(Val::Px(1.5)),
+            border_radius: BorderRadius::all(Val::Px(10.0)),
+            ..default()
+        },
+        BackgroundColor(bg),
+        BorderColor::all(border),
+        observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| q.0.push(action)),
+        children![(Text::new(label), tf(&fonts.bold, size), TextColor(fg))],
+    ));
+}
+
+fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts: &UiFonts) {
+    // Panel editorial kiri ramping (390px) -> ~70% sisi kanan kota 3D terbuka penuh & hidup!
+    root.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(0.0),
+            top: Val::Px(0.0),
+            bottom: Val::Px(0.0),
+            width: Val::Px(392.0),
+            padding: UiRect {
+                left: Val::Px(30.0),
+                right: Val::Px(26.0),
+                top: Val::Px(32.0),
+                bottom: Val::Px(22.0),
+            },
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::SpaceBetween,
+            border: UiRect::right(Val::Px(2.5)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.05, 0.12, 0.10, 0.91)),
+        BorderColor::all(C_GOLD),
+    ))
+    .with_children(|panel| {
+        // Bagian atas: badge, judul besar, tagline
+        panel
+            .spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                ..default()
+            })
+            .with_children(|top| {
+                top.spawn((
+                    Node {
+                        align_self: AlignSelf::FlexStart,
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(3.0)),
+                        border_radius: BorderRadius::all(Val::Px(99.0)),
+                        border: UiRect::all(Val::Px(1.2)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.98, 0.80, 0.22, 0.18)),
+                    BorderColor::all(C_GOLD),
+                    children![(
+                        Text::new("KOTA GEMAH RIPAH"),
+                        tf(&fonts.bold, 10.5),
+                        TextColor(C_GOLD)
+                    )],
+                ));
+                top.spawn((
+                    Text::new("INFO LOKER"),
+                    tf(&fonts.bold, 50.0),
+                    TextColor(Color::srgb(1.0, 0.97, 0.90)),
+                ));
+                top.spawn((
+                    Node {
+                        width: Val::Px(64.0),
+                        height: Val::Px(3.5),
+                        border_radius: BorderRadius::all(Val::Px(99.0)),
+                        ..default()
+                    },
+                    BackgroundColor(C_GOLD),
+                ));
+                top.spawn((
+                    Text::new("\"Hidup itu keras. Untung ada info loker.\""),
+                    tf(&fonts.hand, 19.0),
+                    TextColor(C_GOLD),
+                ));
+            });
+
+        // Bagian tengah: tombol utama & pemilih latar belakang ringkas
+        panel
+            .spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(8.0),
+                ..default()
+            })
+            .with_children(|mid| {
+                if session.has_saved_run {
+                    spawn_menu_btn(
+                        mid,
+                        fonts,
+                        "LANJUTKAN SAVE  [C]",
+                        C_GREEN,
+                        Color::WHITE,
+                        Color::srgba(1.0, 1.0, 1.0, 0.26),
+                        UiAction::ContinueSave,
+                        14.0,
+                    );
+                }
+                spawn_menu_btn(
+                    mid,
+                    fonts,
+                    if session.confirm_overwrite {
+                        "TIMPA & PUTAR NASIB!"
+                    } else {
+                        "PUTAR NASIB (GACHA)!"
+                    },
+                    if session.confirm_overwrite {
+                        C_RED
+                    } else {
+                        C_ORANGE
+                    },
+                    Color::WHITE,
+                    Color::srgba(1.0, 1.0, 1.0, 0.28),
+                    UiAction::StartRoulette,
+                    14.0,
+                );
+                mid.spawn((
+                    Text::new("Atau tekan [Enter] untuk langsung mulai profil terpilih."),
+                    tf(&fonts.body, 9.5),
+                    TextColor(C_MUTED),
+                ));
+
+                // Pemilih profil ringkas 3 chip
+                mid.spawn((
+                    Text::new("PILIH LATAR BELAKANG [1-3]"),
+                    tf(&fonts.bold, 9.5),
+                    TextColor(C_MUTED),
+                    Node {
+                        margin: UiRect::top(Val::Px(6.0)),
+                        ..default()
+                    },
+                ));
+                mid.spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(5.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    for (i, short) in ["Perantau", "SMK", "PHK"].iter().enumerate() {
+                        let sel = i == session.selected_bg_idx;
+                        row.spawn((
+                            Button,
+                            Node {
+                                flex_grow: 1.0,
+                                padding: UiRect::axes(Val::Px(6.0), Val::Px(7.0)),
+                                justify_content: JustifyContent::Center,
+                                border: UiRect::all(Val::Px(if sel { 2.0 } else { 1.0 })),
+                                border_radius: BorderRadius::all(Val::Px(8.0)),
+                                ..default()
+                            },
+                            BackgroundColor(if sel {
+                                Color::srgba(0.98, 0.80, 0.22, 0.22)
+                            } else {
+                                C_BG_SOFT
+                            }),
+                            BorderColor::all(if sel {
+                                C_GOLD
+                            } else {
+                                Color::srgba(1.0, 1.0, 1.0, 0.14)
+                            }),
+                            observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                                q.0.push(UiAction::SelectBg(i))
+                            }),
+                            children![(
+                                Text::new(format!("[{}] {short}", i + 1)),
+                                tf(&fonts.bold, 11.0),
+                                TextColor(if sel { C_GOLD } else { C_TEXT })
+                            )],
+                        ));
+                    }
+                });
+                let bg = &session.content.backgrounds()
+                    [session.selected_bg_idx % session.content.backgrounds().len()];
+                mid.spawn((
+                    Text::new(format!(
+                        "{} · Modal Rp{} · Utang Rp{} · Ijazah: {}",
+                        bg.nama,
+                        fmt_rp(bg.uang),
+                        fmt_rp(bg.utang),
+                        if bg.ijazah { "Ada" } else { "Tidak" }
+                    )),
+                    tf(&fonts.body, 10.5),
+                    TextColor(Color::srgb(0.86, 0.92, 0.88)),
+                ));
+
+                // Navigasi fitur penting: Cara Bermain, Pengaturan, Putar Intro
+                mid.spawn(Node {
+                    height: Val::Px(4.0),
+                    ..default()
+                });
+                spawn_menu_btn(
+                    mid,
+                    fonts,
+                    "Cara Bermain  [H]",
+                    Color::srgba(0.16, 0.30, 0.25, 0.92),
+                    C_TEXT,
+                    Color::srgba(0.98, 0.80, 0.22, 0.35),
+                    UiAction::OpenHowTo,
+                    12.5,
+                );
+                mid.spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(6.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        Button,
+                        Node {
+                            flex_grow: 1.0,
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(9.0)),
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(Val::Px(1.2)),
+                            border_radius: BorderRadius::all(Val::Px(9.0)),
+                            ..default()
+                        },
+                        BackgroundColor(C_BG_SOFT),
+                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.18)),
+                        observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                            q.0.push(UiAction::OpenSettings)
+                        }),
+                        children![(
+                            Text::new("Pengaturan [O]"),
+                            tf(&fonts.bold, 11.5),
+                            TextColor(C_TEXT)
+                        )],
+                    ));
+                    row.spawn((
+                        Button,
+                        Node {
+                            flex_grow: 1.0,
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(9.0)),
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(Val::Px(1.2)),
+                            border_radius: BorderRadius::all(Val::Px(9.0)),
+                            ..default()
+                        },
+                        BackgroundColor(C_BG_SOFT),
+                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.18)),
+                        observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                            q.0.push(UiAction::PlayOpening)
+                        }),
+                        children![(
+                            Text::new("Putar Intro [I]"),
+                            tf(&fonts.bold, 11.5),
+                            TextColor(C_GOLD)
+                        )],
+                    ));
+                });
+            });
+
+        // Bagian bawah: slot save + Buku Nasib + Kredit
+        panel
+            .spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(7.0),
+                ..default()
+            })
+            .with_children(|bot| {
+                let status = if session.has_saved_run {
+                    "Terisi"
+                } else {
+                    "Kosong"
+                };
+                bot.spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(6.0),
+                    ..default()
+                })
+                .with_children(|r| {
+                    r.spawn((
+                        Button,
+                        Node {
+                            flex_grow: 1.3,
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(7.0)),
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(Val::Px(1.2)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.16, 0.36, 0.56, 0.90)),
+                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.2)),
+                        observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                            q.0.push(UiAction::NextSlot)
+                        }),
+                        children![(
+                            Text::new(format!("[V] Slot {} · {status}", session.save_slot + 1)),
+                            tf(&fonts.bold, 11.0),
+                            TextColor(Color::WHITE)
+                        )],
+                    ));
+                    r.spawn((
+                        Button,
+                        Node {
+                            flex_grow: 1.0,
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(7.0)),
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(Val::Px(1.2)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            ..default()
+                        },
+                        BackgroundColor(C_BG_SOFT),
+                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.16)),
+                        observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                            q.0.push(UiAction::SetPhase(GamePhase::BukuNasib))
+                        }),
+                        children![(
+                            Text::new("Buku Nasib"),
+                            tf(&fonts.bold, 11.0),
+                            TextColor(C_TEXT)
+                        )],
+                    ));
+                    r.spawn((
+                        Button,
+                        Node {
+                            flex_grow: 0.8,
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(7.0)),
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(Val::Px(1.2)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            ..default()
+                        },
+                        BackgroundColor(C_BG_SOFT),
+                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.16)),
+                        observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                            q.0.push(UiAction::SetPhase(GamePhase::Credits))
+                        }),
+                        children![(
+                            Text::new("Kredit"),
+                            tf(&fonts.bold, 11.0),
+                            TextColor(C_MUTED)
+                        )],
+                    ));
+                });
+                let note = if session.confirm_overwrite {
+                    "Slot sudah terisi! [Enter] Timpa atau [Esc] Batal."
+                } else if session.save_failed {
+                    "Gagal membaca/menulis save. Cek folder atau ganti slot."
+                } else if session.settings.muted {
+                    "Audio dibisukan · Buka Pengaturan [O] untuk menyalakan."
+                } else {
+                    "Musik latar aktif · v0.19 Kota Gemah Ripah"
+                };
+                bot.spawn((Text::new(note), tf(&fonts.body, 10.5), TextColor(C_GOLD)));
+            });
+    });
+}
+
+fn spawn_key_chip(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, key: &str, desc: &str) {
+    parent
+        .spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(9.0),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Node {
+                    min_width: Val::Px(64.0),
+                    padding: UiRect::axes(Val::Px(7.0), Val::Px(3.0)),
+                    justify_content: JustifyContent::Center,
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.18, 0.24, 0.22)),
+                BorderColor::all(C_GOLD),
+                children![(Text::new(key), tf(&fonts.bold, 10.5), TextColor(C_GOLD))],
+            ));
+            row.spawn((Text::new(desc), tf(&fonts.body, 11.0), TextColor(C_TEXT)));
+        });
+}
+
+fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts, session: &GameSession) {
+    let from_menu = session.help_return == GamePhase::Menu;
+    root.spawn((
+        Node {
+            width: Val::Percent(92.0),
+            max_width: Val::Px(880.0),
+            padding: UiRect::all(Val::Px(22.0)),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(12.0),
+            border: UiRect::all(Val::Px(2.5)),
+            border_radius: BorderRadius::all(Val::Px(18.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.06, 0.14, 0.12, 0.96)),
+        BorderColor::all(C_GOLD),
+    ))
+    .with_children(|c| {
+        c.spawn((
+            Text::new("CARA BERMAIN  ·  KOTA GEMAH RIPAH"),
+            tf(&fonts.bold, 21.0),
+            TextColor(C_GOLD),
+        ));
+        c.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(14.0),
+            align_items: AlignItems::Stretch,
+            ..default()
+        })
+        .with_children(|cols| {
+            // Kolom kiri: alur 1 hari
+            cols.spawn(Node {
+                flex_grow: 1.25,
+                flex_basis: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(8.0),
+                ..default()
+            })
+            .with_children(|left| {
+                left.spawn((
+                    Text::new("ALUR SATU HARI"),
+                    tf(&fonts.bold, 11.0),
+                    TextColor(C_HOME),
+                ));
+                for (col, title, desc) in [
+                    (
+                        C_GOLD,
+                        "1. Mulai dari Kos Putra",
+                        "Ikuti panah kuning atau buka Peta [M]. Mampir Warung Bu Sari bila butuh makan.",
+                    ),
+                    (
+                        C_ORANGE,
+                        "2. Kerja Nyata (Parkir KOPDUS / Angkot / Ambulans)",
+                        "Motor & mobil datang acak dengan countdown 60 dtk. Tekan [E] sebelum habis (motor Rp2rb, mobil Rp5rb) atau pelanggan marah & pergi tanpa bayar!",
+                    ),
+                    (
+                        C_BLUE,
+                        "3. Cek Loker & Hindari Scam",
+                        "Baca Papan Info Loker [E]: Chat perekrut [C], Cek alamat [I], Lapor palsu [Q], baru Lamar [Enter]. Jauhi pinjol DanaKilat bila tidak kepepet (HP retak saat utang!).",
+                    ),
+                    (
+                        C_HOME,
+                        "4. Pulang & Gajian",
+                        "Kembali ke Kos Putra [E] untuk tidur. Upah cair sesuai kerja nyata, dikurangi setoran & biaya hidup.",
+                    ),
+                ] {
+                    left.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            padding: UiRect::all(Val::Px(9.0)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(2.0),
+                            border: UiRect::all(Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            ..default()
+                        },
+                        BackgroundColor(C_BG_SOFT),
+                        BorderColor::all(col),
+                        children![
+                            (Text::new(title), tf(&fonts.bold, 12.0), TextColor(col)),
+                            (Text::new(desc), tf(&fonts.body, 11.0), TextColor(C_TEXT)),
+                        ],
+                    ));
+                }
+            });
+
+            // Kolom kanan: keycap kontrol lengkap
+            cols.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    flex_basis: Val::Px(0.0),
+                    padding: UiRect::all(Val::Px(12.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(7.0),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(10.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.04)),
+                BorderColor::all(Color::srgba(0.98, 0.80, 0.22, 0.35)),
+            ))
+            .with_children(|right| {
+                right.spawn((
+                    Text::new("KONTROL KEYBOARD & MOUSE"),
+                    tf(&fonts.bold, 11.0),
+                    TextColor(C_GOLD),
+                ));
+                for (k, d) in [
+                    ("WASD", "Jalan / setir angkot & ambulans"),
+                    ("Mouse", "Lihat sekitar & scroll zoom kamera"),
+                    ("Shift", "Lari cepat (+15% dgn Sepatu Kerja)"),
+                    ("E", "Interaksi: Parkir, Loker, Warung, Kos"),
+                    ("F / G", "Naik kendaraan / toggle sirene ambulans"),
+                    ("Spasi", "Rem kendaraan / lewati intro"),
+                    ("Tab", "Buka HP SakuWarga (Status/Chat/Toko)"),
+                    ("M", "Peta kota & koridor Simpang Kemakmuran"),
+                    ("O", "Pengaturan audio, sensitivitas, layar"),
+                    ("F5", "Simpan progres manual"),
+                    ("Esc", "Menu Jeda / kembali"),
+                ] {
+                    spawn_key_chip(right, fonts, k, d);
+                }
+            });
+        });
+
+        c.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::FlexEnd,
+            column_gap: Val::Px(10.0),
+            ..default()
+        })
+        .with_children(|bot| {
+            spawn_action_button(
+                bot,
+                fonts,
+                if from_menu {
+                    "Kembali ke Menu [Esc]"
+                } else {
+                    "LANJUT [Enter]"
+                },
+                C_ORANGE,
+                Color::WHITE,
+                UiAction::CloseHelp,
+            );
+        });
     });
 }
 
@@ -2624,7 +3609,7 @@ fn build_big_map_card(
     .with_children(|c| {
         c.spawn((
             Text::new(format!(
-                "GEMAH RIPAH  ·  TELUK AMBO, MALUKA  ·  ({:.0}, {:.0})",
+                "KOTA GEMAH RIPAH  ·  ({:.0}, {:.0})",
                 session.player_pos.x, session.player_pos.y
             )),
             tf(&fonts.bold, 17.5),
@@ -2705,7 +3690,7 @@ fn build_big_map_card(
                 spawn_action_button(
                     leg,
                     fonts,
-                    "LATIHAN TB SIMATUPANG [J]",
+                    "LATIHAN SIMPANG KEMAKMURAN [J]",
                     C_GOLD,
                     C_BG_CARD,
                     UiAction::SetPhase(GamePhase::Jakarta),

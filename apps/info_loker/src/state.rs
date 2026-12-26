@@ -23,6 +23,99 @@ use il_platform::{
 
 pub const WORK_START_H: f32 = 7.0;
 pub const REAL_SECONDS_PER_GAME_HOUR: f32 = 90.0;
+pub const OPENING_DURATION: f32 = 14.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameSettings {
+    pub bgm_volume: f32,
+    pub sfx_volume: f32,
+    pub muted: bool,
+    pub mouse_sens: f32,
+    pub fullscreen: bool,
+}
+
+impl Default for GameSettings {
+    fn default() -> Self {
+        Self {
+            bgm_volume: 0.45,
+            sfx_volume: 0.65,
+            muted: false,
+            mouse_sens: 1.0,
+            fullscreen: false,
+        }
+    }
+}
+
+impl GameSettings {
+    pub fn clamp_all(&mut self) {
+        self.bgm_volume = self.bgm_volume.clamp(0.0, 1.0);
+        self.sfx_volume = self.sfx_volume.clamp(0.0, 1.0);
+        self.mouse_sens = self.mouse_sens.clamp(0.5, 2.0);
+    }
+
+    pub fn to_kv(&self) -> String {
+        format!(
+            "bgm_volume={:.2}\nsfx_volume={:.2}\nmuted={}\nmouse_sens={:.2}\nfullscreen={}\n",
+            self.bgm_volume, self.sfx_volume, self.muted, self.mouse_sens, self.fullscreen
+        )
+    }
+
+    pub fn from_kv(raw: &str) -> Self {
+        let mut s = Self::default();
+        for line in raw.lines() {
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let v = v.trim();
+            match k.trim() {
+                "bgm_volume" => {
+                    if let Ok(x) = v.parse::<f32>() {
+                        s.bgm_volume = x;
+                    }
+                }
+                "sfx_volume" => {
+                    if let Ok(x) = v.parse::<f32>() {
+                        s.sfx_volume = x;
+                    }
+                }
+                "muted" => {
+                    if let Ok(x) = v.parse::<bool>() {
+                        s.muted = x;
+                    }
+                }
+                "mouse_sens" => {
+                    if let Ok(x) = v.parse::<f32>() {
+                        s.mouse_sens = x;
+                    }
+                }
+                "fullscreen" => {
+                    if let Ok(x) = v.parse::<bool>() {
+                        s.fullscreen = x;
+                    }
+                }
+                _ => {}
+            }
+        }
+        s.clamp_all();
+        s
+    }
+
+    pub fn load(storage: &impl il_platform::Storage) -> Self {
+        storage
+            .read_string("settings")
+            .ok()
+            .flatten()
+            .map(|raw| Self::from_kv(&raw))
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, storage: &mut impl il_platform::Storage, debug_mode: bool) {
+        if debug_mode {
+            return;
+        }
+        let _ = storage.write_string("settings", &self.to_kv());
+    }
+}
 
 pub struct ObjectiveInfo {
     pub title: String,
@@ -33,10 +126,13 @@ pub struct ObjectiveInfo {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum GamePhase {
     #[default]
+    Opening,
     Menu,
+    Roulette,
     Playing,
     Pause,
     Help,
+    Settings,
     Phone,
     Board,
     Map,
@@ -46,6 +142,103 @@ pub enum GamePhase {
     Credits,
     Ending,
 }
+
+/// Kartu nasib awal untuk **Roda Takdir** (gacha gratis in-game, nol uang asli / nol judi).
+#[derive(Clone, Copy, Debug)]
+pub struct FateCard {
+    pub title: &'static str,
+    pub district: &'static str,
+    pub crowd_vibe: &'static str,
+    pub twist: &'static str,
+    pub rarity: &'static str,
+    pub job_id: &'static str,
+    pub clock_h: f32,
+    pub uang: i64,
+    pub utang: i64,
+    pub ijazah: bool,
+    pub spawn: Vec2,
+}
+
+pub const FATE_CARDS: [FateCard; 6] = [
+    FateCard {
+        title: "Tukang Parkir Liar",
+        district: "Pasar Mangga Muda (KOPDUS)",
+        crowd_vibe: "Padat motor parkir, abang gorengan & pembeli",
+        twist: "Modal nekat + peluit retak warisan abang lama",
+        rarity: "UMUM",
+        job_id: "tukang_parkir",
+        clock_h: 7.25,
+        uang: 220_000,
+        utang: 0,
+        ijazah: false,
+        spawn: Vec2::new(19.5, 9.2),
+    },
+    FateCard {
+        title: "Juru Parkir Shift Senja",
+        district: "Parkiran KOPDUS Merah Burgundi",
+        crowd_vibe: "Ramai jam pulang kantor, aspal basah senja",
+        twist: "Dapat rompi kusam (+tip lebih tipis, tapi aman)",
+        rarity: "UMUM",
+        job_id: "tukang_parkir",
+        clock_h: 17.55,
+        uang: 310_000,
+        utang: 0,
+        ijazah: false,
+        spawn: Vec2::new(19.5, 9.2),
+    },
+    FateCard {
+        title: "Kenek Angkot Koridor",
+        district: "Simpang Kemakmuran (Layang)",
+        crowd_vibe: "Macet merayap, lampu rem di aspal basah, baliho",
+        twist: "Hafal rute halte, tapi tagihan kos nunggak dikit",
+        rarity: "BIASA",
+        job_id: "supir_angkot",
+        clock_h: 17.75,
+        uang: 380_000,
+        utang: 150_000,
+        ijazah: false,
+        spawn: Vec2::new(14.5, -5.8),
+    },
+    FateCard {
+        title: "Perantau Gang Sempit",
+        district: "Gang Sempit Harapan (OSM Asli)",
+        crowd_vibe: "Gang berliku, ruko padat, jemuran & warga santai",
+        twist: "Nemu Rp 50rb di jalan, tapi belum punya ijazah",
+        rarity: "UMUM",
+        job_id: "tukang_parkir",
+        clock_h: 8.0,
+        uang: 450_000,
+        utang: 0,
+        ijazah: false,
+        spawn: PLAYER_SPAWN_POS,
+    },
+    FateCard {
+        title: "Relawan Ambulans Malam",
+        district: "Arteri Medika Jaya",
+        crowd_vibe: "Hujan rintik malam, sirene merah-biru menyala",
+        twist: "Gaji besar, tapi utang keluarga bikin deg-degan",
+        rarity: "LANGKA",
+        job_id: "supir_ambulans",
+        clock_h: 19.6,
+        uang: 620_000,
+        utang: 450_000,
+        ijazah: true,
+        spawn: Vec2::new(34.0, -6.2),
+    },
+    FateCard {
+        title: "Anak Magang Beruntung",
+        district: "Kawasan Menara Sudirja",
+        crowd_vibe: "Gedung tinggi berkaca, pekerja berdasi & macet",
+        twist: "Ijazah lengkap + modal lega, awas jebakan pinjol!",
+        rarity: "HOKI",
+        job_id: "tukang_parkir",
+        clock_h: 9.0,
+        uang: 880_000,
+        utang: 200_000,
+        ijazah: true,
+        spawn: Vec2::new(-14.8, -6.3),
+    },
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParkQuoteKind {
@@ -142,6 +335,14 @@ pub struct GameSession {
     pub has_fan: bool,
     pub has_vest: bool,
     pub has_laptop: bool,
+    pub settings: GameSettings,
+    pub opening_time: f32,
+    pub roulette_time: f32,
+    pub roulette_target: usize,
+    pub roulette_shown: usize,
+    pub roulette_settled: bool,
+    pub help_return: GamePhase,
+    pub settings_return: GamePhase,
     pub debug_mode: bool,
 }
 
@@ -156,13 +357,14 @@ impl GameSession {
     fn with_storage(storage: LocalFsStorage, debug_mode: bool) -> Self {
         let content = load_vertical_slice().expect("konten vertical slice valid");
         let buku_nasib = BukuNasib::load(&storage);
+        let settings = GameSettings::load(&storage);
         let has_saved_run = !matches!(load_run(&storage, 0), Ok(None));
         let seed = current_seed();
         let sim = Sim::new(&content, seed);
         let run = sim.start_run(&content.backgrounds()[0].id);
 
         Self {
-            phase: GamePhase::Menu,
+            phase: GamePhase::Opening,
             content,
             storage,
             buku_nasib,
@@ -220,8 +422,46 @@ impl GameSession {
             has_fan: false,
             has_vest: false,
             has_laptop: false,
+            settings,
+            opening_time: 0.0,
+            roulette_time: 0.0,
+            roulette_target: 0,
+            roulette_shown: 0,
+            roulette_settled: false,
+            help_return: GamePhase::Playing,
+            settings_return: GamePhase::Menu,
             debug_mode,
         }
+    }
+
+    pub fn begin_roulette(&mut self) {
+        self.roulette_target = (self.rng.next_u64() as usize) % FATE_CARDS.len();
+        self.roulette_time = 0.0;
+        self.roulette_shown = 0;
+        self.roulette_settled = false;
+        self.phase = GamePhase::Roulette;
+    }
+
+    pub fn apply_fate_and_start(&mut self) {
+        let fate = FATE_CARDS[self.roulette_target % FATE_CARDS.len()];
+        self.start_new_run();
+        self.run.job_id = fate.job_id.to_string();
+        self.run.uang = fate.uang;
+        self.run.utang = fate.utang;
+        self.run.ijazah = fate.ijazah;
+        self.clock_h = fate.clock_h;
+        self.player_pos = fate.spawn;
+        self.board_seen = true;
+        self.toast = format!(
+            "Takdirmu: {} di {}! ({})",
+            fate.title, fate.district, fate.twist
+        );
+        self.persist_save();
+    }
+
+    pub fn save_settings(&mut self) {
+        self.settings.clamp_all();
+        self.settings.save(&mut self.storage, self.debug_mode);
     }
 
     fn reset_session(&mut self) {
@@ -231,6 +471,7 @@ impl GameSession {
             save_slot: self.save_slot,
             has_saved_run: self.has_saved_run,
             help_seen: self.help_seen,
+            settings: self.settings.clone(),
             ..fresh
         };
     }
@@ -261,7 +502,48 @@ impl GameSession {
             }
             "map" => self.phase = GamePhase::Map,
             "jakarta" => self.phase = GamePhase::Jakarta,
-            "help" => self.phase = GamePhase::Help,
+            "help" | "howto" => {
+                self.help_return = GamePhase::Menu;
+                self.phase = GamePhase::Help;
+            }
+            "settings" => {
+                self.settings_return = GamePhase::Menu;
+                self.phase = GamePhase::Settings;
+            }
+            "opening" => {
+                self.opening_time = 1.6;
+                self.phase = GamePhase::Opening;
+            }
+            "opening_kopdus" => {
+                self.opening_time = 8.4;
+                self.phase = GamePhase::Opening;
+            }
+            "roulette" => {
+                self.roulette_target = 2;
+                self.roulette_shown = 2;
+                self.roulette_settled = true;
+                self.roulette_time = 2.6;
+                self.phase = GamePhase::Roulette;
+            }
+            "dusk_street" => {
+                self.clock_h = 17.75;
+                self.board_seen = true;
+                self.player_pos = Vec2::new(-24.0, -6.3);
+                self.toast =
+                    "Senja macet di Simpang Kemakmuran: aspal basah, jalan layang & baliho satir!"
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
+            "dusk_parkir" => {
+                self.clock_h = 17.65;
+                self.board_seen = true;
+                self.reset_parking = false;
+                self.player_pos = Vec2::new(19.5, 9.2);
+                self.toast =
+                    "Shift senja Pasar Mangga Muda (KOPDUS) · Aspal basah memantulkan lampu."
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
             "menu" => self.phase = GamePhase::Menu,
             "pause" => self.phase = GamePhase::Pause,
             "phone_broke" => {
@@ -2021,6 +2303,28 @@ mod tests {
         assert_eq!(game.run.uang, before + 25_000);
         assert!(game.listings.is_empty());
         assert!(!game.try_refresh_listings());
+    }
+
+    #[test]
+    fn settings_roundtrip_and_clamp() {
+        use il_platform::MemoryStorage;
+        let mut st = MemoryStorage::default();
+        let cfg = GameSettings {
+            bgm_volume: 1.5,
+            sfx_volume: -0.3,
+            muted: true,
+            mouse_sens: 3.0,
+            fullscreen: true,
+        };
+        let mut clamped = cfg.clone();
+        clamped.clamp_all();
+        clamped.save(&mut st, false);
+        let loaded = GameSettings::load(&st);
+        assert_eq!(loaded.bgm_volume, 1.0);
+        assert_eq!(loaded.sfx_volume, 0.0);
+        assert!(loaded.muted);
+        assert_eq!(loaded.mouse_sens, 2.0);
+        assert!(loaded.fullscreen);
     }
 
     #[test]

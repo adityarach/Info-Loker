@@ -16,6 +16,7 @@ use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::gltf::GltfAssetLabel;
 use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
+use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
 use il_world::ColliderBox;
@@ -179,7 +180,13 @@ pub fn setup_world(
     spawn_sculta_district(&mut commands, &asset_server, &mut meshes, &mut materials);
     spawn_signage_and_life_props(&mut commands, &asset_server, &mut meshes, &mut materials);
     spawn_lowpoly_clouds(&mut commands, &mut meshes, &mut materials);
-    spawn_horizon_backdrop(&mut commands, &mut meshes, &mut materials, &asset_server);
+    spawn_horizon_backdrop(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &asset_server,
+        &tex,
+    );
 
     // Pepohonan dan semak Blender + bak pohon beton rapi, rambu CC0 Quaternius
     spawn_tropical_foliage(&mut commands, &asset_server, &mut meshes, &mut materials);
@@ -200,6 +207,20 @@ pub fn setup_world(
         ..default()
     });
     let angkot_decal_mesh = meshes.add(Rectangle::new(1.18, 0.36));
+    let tail_mesh = meshes.add(Cuboid::new(0.32, 0.14, 0.06));
+    let head_mesh = meshes.add(Cuboid::new(0.34, 0.15, 0.06));
+    let tail_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.12, 0.08),
+        emissive: LinearRgba::new(8.5, 0.45, 0.30, 1.0),
+        unlit: true,
+        ..default()
+    });
+    let head_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.94, 0.78),
+        emissive: LinearRgba::new(5.5, 4.6, 2.8, 1.0),
+        unlit: true,
+        ..default()
+    });
 
     let ay = ground_height(ANGKOT_BAY_POS.x, ANGKOT_BAY_POS.y);
     commands
@@ -217,6 +238,18 @@ pub fn setup_world(
                 MeshMaterial3d(angkot_decal_mat.clone()),
                 Transform::from_xyz(0.0, 1.50, 2.151),
             ));
+            for sx in [-0.62_f32, 0.62] {
+                r.spawn((
+                    Mesh3d(tail_mesh.clone()),
+                    MeshMaterial3d(tail_mat.clone()),
+                    Transform::from_xyz(sx, 0.62, 2.16),
+                ));
+                r.spawn((
+                    Mesh3d(head_mesh.clone()),
+                    MeshMaterial3d(head_mat.clone()),
+                    Transform::from_xyz(sx, 0.68, -2.18),
+                ));
+            }
         });
 
     // Ambulans interaktif di depan Klinik Harapan (dilengkapi lampu sirene merah/biru!)
@@ -282,7 +315,14 @@ pub fn setup_world(
         ));
     }
 
-    for (x, lane, speed) in [(-32., -1.34, 7.5_f32), (56., crate::parking::LANE, -6.4)] {
+    // Tambah traffic lebih hidup (5 angkot + lampu rem merah & lampu depan menyala!)
+    for (x, lane, speed) in [
+        (-52.0_f32, -1.34_f32, 6.8_f32),
+        (-18.0, -1.34, 7.6),
+        (24.0, -1.34, 6.4),
+        (56.0, crate::parking::LANE, -6.4),
+        (-44.0, crate::parking::LANE, -7.2),
+    ] {
         commands
             .spawn((
                 Body::Van,
@@ -306,6 +346,18 @@ pub fn setup_world(
                     MeshMaterial3d(angkot_decal_mat.clone()),
                     Transform::from_xyz(0.0, 1.50, 2.151),
                 ));
+                for sx in [-0.62_f32, 0.62] {
+                    r.spawn((
+                        Mesh3d(tail_mesh.clone()),
+                        MeshMaterial3d(tail_mat.clone()),
+                        Transform::from_xyz(sx, 0.62, 2.16),
+                    ));
+                    r.spawn((
+                        Mesh3d(head_mesh.clone()),
+                        MeshMaterial3d(head_mat.clone()),
+                        Transform::from_xyz(sx, 0.68, -2.18),
+                    ));
+                }
             });
     }
     let car_variants = [
@@ -541,11 +593,16 @@ pub fn setup_world(
         Camera3d::default(),
         Hdr,
         Tonemapping::AcesFitted,
+        Bloom {
+            intensity: 0.22,
+            low_frequency_boost: 0.58,
+            ..Bloom::NATURAL
+        },
         DistanceFog {
-            color: Color::srgb(0.68, 0.82, 0.96),
+            color: Color::srgb(0.68, 0.80, 0.92),
             falloff: FogFalloff::Linear {
-                start: 46.0,
-                end: 132.0,
+                start: 42.0,
+                end: 175.0,
             },
             ..default()
         },
@@ -622,13 +679,16 @@ fn spawn_roads_and_ground(
     let asphalt_mat = materials.add(StandardMaterial {
         base_color_texture: Some(tex.asphalt_albedo.clone()),
         normal_map_texture: Some(tex.asphalt_normal.clone()),
-        perceptual_roughness: 0.88,
+        metallic_roughness_texture: Some(tex.asphalt_roughness.clone()),
+        metallic: 0.0,
+        perceptual_roughness: 1.0,
+        reflectance: 0.65,
         ..default()
     });
     let sidewalk_mat = materials.add(StandardMaterial {
         base_color_texture: Some(tex.conblock_albedo.clone()),
         normal_map_texture: Some(tex.conblock_normal.clone()),
-        perceptual_roughness: 0.92,
+        perceptual_roughness: 0.88,
         ..default()
     });
     let curb_black = materials.add(Color::srgb(0.14, 0.14, 0.15));
@@ -782,24 +842,204 @@ fn spawn_horizon_backdrop(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     asset_server: &AssetServer,
+    tex: &crate::textures::ProceduralTextures,
 ) {
     let fence_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.70, 0.67, 0.60),
+        base_color_texture: Some(tex.wall_albedo.clone()),
+        normal_map_texture: Some(tex.wall_normal.clone()),
+        perceptual_roughness: 0.92,
+        ..default()
+    });
+    let coping_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.32, 0.31, 0.28),
         perceptual_roughness: 0.95,
         ..default()
     });
+    let steel_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.24, 0.27, 0.30),
+        metallic: 0.55,
+        perceptual_roughness: 0.45,
+        ..default()
+    });
+    let viaduct_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(tex.wall_albedo.clone()),
+        normal_map_texture: Some(tex.wall_normal.clone()),
+        base_color: Color::srgb(0.84, 0.82, 0.78),
+        perceptual_roughness: 0.90,
+        ..default()
+    });
 
-    // Tembok/pagar pembatas rendah di sekitar Lahan Parkir Pasar & sisi belakang
+    // Tembok pagar beton kusam (dengan coping cap!) di sekitar Lahan Parkir KOPDUS
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.32, 1.15, 18.0))),
+        Mesh3d(meshes.add(tile_cuboid_uv(0.34, 1.35, 18.0, 2.2))),
         MeshMaterial3d(fence_mat.clone()),
-        Transform::from_xyz(PARKING_MAX.x + 0.16, 0.58, 18.0),
+        Transform::from_xyz(PARKING_MAX.x + 0.16, 0.675, 18.0),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(3.48, 1.05, 0.32))),
-        MeshMaterial3d(fence_mat),
-        Transform::from_xyz(32.26, 0.52, PARKING_MAX.y + 0.16),
+        Mesh3d(meshes.add(Cuboid::new(0.46, 0.10, 18.2))),
+        MeshMaterial3d(coping_mat.clone()),
+        Transform::from_xyz(PARKING_MAX.x + 0.16, 1.38, 18.0),
     ));
+    commands.spawn((
+        Mesh3d(meshes.add(tile_cuboid_uv(3.48, 1.25, 0.34, 2.2))),
+        MeshMaterial3d(fence_mat),
+        Transform::from_xyz(32.26, 0.625, PARKING_MAX.y + 0.16),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(3.60, 0.10, 0.46))),
+        MeshMaterial3d(coping_mat),
+        Transform::from_xyz(32.26, 1.28, PARKING_MAX.y + 0.16),
+    ));
+
+    // Jalan Layang Kemakmuran (elevated concrete toll viaduct + T-piers + guardrails di z=46)
+    commands.spawn((
+        Mesh3d(meshes.add(tile_cuboid_uv(280.0, 1.35, 11.6, 8.0))),
+        MeshMaterial3d(viaduct_mat.clone()),
+        Transform::from_xyz(0.0, 9.2, 46.0),
+    ));
+    for gz in [40.35_f32, 51.65] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(280.0, 0.85, 0.42))),
+            MeshMaterial3d(viaduct_mat.clone()),
+            Transform::from_xyz(0.0, 10.25, gz),
+        ));
+    }
+    let pier_shaft = meshes.add(Cuboid::new(2.2, 8.8, 2.2));
+    let pier_cap = meshes.add(Cuboid::new(3.2, 1.15, 10.8));
+    for i in -5..=5 {
+        let px = i as f32 * 24.0;
+        commands.spawn((
+            Mesh3d(pier_shaft.clone()),
+            MeshMaterial3d(viaduct_mat.clone()),
+            Transform::from_xyz(px, 4.4, 46.0),
+        ));
+        commands.spawn((
+            Mesh3d(pier_cap.clone()),
+            MeshMaterial3d(viaduct_mat.clone()),
+            Transform::from_xyz(px, 8.35, 46.0),
+        ));
+        commands.spawn((
+            NightLampLight,
+            PointLight {
+                color: Color::srgb(1.0, 0.84, 0.56),
+                intensity: 0.0,
+                range: 20.0,
+                ..default()
+            },
+            Transform::from_xyz(px, 12.2, 40.2),
+        ));
+    }
+
+    // Rambu hijau penunjuk arah overhead (Gantry) di x=39.0 (bersih di luar pintu masuk KOPDUS!)
+    let gantry_sign_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/sign_gantry.png")),
+        emissive: LinearRgba::new(0.06, 0.16, 0.09, 1.0),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    for gz in [-6.8_f32, 6.8] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cylinder::new(0.18, 7.6))),
+            MeshMaterial3d(steel_mat.clone()),
+            Transform::from_xyz(39.0, 3.8, gz),
+        ));
+    }
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.32, 0.36, 14.0))),
+        MeshMaterial3d(steel_mat.clone()),
+        Transform::from_xyz(39.0, 7.25, 0.0),
+    ));
+    let gsign_mesh = meshes.add(Rectangle::new(9.2, 2.30));
+    // Menghadap Barat (-X) & Timur (+X)
+    commands.spawn((
+        Mesh3d(gsign_mesh.clone()),
+        MeshMaterial3d(gantry_sign_mat.clone()),
+        Transform::from_xyz(38.72, 6.95, 0.0)
+            .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
+    ));
+    commands.spawn((
+        Mesh3d(gsign_mesh),
+        MeshMaterial3d(gantry_sign_mat),
+        Transform::from_xyz(39.28, 6.95, 0.0)
+            .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+    ));
+
+    // 2 Baliho satir khas jalanan Indonesia (DanaKilat & Kopi Begadang)
+    let bb1_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/billboard_pinjol.png")),
+        emissive: LinearRgba::new(0.28, 0.12, 0.06, 1.0),
+        perceptual_roughness: 0.65,
+        ..default()
+    });
+    let bb2_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(asset_server.load("textures/billboard_kopi.png")),
+        emissive: LinearRgba::new(0.18, 0.14, 0.08, 1.0),
+        perceptual_roughness: 0.65,
+        ..default()
+    });
+    for (bx, bz, yaw, mat) in [
+        (
+            35.5_f32,
+            12.2_f32,
+            -std::f32::consts::FRAC_PI_2 - 0.22,
+            bb1_mat,
+        ),
+        (-34.0_f32, -9.2_f32, 0.35, bb2_mat),
+    ] {
+        commands
+            .spawn((
+                Transform::from_xyz(bx, 0.0, bz).with_rotation(Quat::from_rotation_y(yaw)),
+                Visibility::Visible,
+            ))
+            .with_children(|r| {
+                r.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(0.24, 6.6))),
+                    MeshMaterial3d(steel_mat.clone()),
+                    Transform::from_xyz(0.0, 3.3, 0.0),
+                ));
+                r.spawn((
+                    Mesh3d(meshes.add(Cuboid::new(6.8, 2.55, 0.24))),
+                    MeshMaterial3d(steel_mat.clone()),
+                    Transform::from_xyz(0.0, 6.6, 0.0),
+                ));
+                r.spawn((
+                    Mesh3d(meshes.add(Rectangle::new(6.6, 2.45))),
+                    MeshMaterial3d(mat.clone()),
+                    Transform::from_xyz(0.0, 6.6, 0.14),
+                ));
+                r.spawn((
+                    Mesh3d(meshes.add(Rectangle::new(6.6, 2.45))),
+                    MeshMaterial3d(mat),
+                    Transform::from_xyz(0.0, 6.6, -0.14)
+                        .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                ));
+            });
+    }
+
+    // 240 Bangunan OSM Skala Penuh 1:1 (skyline kantor, apartemen, & kampung dengan jendela menyala!)
+    let facade_mats = [
+        "textures/facade_office_a.png",
+        "textures/facade_office_b.png",
+        "textures/facade_kampung.png",
+    ]
+    .map(|p| {
+        let t = asset_server.load(p);
+        materials.add(StandardMaterial {
+            base_color_texture: Some(t.clone()),
+            emissive: LinearRgba::new(0.32, 0.25, 0.14, 1.0),
+            emissive_texture: Some(t),
+            perceptual_roughness: 0.72,
+            ..default()
+        })
+    });
+    for &[sx, sz, sw, sd, sh, st] in crate::osm_skyline::SKYLINE {
+        let mat = facade_mats[(st as usize).min(2)].clone();
+        commands.spawn((
+            Mesh3d(meshes.add(tile_cuboid_uv(sw, sh, sd, (sw.max(sd)).clamp(8.0, 14.0)))),
+            MeshMaterial3d(mat),
+            Transform::from_xyz(sx, sh * 0.5, sz),
+        ));
+    }
 
     let scenes = ["rumah", "rumah_hijau", "ruko0", "ruko1", "ruko2", "ruko3"].map(|name| {
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/kota/{name}.glb")))
@@ -1724,7 +1964,39 @@ pub fn move_player_angkot_and_camera(
         *tf = Body::Van.pose(pos, yaw);
     }
 
-    if session.phase == GamePhase::Menu {
+    if session.phase == GamePhase::Opening {
+        if std::env::var_os("INFO_LOKER_CAPTURE").is_none() {
+            session.opening_time += time.delta_secs();
+            if session.opening_time >= crate::state::OPENING_DURATION {
+                session.phase = GamePhase::Menu;
+                session.opening_time = 0.0;
+            }
+        }
+        for _ in mouse_motion.read() {}
+        for _ in mouse_wheel.read() {}
+    } else if session.phase == GamePhase::Roulette {
+        if !session.roulette_settled {
+            let prev = session.roulette_shown;
+            session.roulette_time += time.delta_secs();
+            let total = 2.2_f32;
+            if session.roulette_time >= total {
+                session.roulette_settled = true;
+                session.roulette_shown = session.roulette_target;
+                sfx.0.push(SfxKind::Promo);
+            } else {
+                // Deselerasi mulus: cepat di awal, melambat menjelang berhenti
+                let p = (session.roulette_time / total).clamp(0.0, 1.0);
+                let step = ((1.0 - (1.0 - p).powi(3)) * 18.0) as usize;
+                let shown = (session.roulette_target + step) % crate::state::FATE_CARDS.len();
+                session.roulette_shown = shown;
+                if shown != prev {
+                    sfx.0.push(SfxKind::Click);
+                }
+            }
+        }
+        for _ in mouse_motion.read() {}
+        for _ in mouse_wheel.read() {}
+    } else if session.phase == GamePhase::Menu {
         cam.yaw = -0.89;
         for _ in mouse_motion.read() {}
         for _ in mouse_wheel.read() {}
@@ -1733,8 +2005,9 @@ pub fn move_player_angkot_and_camera(
         for ev in mouse_motion.read() {
             delta += ev.delta;
         }
-        cam.yaw -= delta.x * 0.0032;
-        cam.pitch = (cam.pitch + delta.y * 0.0028).clamp(-0.04, 1.05);
+        let sens = session.settings.mouse_sens;
+        cam.yaw -= delta.x * 0.0032 * sens;
+        cam.pitch = (cam.pitch + delta.y * 0.0028 * sens).clamp(-0.04, 1.05);
         for ev in mouse_wheel.read() {
             let step = match ev.unit {
                 MouseScrollUnit::Line => ev.y * 0.85,
@@ -1971,10 +2244,15 @@ pub fn move_player_angkot_and_camera(
         let board_cam = board_center + board_normal * 4.2 + Vec3::new(0.0, 0.1, 0.0);
         cam_tf.translation = cam_tf.translation.lerp(board_cam, 1. - (-6. * dt).exp());
         cam_tf.look_at(board_center, Vec3::Y);
+    } else if session.phase == GamePhase::Opening {
+        let (pos, look) = opening_camera(session.opening_time);
+        cam_tf.translation = pos;
+        cam_tf.look_at(look, Vec3::Y);
     } else if session.phase == GamePhase::Menu {
-        let sway = (time.elapsed_secs() * 0.16).sin() * 0.9;
-        cam_tf.translation = Vec3::new(-19.5 + sway, 2.8, -2.2);
-        cam_tf.look_at(Vec3::new(-9.6, 2.0, -9.8), Vec3::Y);
+        // Bingkai sisi kanan & tengah terbuka agar panel kiri menu tidak menutupi Warung & Papan Loker!
+        let sway = (time.elapsed_secs() * 0.14).sin() * 0.7;
+        cam_tf.translation = Vec3::new(-21.2 + sway, 2.75, -1.2);
+        cam_tf.look_at(Vec3::new(-12.6, 1.95, -9.8), Vec3::Y);
     } else if dbg_cam == "faces" {
         cam_tf.translation = Vec3::new(-12.8, 1.72, -5.8);
         cam_tf.look_at(Vec3::new(-14.6, 1.44, -8.8), Vec3::Y);
@@ -1990,6 +2268,12 @@ pub fn move_player_angkot_and_camera(
     } else if dbg_cam == "parkir_malam" {
         cam_tf.translation = Vec3::new(31.5, 4.1, 21.0);
         cam_tf.look_at(Vec3::new(23., 1.05, 11.8), Vec3::Y);
+    } else if dbg_cam == "dusk_street" {
+        cam_tf.translation = Vec3::new(-16.0, 2.9, 1.8);
+        cam_tf.look_at(Vec3::new(34.0, 5.2, 0.2), Vec3::Y);
+    } else if dbg_cam == "dusk_parkir" {
+        cam_tf.translation = Vec3::new(21.5, 5.4, -1.6);
+        cam_tf.look_at(Vec3::new(22.0, 2.4, 21.0), Vec3::Y);
     } else if dbg_cam == "parkir" || dbg_cam == "parkir_angry" {
         cam_tf.translation = Vec3::new(21.5, 5.8, -0.8);
         cam_tf.look_at(Vec3::new(21.5, 1.8, 17.2), Vec3::Y);
@@ -2242,7 +2526,10 @@ pub fn update_world_life(
         }
     }
 
-    if session.phase != GamePhase::Playing {
+    if !matches!(
+        session.phase,
+        GamePhase::Playing | GamePhase::Opening | GamePhase::Menu
+    ) {
         for (_, mut anim, _, _) in &mut npcs_q {
             anim.stride(0.)
         }
@@ -2336,6 +2623,41 @@ pub fn update_world_life(
     }
 }
 
+fn ease_smooth(u: f32) -> f32 {
+    let t = u.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// 4 shot kamera sinematik berurutan untuk video opening real-time (14 detik total).
+pub fn opening_camera(t: f32) -> (Vec3, Vec3) {
+    let s = t.clamp(0.0, crate::state::OPENING_DURATION);
+    if s < 3.5 {
+        let e = ease_smooth(s / 3.5);
+        (
+            Vec3::new(-38.0, 12.6, -12.5).lerp(Vec3::new(-12.5, 6.2, -2.5), e),
+            Vec3::new(10.0, 2.8, -1.5).lerp(Vec3::new(4.0, 2.2, -4.0), e),
+        )
+    } else if s < 7.0 {
+        let e = ease_smooth((s - 3.5) / 3.5);
+        (
+            Vec3::new(-21.2, 2.55, -2.8).lerp(Vec3::new(-11.2, 2.05, -5.8), e),
+            Vec3::new(-13.2, 1.85, -9.8).lerp(Vec3::new(-9.0, 1.85, -8.7), e),
+        )
+    } else if s < 10.5 {
+        let e = ease_smooth((s - 7.0) / 3.5);
+        (
+            Vec3::new(33.2, 6.4, 1.2).lerp(Vec3::new(15.2, 4.2, 6.8), e),
+            Vec3::new(21.5, 2.0, 20.5).lerp(Vec3::new(21.5, 1.9, 17.5), e),
+        )
+    } else {
+        let e = ease_smooth((s - 10.5) / 3.5);
+        (
+            Vec3::new(6.0, 3.0, -1.8).lerp(Vec3::new(-21.2, 2.75, -1.2), e),
+            Vec3::new(-11.5, 1.9, -7.2).lerp(Vec3::new(-12.6, 1.95, -9.8), e),
+        )
+    }
+}
+
 fn lerp_color(a: [f32; 3], b: [f32; 3], t: f32) -> Color {
     let f = t.clamp(0.0, 1.0);
     Color::srgb(
@@ -2354,41 +2676,41 @@ pub fn update_daylight(
     mut lamps_q: Query<&mut PointLight, With<NightLampLight>>,
 ) {
     let h = session.clock_h.rem_euclid(24.0);
-    // Interpolasi halus antar waktu (pagi keemasan -> siang cerah -> sore hangat -> malam biru).
+    // Interpolasi halus: pagi tropis cerah -> siang -> SENJA MACET hangat-magenta -> malam lampu jalan.
     let (sky, sun_col, sun_lux, amb_lux, lamp_mult) = if h < 12.0 {
         let t = ((h - 6.0) / 6.0).clamp(0.0, 1.0);
         (
-            lerp_color([0.66, 0.80, 0.94], [0.46, 0.72, 0.95], t),
-            lerp_color([1.0, 0.90, 0.74], [1.0, 0.97, 0.88], t),
-            19_500.0 + 3_500.0 * t,
-            660.0 + 120.0 * t,
+            lerp_color([0.66, 0.78, 0.90], [0.46, 0.70, 0.92], t),
+            lerp_color([1.0, 0.86, 0.68], [1.0, 0.96, 0.86], t),
+            18_000.0 + 4_500.0 * t,
+            580.0 + 140.0 * t,
             0.0,
         )
     } else if h < 17.5 {
         let t = ((h - 12.0) / 5.5).clamp(0.0, 1.0);
         (
-            lerp_color([0.46, 0.72, 0.95], [0.84, 0.62, 0.44], t),
-            lerp_color([1.0, 0.97, 0.88], [1.0, 0.72, 0.42], t),
-            23_000.0 - 9_000.0 * t,
-            780.0 - 260.0 * t,
-            0.18 * t.powi(6),
+            lerp_color([0.46, 0.70, 0.92], [0.84, 0.52, 0.38], t),
+            lerp_color([1.0, 0.96, 0.86], [1.0, 0.62, 0.30], t),
+            22_500.0 - 11_000.0 * t,
+            720.0 - 300.0 * t,
+            0.35 * t.powi(5),
         )
     } else if h < 20.0 {
         let t = ((h - 17.5) / 2.5).clamp(0.0, 1.0);
         (
-            lerp_color([0.84, 0.62, 0.44], [0.14, 0.19, 0.32], t),
-            lerp_color([1.0, 0.72, 0.42], [0.58, 0.68, 0.90], t),
-            14_000.0 - 12_550.0 * t,
-            520.0 - 200.0 * t,
-            0.18 + 1.82 * t,
+            lerp_color([0.84, 0.52, 0.38], [0.09, 0.13, 0.24], t),
+            lerp_color([1.0, 0.62, 0.30], [0.50, 0.60, 0.86], t),
+            11_500.0 - 10_200.0 * t,
+            420.0 - 180.0 * t,
+            0.65 + 2.15 * t,
         )
     } else {
         (
-            Color::srgb(0.14, 0.19, 0.32),
-            Color::srgb(0.58, 0.68, 0.90),
-            1_450.0,
-            320.0,
-            2.0,
+            Color::srgb(0.09, 0.13, 0.24),
+            Color::srgb(0.50, 0.60, 0.86),
+            1_300.0,
+            240.0,
+            2.8,
         )
     };
     clear.0 = sky;

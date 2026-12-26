@@ -8,6 +8,7 @@ mod jakarta;
 mod motion;
 mod navigation;
 mod neighbourhood;
+mod osm_skyline;
 mod parking;
 mod sfx;
 mod state;
@@ -161,13 +162,18 @@ fn main() {
             anims::update_char_animations,
             world_view::update_daylight,
             (navigation::update, ui::update_minimap_dots, ui::route_dots).chain(),
-            ui::update_park_bubbles,
-            ui::update_hud,
-            ui::rebuild_modal_ui,
-            ui::update_board_selection_ui,
-            ui::animate_board_flyers,
-            sfx::flush_sfx,
-            save_on_close,
+            (
+                ui::update_park_bubbles,
+                ui::update_opening_ui,
+                ui::update_hud,
+                ui::rebuild_modal_ui,
+                ui::update_board_selection_ui,
+                ui::animate_board_flyers,
+                sfx::sync_audio_and_window,
+                sfx::flush_sfx,
+                save_on_close,
+            )
+                .chain(),
         )
             .chain(),
     )

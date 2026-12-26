@@ -2,7 +2,7 @@
 
 > *Game simulasi karier 3rd-person bernuansa Indonesia: dari tukang parkir sampai bos tambang... atau bangkrut, terlilit pinjol, kena tipu "loker abal-abal".*
 
-Status: **Vertical Slice v0.17 (KOPDUS Parkir, HP Adaptif, Peta Ilustrasi, Wajah Indonesia, Pause, Windows Desktop, Bevy 0.20.1)** (25 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
+Status: **Vertical Slice v0.19 (Opening 3D, BGM Indonesia, Pengaturan, Roda Takdir, PBR Aspal Basah + Bloom + Skyline OSM 1:1, Windows Desktop, Bevy 0.20.1)** (26 Des 2026) · Bahasa dokumen: Indonesia · Platform urutan rilis: **Web → Desktop → Mobile**
 (Prototipe peta OSM v0.6 tersimpan aman di branch `archive/v0.6-osm-prototype`. Screenshot terbaru selalu menggantikan versi lama di folder **`screenshots/`**.)
 
 ## Cara Main Sekarang (Windows)
