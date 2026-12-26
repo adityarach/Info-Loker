@@ -904,11 +904,15 @@ impl GameSession {
                 self.phone_tab = PhoneTab::Status;
                 self.phase = GamePhase::Phone;
             }
-            "faces" => {
+            "faces" | "hero_ibot" | "hero_ibot_3q" => {
                 self.board_seen = true;
                 self.player_pos = Vec2::new(-14.9, -7.8);
                 self.player_yaw = std::f32::consts::PI;
-                self.toast = "Warga Kota Gemah Ripah (peci, hijab, helm, wajah berbeda).".into();
+                self.toast = if mode == "faces" {
+                    "Warga Kota Gemah Ripah (peci, hijab, helm, wajah berbeda).".into()
+                } else {
+                    "Hero: Ariyanto / IBOT13 (gondrong belah tengah, hoodie krem).".into()
+                };
                 self.phase = GamePhase::Playing;
             }
             "bonus_pasar" | "bonus_gang" | "bonus_simpang" | "bonus_arteri" => {

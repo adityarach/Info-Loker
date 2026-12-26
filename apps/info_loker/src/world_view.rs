@@ -32,6 +32,7 @@ const CHAR_MODELS: &[(&str, &str)] = &[
     ("woman_worker", "models/kota/woman_worker_anim.glb"),
     ("bapak_peci", "models/kota/bapak_peci_anim.glb"),
     ("ibu_hijab", "models/kota/ibu_hijab_anim.glb"),
+    ("hero_ibot", "models/kota/hero_ibot_anim.glb"),
 ];
 
 #[derive(Component)]
@@ -667,13 +668,13 @@ pub fn setup_world(
             .with_rotation(Quat::from_rotation_x(std::f32::consts::PI)),
     ));
 
-    // 7. Karakter pemain manusia asli (menapak tepat di trotoar depan Kos Mawar!)
+    // 7. Karakter pemain utama (Ariyanto / IBOT13 gondrong wolf-cut khusus hero!)
     let sp = session.player_pos;
     let py = ground_height(sp.x, sp.y);
     commands
         .spawn((
             Player,
-            CharAnimState::new("man_casual", AnimClip::Idle),
+            CharAnimState::new("hero_ibot", AnimClip::Idle),
             NearbyInteract(None),
             Transform::from_xyz(sp.x, py, sp.y)
                 .with_rotation(Quat::from_rotation_y(session.player_yaw)),
@@ -683,7 +684,7 @@ pub fn setup_world(
             root.spawn((
                 WorldAssetRoot(
                     asset_server.load(
-                        GltfAssetLabel::Scene(0).from_asset("models/kota/man_casual_anim.glb"),
+                        GltfAssetLabel::Scene(0).from_asset("models/kota/hero_ibot_anim.glb"),
                     ),
                 ),
                 Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
@@ -2409,6 +2410,17 @@ pub fn move_player_angkot_and_camera(
     } else if dbg_cam == "faces" {
         cam_tf.translation = Vec3::new(-12.8, 1.72, -5.8);
         cam_tf.look_at(Vec3::new(-14.6, 1.44, -8.8), Vec3::Y);
+    } else if dbg_cam == "hero_ibot" {
+        let head = player_tf.translation + Vec3::new(0.0, 1.66, 0.0);
+        let fwd = player_tf.rotation * Vec3::NEG_Z;
+        cam_tf.translation = head + fwd * 0.92 + Vec3::new(0.0, 0.05, 0.0);
+        cam_tf.look_at(head, Vec3::Y);
+    } else if dbg_cam == "hero_ibot_3q" {
+        let head = player_tf.translation + Vec3::new(0.0, 1.65, 0.0);
+        let fwd = player_tf.rotation * Vec3::NEG_Z;
+        let right = player_tf.rotation * Vec3::X;
+        cam_tf.translation = head + fwd * 0.88 + right * 0.46 + Vec3::new(0.0, 0.06, 0.0);
+        cam_tf.look_at(head, Vec3::Y);
     } else if dbg_cam == "pelanggan" {
         cam_tf.translation = Vec3::new(20.25, 2.45, 10.5);
         cam_tf.look_at(Vec3::new(23.5, 1.18, 14.8), Vec3::Y);
