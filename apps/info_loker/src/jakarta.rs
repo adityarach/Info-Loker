@@ -197,11 +197,11 @@ pub fn setup(
                 ));
             }
             let drv_models: &[(&str, &str)] = &[
-                ("man_casual", "models/kota/man_casual_anim.glb"),
-                ("bapak_peci", "models/kota/bapak_peci_anim.glb"),
-                ("woman_casual", "models/kota/woman_casual_anim.glb"),
-                ("man_worker", "models/kota/man_worker_anim.glb"),
-                ("ibu_hijab", "models/kota/ibu_hijab_anim.glb"),
+                ("man_casual", "models/kota/npc_man_casual.glb"),
+                ("bapak_peci", "models/kota/npc_bapak_peci.glb"),
+                ("woman_casual", "models/kota/npc_woman_casual.glb"),
+                ("man_worker", "models/kota/npc_man_worker.glb"),
+                ("ibu_hijab", "models/kota/npc_ibu_hijab.glb"),
             ];
             for i in 0..18 {
                 let x = START - 152. + (i / 2) as f32 * 37. + (i % 2) as f32 * 17.;

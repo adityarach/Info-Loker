@@ -523,7 +523,7 @@ impl GameSession {
         )
     }
 
-    fn with_storage(storage: LocalFsStorage, debug_mode: bool) -> Self {
+    pub(crate) fn with_storage(storage: LocalFsStorage, debug_mode: bool) -> Self {
         let content = load_vertical_slice().expect("konten vertical slice valid");
         let buku_nasib = BukuNasib::load(&storage);
         let settings = GameSettings::load(&storage);

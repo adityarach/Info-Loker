@@ -24,14 +24,14 @@ use bevy::window::{CursorGrabMode, CursorOptions};
 use il_world::ColliderBox;
 
 const CHAR_MODELS: &[(&str, &str)] = &[
-    ("man_casual", "models/kota/man_casual_anim.glb"),
-    ("man_casual2", "models/kota/man_casual2_anim.glb"),
-    ("man_worker", "models/kota/man_worker_anim.glb"),
-    ("man_suit", "models/kota/man_suit_anim.glb"),
-    ("woman_casual", "models/kota/woman_casual_anim.glb"),
-    ("woman_worker", "models/kota/woman_worker_anim.glb"),
-    ("bapak_peci", "models/kota/bapak_peci_anim.glb"),
-    ("ibu_hijab", "models/kota/ibu_hijab_anim.glb"),
+    ("man_casual", "models/kota/npc_man_casual.glb"),
+    ("man_casual2", "models/kota/npc_man_casual2.glb"),
+    ("man_worker", "models/kota/npc_man_worker.glb"),
+    ("man_suit", "models/kota/npc_man_suit.glb"),
+    ("woman_casual", "models/kota/npc_woman_casual.glb"),
+    ("woman_worker", "models/kota/npc_woman_worker.glb"),
+    ("bapak_peci", "models/kota/npc_bapak_peci.glb"),
+    ("ibu_hijab", "models/kota/npc_ibu_hijab.glb"),
     ("hero_ibot", "models/kota/hero_ibot_anim.glb"),
     ("hero_creator_male", crate::creator::MALE_GLB),
     ("hero_creator_female", crate::creator::FEMALE_GLB),
@@ -1824,62 +1824,14 @@ fn spawn_tropical_foliage(
 fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
     // 8 NPC berjalan di trotoar Utara & Selatan dengan klip Walk asli!
     let walk_defs: &[(&str, &str, f32, f32, f32)] = &[
-        (
-            "man_casual2",
-            "models/kota/man_casual2_anim.glb",
-            -6.3,
-            1.45,
-            1.0,
-        ),
-        (
-            "woman_casual",
-            "models/kota/woman_casual_anim.glb",
-            -6.9,
-            1.30,
-            -1.0,
-        ),
-        (
-            "man_worker",
-            "models/kota/man_worker_anim.glb",
-            6.3,
-            1.55,
-            1.0,
-        ),
-        (
-            "woman_worker",
-            "models/kota/woman_worker_anim.glb",
-            6.8,
-            1.35,
-            -1.0,
-        ),
-        (
-            "man_suit",
-            "models/kota/man_suit_anim.glb",
-            -6.1,
-            1.50,
-            -1.0,
-        ),
-        (
-            "man_casual2",
-            "models/kota/man_casual2_anim.glb",
-            6.1,
-            1.40,
-            1.0,
-        ),
-        (
-            "woman_casual",
-            "models/kota/woman_casual_anim.glb",
-            -6.5,
-            1.25,
-            1.0,
-        ),
-        (
-            "man_worker",
-            "models/kota/man_worker_anim.glb",
-            6.6,
-            1.60,
-            -1.0,
-        ),
+        ("man_casual2", "models/kota/npc_man_casual2.glb", -6.3, 1.45, 1.0),
+        ("woman_casual", "models/kota/npc_woman_casual.glb", -6.9, 1.30, -1.0),
+        ("man_worker", "models/kota/npc_man_worker.glb", 6.3, 1.55, 1.0),
+        ("woman_worker", "models/kota/npc_woman_worker.glb", 6.8, 1.35, -1.0),
+        ("man_suit", "models/kota/npc_man_suit.glb", -6.1, 1.50, -1.0),
+        ("man_casual2", "models/kota/npc_man_casual2.glb", 6.1, 1.40, 1.0),
+        ("woman_casual", "models/kota/npc_woman_casual.glb", -6.5, 1.25, 1.0),
+        ("man_worker", "models/kota/npc_man_worker.glb", 6.6, 1.60, -1.0),
     ];
     for (i, &(key, path, z, spd, dir)) in walk_defs.iter().enumerate() {
         let start_x = -39.4 + i as f32 * 10.5;
@@ -1930,7 +1882,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
     let idle_defs: &[(&str, &str, f32, f32, f32, AnimClip)] = &[
         (
             "ibu_hijab",
-            "models/kota/ibu_hijab_anim.glb",
+            "models/kota/npc_ibu_hijab.glb",
             -13.86,
             -8.84,
             if face_shot { 2.85 } else { -1.95 },
@@ -1938,7 +1890,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
         ),
         (
             "bapak_peci",
-            "models/kota/bapak_peci_anim.glb",
+            "models/kota/npc_bapak_peci.glb",
             -15.82,
             if face_shot { -8.25 } else { -8.52 },
             if face_shot { 2.75 } else { -1.69 },
@@ -1946,7 +1898,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
         ),
         (
             "man_worker",
-            "models/kota/man_worker_anim.glb",
+            "models/kota/npc_man_worker.glb",
             -12.80,
             -8.45,
             if face_shot { 3.30 } else { 1.16 },
@@ -1954,7 +1906,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
         ),
         (
             "man_suit",
-            "models/kota/man_suit_anim.glb",
+            "models/kota/npc_man_suit.glb",
             16.0,
             -6.9,
             0.0,
@@ -1962,7 +1914,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
         ),
         (
             "woman_worker",
-            "models/kota/woman_worker_anim.glb",
+            "models/kota/npc_woman_worker.glb",
             -38.0,
             -6.9,
             0.0,
@@ -1970,7 +1922,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
         ),
         (
             "man_casual2",
-            "models/kota/man_casual2_anim.glb",
+            "models/kota/npc_man_casual2.glb",
             -11.9,
             -8.98,
             -1.57,
@@ -1978,7 +1930,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
         ),
         (
             "man_worker",
-            "models/kota/man_worker_anim.glb",
+            "models/kota/npc_man_worker.glb",
             -10.1,
             -8.98,
             1.57,
@@ -1986,7 +1938,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
         ),
         (
             "ibu_hijab",
-            "models/kota/ibu_hijab_anim.glb",
+            "models/kota/npc_ibu_hijab.glb",
             19.4,
             26.2,
             std::f32::consts::PI,

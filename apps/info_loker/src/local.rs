@@ -211,7 +211,7 @@ pub fn spawn_stops(
         let mut anim = CharAnimState::new(place.host, AnimClip::Idle);
         anim.greeting_at = Some(host);
         let person = server.load(
-            GltfAssetLabel::Scene(0).from_asset(format!("models/kota/{}_anim.glb", place.host)),
+            GltfAssetLabel::Scene(0).from_asset(format!("models/kota/npc_{}.glb", place.host)),
         );
         let turn = crate::motion::angle(Vec2::new(0.46, f));
         commands

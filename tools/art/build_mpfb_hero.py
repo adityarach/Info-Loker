@@ -629,8 +629,13 @@ def build_hero(gender="male"):
                         tn.image = bpy.data.images.load(str(brown_eye_tex), check_existing=True)
                         tn.image.scale(512, 512)
     attach("Teeth_Main", "teeth/teeth_base/teeth_base.mhclo", "Teeth", roughness=0.25, max_tex=512)
-    lashes = attach("Lashes_Main", "eyelashes/mindfront_eyelashes_02/mindfront_eyelashes_02.mhclo", "Eyelashes", alpha_mask=True, alpha_cutoff=0.14, roughness=0.55, max_tex=512)
-    tune_mat(lashes, base_factor=(0.08, 0.06, 0.06))
+    lashes = attach("Lashes_Main", "eyelashes/mindfront_eyelashes_02/mindfront_eyelashes_02.mhclo", "Eyelashes", alpha_mask=True, alpha_cutoff=0.14, roughness=0.98, max_tex=512)
+    tune_mat(lashes, roughness=0.98, base_factor=(0.03, 0.025, 0.025))
+    for slot in lashes.material_slots:
+        if slot.material and slot.material.use_nodes:
+            bsdf = next((n for n in slot.material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if bsdf and "Specular IOR Level" in bsdf.inputs:
+                bsdf.inputs["Specular IOR Level"].default_value = 0.0
 
     # Eyebrows (2 crisp fuller CC0 styles — low alpha cutoff so individual hairs stay visible!)
     b0 = attach("Brow_0", "eyebrows/eyebrow002/eyebrow002.mhclo", "Eyebrows", alpha_mask=True, alpha_cutoff=0.10, roughness=0.62, max_tex=512, visible=True)
@@ -640,10 +645,27 @@ def build_hero(gender="male"):
 
     def normalize_fabric_albedo(obj, target_luma=0.78, desaturate=True):
         """Lift/neutralize dark or strongly-colored CC0 fabric textures in-memory so Bevy
-        Character Creator color swatches (Khaki, Denim Biru, Navy, Maroon, etc.) multiply true!"""
+        Character Creator color swatches (Khaki, Denim Biru, Navy, Maroon, etc.) multiply true!
+        Walks upstream through MAKESKIN MIX_RGB/MIX nodes to find `diffuseTexture` reliably."""
         if not obj or not obj.data:
             return
         seen = set()
+
+        def find_albedo_images(sock, visited):
+            found = []
+            if sock in visited or not sock.is_linked:
+                return found
+            visited.add(sock)
+            for lk in sock.links:
+                node = lk.from_node
+                if node.type == "TEX_IMAGE" and node.image is not None:
+                    found.append(node.image)
+                else:
+                    for inp in node.inputs:
+                        if inp.type in ("RGBA", "VALUE"):
+                            found.extend(find_albedo_images(inp, visited))
+            return found
+
         for slot in obj.material_slots:
             mat = slot.material
             if not mat or not mat.use_nodes:
@@ -651,41 +673,50 @@ def build_hero(gender="male"):
             bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
             if not bsdf or not bsdf.inputs["Base Color"].is_linked:
                 continue
-            tn = bsdf.inputs["Base Color"].links[0].from_node
-            if tn.type != "TEX_IMAGE" or tn.image is None or tn.image.name in seen:
-                continue
-            im = tn.image
-            seen.add(im.name)
-            try:
-                px = list(im.pixels)
-                n = len(px) // 4
-                if n == 0:
+            for im in find_albedo_images(bsdf.inputs["Base Color"], set()):
+                if im.name in seen:
                     continue
-                lums = [
-                    0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]
-                    for i in range(0, n, max(1, n // 4096))
-                ]
-                mean_l = sum(lums) / max(len(lums), 1)
-                if mean_l < 0.005:
-                    continue
-                gain = min(6.0, target_luma / max(mean_l, 0.08))
-                for i in range(n):
-                    r, g, b = px[i * 4], px[i * 4 + 1], px[i * 4 + 2]
-                    if desaturate:
-                        lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-                        v = min(1.0, max(0.0, 0.24 + (lum * gain - 0.24) * 0.80))
-                        px[i * 4] = v
-                        px[i * 4 + 1] = v
-                        px[i * 4 + 2] = v
-                    else:
-                        px[i * 4] = min(1.0, r * gain)
-                        px[i * 4 + 1] = min(1.0, g * gain)
-                        px[i * 4 + 2] = min(1.0, b * gain)
-                im.pixels.foreach_set(px)
-                im.update()
-                im.pack()
-            except Exception as exc:
-                print(f"WARN normalize_fabric_albedo({im.name}): {exc}")
+                seen.add(im.name)
+                try:
+                    px = list(im.pixels)
+                    n = len(px) // 4
+                    if n == 0:
+                        continue
+                    lums = [
+                        0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]
+                        for i in range(0, n, max(1, n // 8192))
+                        if px[i * 4 + 3] > 0.5
+                    ]
+                    mean_l = sum(lums) / max(len(lums), 1)
+                    if mean_l < 0.003:
+                        continue
+                    inv_mean = 1.0 / max(mean_l, 0.003)
+                    after_sum = 0.0
+                    after_cnt = 0
+                    for i in range(n):
+                        r, g, b = px[i * 4], px[i * 4 + 1], px[i * 4 + 2]
+                        if desaturate:
+                            lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                            ratio = min(2.2, lum * inv_mean)
+                            v = min(0.98, max(0.32, target_luma * (0.68 + 0.32 * ratio)))
+                            px[i * 4] = v
+                            px[i * 4 + 1] = v
+                            px[i * 4 + 2] = v
+                            if i % max(1, n // 4096) == 0:
+                                after_sum += v
+                                after_cnt += 1
+                        else:
+                            gain = min(20.0, target_luma * inv_mean)
+                            px[i * 4] = min(1.0, r * gain)
+                            px[i * 4 + 1] = min(1.0, g * gain)
+                            px[i * 4 + 2] = min(1.0, b * gain)
+                    im.pixels.foreach_set(px)
+                    im.update()
+                    im.pack()
+                    if after_cnt > 0:
+                        print(f"  AlbedoNorm {im.name}: {mean_l:.3f} -> {after_sum / after_cnt:.3f}")
+                except Exception as exc:
+                    print(f"WARN normalize_fabric_albedo({im.name}): {exc}")
 
     # Curated CC0 alpha-card hairstyles (default visible = index 0! Clean eye-framing styles first)
     hair_catalog = (

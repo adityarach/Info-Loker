@@ -60,12 +60,12 @@ pub const TOP_COLORS: [(&str, [f32; 3]); 8] = [
 ];
 
 pub const BOTTOM_COLORS: [(&str, [f32; 3]); 6] = [
-    ("Charcoal", [0.55, 0.58, 0.62]),
-    ("Hitam", [0.22, 0.22, 0.26]),
-    ("Denim Biru", [0.46, 0.84, 1.58]),
-    ("Khaki", [1.72, 1.42, 0.92]),
-    ("Olive", [0.76, 0.98, 0.56]),
-    ("Abu Muda", [1.35, 1.38, 1.42]),
+    ("Charcoal", [0.34, 0.36, 0.40]),
+    ("Hitam", [0.14, 0.14, 0.16]),
+    ("Denim Biru", [0.24, 0.48, 0.98]),
+    ("Khaki", [1.08, 0.88, 0.56]),
+    ("Olive", [0.46, 0.62, 0.34]),
+    ("Abu Muda", [0.88, 0.90, 0.92]),
 ];
 
 pub const SHOE_COLORS: [(&str, [f32; 3]); 4] = [
@@ -805,13 +805,21 @@ pub fn sync_hero_appearance(
                     tag = Some(nm.as_str());
                 }
                 let t = tag.unwrap_or("").to_ascii_lowercase();
+                if t.contains("eyelash") {
+                    // Bulu mata selalu matte gelap tanpa kilau putih dari lampu studio
+                    let want = Color::linear_rgb(0.025, 0.02, 0.02);
+                    if mat.base_color != want {
+                        mat.base_color = want;
+                    }
+                    mat.perceptual_roughness = 0.98;
+                    mat.reflectance = 0.0;
+                    mat.metallic = 0.0;
+                    continue;
+                }
                 let tint = if t.contains("base") && !t.contains("teeth") || t == "herobody" {
                     Some(SKIN_TONES[appearance.skin_idx].1)
                 } else if t.contains("low-poly") || t.contains("high-poly") || t.contains("eyes") {
                     Some(EYE_COLORS[appearance.eye_idx].1)
-                } else if t.contains("eyelash") {
-                    // Bulu mata selalu gelap natural (tidak ikut putih/abu saat rambut dicat)
-                    Some([0.10, 0.08, 0.07])
                 } else if t.contains("eyebrow")
                     || t.contains("o4saken")
                     || t.contains("short0")
@@ -857,14 +865,15 @@ pub fn update_creator_camera(
     };
     let head_y = if appearance.female { 1.46 } else { 1.52 };
     // Geser titik pandang sedikit ke KIRI agar karakter tampil rapi di tengah-KANAN layar (bebas panel UI kiri!)
+    // Wajah [1] agak mundur agar tajuk penuh "DUKCAPIL · KOTA GEMAH RIPAH" tetap terbaca utuh di atas.
     let (cam_pos, look_at) = match cstate.cam_view {
         CreatorCamView::Wajah => (
-            STUDIO + Vec3::new(-0.20, head_y + 0.01, 0.92),
-            STUDIO + Vec3::new(-0.16, head_y - 0.02, 0.0),
+            STUDIO + Vec3::new(-0.22, head_y + 0.08, 1.18),
+            STUDIO + Vec3::new(-0.18, head_y + 0.03, 0.0),
         ),
         CreatorCamView::Setengah => (
-            STUDIO + Vec3::new(-0.32, head_y - 0.16, 1.82),
-            STUDIO + Vec3::new(-0.24, head_y - 0.22, 0.0),
+            STUDIO + Vec3::new(-0.32, head_y - 0.14, 1.84),
+            STUDIO + Vec3::new(-0.24, head_y - 0.20, 0.0),
         ),
         CreatorCamView::Penuh => (
             STUDIO + Vec3::new(-0.44, 1.04, 3.12),
@@ -1574,5 +1583,231 @@ mod tests {
         a.randomize(12345);
         assert!(a.hair_idx < 5);
         assert!(a.morphs.iter().all(|v| (0.0..=1.0).contains(v)));
+    }
+
+    #[test]
+    fn creator_disk_save_reload_across_slots() {
+        let dir = std::env::temp_dir().join(format!("info_loker_creator_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = il_platform::LocalFsStorage::new(&dir);
+
+        let slot0 = HeroAppearance {
+            female: true,
+            skin_idx: 2,
+            hair_idx: 4,
+            hair_color_idx: 3,
+            top_idx: 2,
+            top_color_idx: 5,
+            bottom_idx: 0,
+            bottom_color_idx: 2,
+            glasses_idx: 1,
+            morphs: [0.25, 0.5, 0.75, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7],
+            ..default()
+        };
+        let slot1 = HeroAppearance {
+            female: false,
+            skin_idx: 5,
+            beard_idx: 1,
+            top_idx: 1,
+            top_color_idx: 3,
+            bottom_idx: 1,
+            bottom_color_idx: 3,
+            ..default()
+        };
+        slot0.save(&mut store, 0, false);
+        slot1.save(&mut store, 1, false);
+
+        // Simpanan di mode debug tidak boleh menimpa file slot nyata
+        let debug_ap = HeroAppearance {
+            skin_idx: 1,
+            ..default()
+        };
+        debug_ap.save(&mut store, 0, true);
+
+        let reloaded = il_platform::LocalFsStorage::new(&dir);
+        assert_eq!(HeroAppearance::load(&reloaded, 0), slot0);
+        assert_eq!(HeroAppearance::load(&reloaded, 1), slot1);
+        assert_eq!(HeroAppearance::load(&reloaded, 2), HeroAppearance::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn creator_full_interactive_ui_flow() {
+        let dir = std::env::temp_dir().join(format!("info_loker_creator_flow_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = il_platform::LocalFsStorage::new(&dir);
+        let mut session = GameSession::with_storage(store, false);
+        session.save_slot = 1;
+        let mut ap = HeroAppearance::default();
+        let mut cs = CreatorState::default();
+        let mut sfx = SfxQueue::default();
+
+        cs.open(CreatorReturn::StartRoulette, &mut session);
+        assert_eq!(session.phase, GamePhase::CharCreator);
+
+        for tab in [
+            CreatorTab::Identitas,
+            CreatorTab::Wajah,
+            CreatorTab::Rambut,
+            CreatorTab::Busana,
+        ] {
+            apply_creator_cmd(CreatorCmd::Tab(tab), &mut ap, &mut cs, &mut session, &mut sfx);
+            assert_eq!(cs.tab, tab);
+        }
+        apply_creator_cmd(CreatorCmd::Cycle(Field::Beard, 1), &mut ap, &mut cs, &mut session, &mut sfx);
+        assert_eq!(ap.beard_idx, 1);
+        // Ganti ke wanita harus otomatis mereset kumis ke 0
+        apply_creator_cmd(CreatorCmd::Gender(true), &mut ap, &mut cs, &mut session, &mut sfx);
+        assert!(ap.female);
+        assert_eq!(ap.beard_idx, 0);
+
+        for f in [
+            Field::Skin,
+            Field::Eye,
+            Field::Hair,
+            Field::HairColor,
+            Field::Brow,
+            Field::Glasses,
+            Field::Top,
+            Field::TopColor,
+            Field::Bottom,
+            Field::BottomColor,
+            Field::Shoes,
+            Field::ShoesColor,
+        ] {
+            apply_creator_cmd(CreatorCmd::Cycle(f, 1), &mut ap, &mut cs, &mut session, &mut sfx);
+            apply_creator_cmd(CreatorCmd::Cycle(f, -1), &mut ap, &mut cs, &mut session, &mut sfx);
+        }
+        apply_creator_cmd(CreatorCmd::Morph(0, 2.0), &mut ap, &mut cs, &mut session, &mut sfx);
+        assert_eq!(ap.morphs[0], 1.0);
+        apply_creator_cmd(CreatorCmd::Morph(0, -3.0), &mut ap, &mut cs, &mut session, &mut sfx);
+        assert_eq!(ap.morphs[0], 0.0);
+
+        apply_creator_cmd(CreatorCmd::Randomize, &mut ap, &mut cs, &mut session, &mut sfx);
+        assert!(ap.morphs.iter().all(|v| (0.0..=1.0).contains(v)));
+        apply_creator_cmd(CreatorCmd::Reset, &mut ap, &mut cs, &mut session, &mut sfx);
+        assert!(ap.female);
+        assert_eq!(ap.morphs, [0.0; 10]);
+
+        apply_creator_cmd(CreatorCmd::Morph(3, 0.6), &mut ap, &mut cs, &mut session, &mut sfx);
+        apply_creator_cmd(CreatorCmd::SaveAndExit, &mut ap, &mut cs, &mut session, &mut sfx);
+        assert_eq!(session.phase, GamePhase::Roulette);
+        let saved = HeroAppearance::load(&session.storage, 1);
+        assert_eq!(saved, ap);
+
+        // Buka ulang dari pause/gameplay lalu batal: tidak boleh menimpa save di disk
+        cs.open(CreatorReturn::Playing, &mut session);
+        apply_creator_cmd(CreatorCmd::Cycle(Field::Skin, 2), &mut ap, &mut cs, &mut session, &mut sfx);
+        apply_creator_cmd(CreatorCmd::Cancel, &mut ap, &mut cs, &mut session, &mut sfx);
+        assert_eq!(session.phase, GamePhase::Playing);
+        assert_eq!(HeroAppearance::load(&session.storage, 1), saved);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn creator_bevy_input_orbit_and_material_sync_integration() {
+        use bevy::input::mouse::MouseMotion;
+        use bevy::mesh::morph::MorphWeights;
+
+        let dir = std::env::temp_dir().join(format!("info_loker_creator_ecs_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = il_platform::LocalFsStorage::new(&dir);
+        let mut session = GameSession::with_storage(store, false);
+        session.phase = GamePhase::CharCreator;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<Mesh>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.add_message::<MouseMotion>();
+        app.init_resource::<SfxQueue>();
+        app.insert_resource(session);
+        app.insert_resource(HeroAppearance {
+            morphs: [0.42, 0.15, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.85],
+            bottom_color_idx: 2, // Denim Biru
+            ..default()
+        });
+        app.insert_resource(CreatorState {
+            last_gender: Some(false),
+            initialized_for_slot: Some(0),
+            return_to: CreatorReturn::Menu,
+            ..default()
+        });
+        app.add_systems(Update, (handle_creator_input, sync_hero_appearance).chain());
+
+        // Bangun hirarki minimal CreatorHero -> CreatorModelSlot -> (eyelashes, cargo_pants, body morph)
+        let mut mats = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+        let lash_mat = mats.add(StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.4,
+            reflectance: 0.5,
+            ..default()
+        });
+        let pant_mat = mats.add(StandardMaterial::default());
+        let lash_h = lash_mat.clone();
+        let pant_h = pant_mat.clone();
+        let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+        let mesh_h = meshes.add(Cuboid::default());
+        let morph = MorphWeights::new(vec![0.0; 10], Some(mesh_h)).unwrap();
+        let slot_e = app
+            .world_mut()
+            .spawn((
+                CreatorModelSlot,
+                Transform::IDENTITY,
+                Visibility::Visible,
+            ))
+            .with_children(|p| {
+                p.spawn((Name::new("mind_eyelashes_02"), MeshMaterial3d(lash_h)));
+                p.spawn((Name::new("cargo_pants"), MeshMaterial3d(pant_h)));
+                p.spawn((Name::new("HeroBody"), morph));
+            })
+            .id();
+        let hero_e = app
+            .world_mut()
+            .spawn((CreatorHero, CharAnimState::new("hero_creator_male", AnimClip::Idle), Transform::IDENTITY))
+            .id();
+        app.world_mut().entity_mut(hero_e).add_child(slot_e);
+
+        // Simulasikan drag mouse + tekan tombol [E], [2], lalu [Enter]
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.world_mut().write_message(MouseMotion { delta: Vec2::new(40.0, 0.0) });
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit2);
+        app.update();
+
+        let cs = app.world().resource::<CreatorState>();
+        assert!(cs.orbit_yaw > 0.25, "orbit_yaw should increase on drag+E, got {}", cs.orbit_yaw);
+        assert_eq!(cs.cam_view, CreatorCamView::Setengah);
+
+        // Cek sinkronisasi MorphWeights + bulu mata matte gelap + celana Denim Biru
+        let mats_after = app.world().resource::<Assets<StandardMaterial>>();
+        let lm = mats_after.get(&lash_mat).unwrap();
+        assert_eq!(lm.reflectance, 0.0);
+        assert!(lm.perceptual_roughness >= 0.95);
+        assert_eq!(
+            mats_after.get(&pant_mat).unwrap().base_color,
+            Color::linear_rgb(
+                BOTTOM_COLORS[2].1[0],
+                BOTTOM_COLORS[2].1[1],
+                BOTTOM_COLORS[2].1[2]
+            )
+        );
+        let mut mq = app.world_mut().query::<&MorphWeights>();
+        let mw = mq.single(app.world()).unwrap();
+        assert!((mw.weights()[0] - 0.42).abs() < 0.01);
+        assert!((mw.weights()[9] - 0.85).abs() < 0.01);
+
+        // Tekan [Enter] -> simpan ke disk & kembali ke Menu
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        let sess = app.world().resource::<GameSession>();
+        assert_eq!(sess.phase, GamePhase::Menu);
+        let reloaded = HeroAppearance::load(&sess.storage, 0);
+        assert_eq!(reloaded.bottom_color_idx, 2);
+        assert!((reloaded.morphs[0] - 0.42).abs() < 0.01);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

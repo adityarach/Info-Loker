@@ -39,7 +39,7 @@ pub fn setup_ambulance_and_pax(
             r.spawn((
                 WorldAssetRoot(
                     asset_server.load(
-                        GltfAssetLabel::Scene(0).from_asset("models/kota/ibu_hijab_anim.glb"),
+                        GltfAssetLabel::Scene(0).from_asset("models/kota/npc_ibu_hijab.glb"),
                     ),
                 ),
                 Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
@@ -97,7 +97,7 @@ pub fn setup_ambulance_and_pax(
             r.spawn((
                 WorldAssetRoot(
                     asset_server.load(
-                        GltfAssetLabel::Scene(0).from_asset("models/kota/bapak_peci_anim.glb"),
+                        GltfAssetLabel::Scene(0).from_asset("models/kota/npc_bapak_peci.glb"),
                     ),
                 ),
                 Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
