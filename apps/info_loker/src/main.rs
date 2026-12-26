@@ -1,8 +1,10 @@
 //! INFO LOKER v0.7 — Clean-slate build (Sculta kit + Blender-retargeted UAL1 humans + GTA-style jobs).
 
 mod anims;
+mod corridor;
 mod district;
 mod effects;
+mod jakarta;
 mod motion;
 mod navigation;
 mod neighbourhood;
@@ -51,6 +53,7 @@ fn save_on_close(
                 | state::GamePhase::Board
                 | state::GamePhase::Phone
                 | state::GamePhase::Map
+                | state::GamePhase::Jakarta
                 | state::GamePhase::Help
                 | state::GamePhase::Event
         )
@@ -131,11 +134,13 @@ fn main() {
     .insert_resource(session)
     .init_resource::<motion::Contacts>()
     .init_resource::<navigation::Route>()
+    .init_resource::<jakarta::Lesson>()
     .add_systems(
         Startup,
         (
             world_view::setup_world,
             navigation::setup,
+            jakarta::setup,
             ui::setup_ui,
             sfx::setup_sfx,
         ),
@@ -152,7 +157,7 @@ fn main() {
             parking::update,
             parking::animate_doors,
             parking::helmets,
-            effects::update,
+            (jakarta::update, effects::update).chain(),
             anims::update_char_animations,
             world_view::update_daylight,
             (navigation::update, ui::update_minimap_dots, ui::route_dots).chain(),

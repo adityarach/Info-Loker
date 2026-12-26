@@ -90,6 +90,11 @@ impl CharAnimState {
     }
 
     pub fn stride(&mut self, speed: f32) {
+        // Gestures animate the entire rig. Let locomotion take over on movement
+        // so a whistle or interaction cannot slide planted shoes down the street.
+        if self.one_shot_timer > 0. && speed > 0.48 {
+            self.one_shot_timer = 0.;
+        }
         if self.one_shot_timer > 0. {
             return;
         }

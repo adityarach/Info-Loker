@@ -1032,8 +1032,19 @@ pub fn handle_game_input(
                 apply_action(UiAction::OpenBoard, &mut session, &mut sfx);
             }
         }
+        GamePhase::Jakarta => {
+            if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::KeyM) {
+                apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut sfx);
+            }
+        }
         GamePhase::Map => {
-            if keys.just_pressed(KeyCode::KeyM)
+            if keys.just_pressed(KeyCode::KeyJ) {
+                apply_action(
+                    UiAction::SetPhase(GamePhase::Jakarta),
+                    &mut session,
+                    &mut sfx,
+                );
+            } else if keys.just_pressed(KeyCode::KeyM)
                 || keys.just_pressed(KeyCode::Escape)
                 || keys.just_pressed(KeyCode::Enter)
             {
@@ -1730,7 +1741,7 @@ pub fn rebuild_modal_ui(
     }
     if let Ok(mut bg) = bg_q.single_mut() {
         *bg = match session.phase {
-            GamePhase::Playing => BackgroundColor(Color::NONE),
+            GamePhase::Playing | GamePhase::Jakarta => BackgroundColor(Color::NONE),
             GamePhase::Menu => BackgroundColor(Color::srgba(0.03, 0.06, 0.06, 0.30)),
             GamePhase::Pause => BackgroundColor(Color::srgba(0.03, 0.05, 0.07, 0.56)),
             GamePhase::Board => BackgroundColor(Color::srgba(0.05, 0.03, 0.01, 0.52)),
@@ -1743,9 +1754,67 @@ pub fn rebuild_modal_ui(
         .entity(host)
         .with_children(|root| match session.phase {
             GamePhase::Playing => {}
+            GamePhase::Jakarta => {
+                root.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        top: Val::Px(20.),
+                        left: Val::Px(20.),
+                        padding: UiRect::all(Val::Px(15.)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(5.),
+                        border_radius: BorderRadius::all(Val::Px(12.)),
+                        ..default()
+                    },
+                    BackgroundColor(C_BG_CARD),
+                ))
+                .with_children(|c| {
+                    c.spawn((
+                        Text::new("JAKARTA   /   LATIHAN ANGKOT"),
+                        tf(&fonts.bold, 13.),
+                        TextColor(C_GOLD),
+                    ));
+                    c.spawn((
+                        Text::new("Fatmawati  ·  Jl. TB Simatupang"),
+                        tf(&fonts.bold, 17.),
+                        TextColor(C_TEXT),
+                    ));
+                    c.spawn((
+                        crate::jakarta::TripText,
+                        Text::new(""),
+                        tf(&fonts.body, 14.),
+                        TextColor(C_TEXT),
+                    ));
+                    c.spawn((
+                        Text::new("[W/S] maju/mundur   [A/D] geser   [Spasi] rem"),
+                        tf(&fonts.body, 12.),
+                        TextColor(C_GOLD),
+                    ));
+                    c.spawn((
+                        Text::new("[R] ulang    [Esc] kembali   ·   Progres karier dijeda"),
+                        tf(&fonts.body, 12.),
+                        TextColor(C_TEXT),
+                    ));
+                });
+                root.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        bottom: Val::Px(12.),
+                        right: Val::Px(14.),
+                        padding: UiRect::all(Val::Px(6.)),
+                        ..default()
+                    },
+                    BackgroundColor(C_BG_CARD),
+                    Text::new(
+                        "© OpenStreetMap contributors  ·  ODbL 1.0  ·  openstreetmap.org/copyright",
+                    ),
+                    tf(&fonts.body, 10.5),
+                    TextColor(C_TEXT),
+                ));
+            }
             GamePhase::Menu => build_menu_card(root, &session, &fonts),
             GamePhase::Pause => build_pause_card(root, &session, &fonts),
-            GamePhase::Help => build_help_card(root, &fonts),
+            GamePhase::Help => build_help_card(root, &fonts, &session),
             GamePhase::Board => build_corkboard_card(root, &session, &fonts),
             GamePhase::Phone => build_phone_card(root, &session, &fonts),
             GamePhase::Map => build_big_map_card(root, &session, &fonts, &map_tex.full),
@@ -2088,10 +2157,16 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
     });
 }
 
-fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts, session: &GameSession) {
+    let objective = session.current_objective();
+    let parking = session.is_parking_job() && !session.driving_angkot && !session.driving_ambulans;
     spawn_card(root, 720.0, C_GOLD, |c| {
         c.spawn((
-            Text::new("SHIFT PERTAMA  /  KOPDUS"),
+            Text::new(if parking {
+                "PANDUAN SHIFT  /  KOPDUS"
+            } else {
+                "PANDUAN SHIFT  /  PEKERJAAN AKTIF"
+            }),
             tf(&fonts.bold, 19.0),
             TextColor(C_GOLD),
         ));
@@ -2099,17 +2174,29 @@ fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             (
                 C_GOLD,
                 "1   Berangkat dari Kos Putra",
-                "Kamu sudah bekerja sebagai juru parkir. Gerakkan mouse untuk melihat sekitar, jalan dengan WASD, tahan Shift untuk lari. Ikuti panah kuning ke Kopdus. Tekan M untuk melihat rute.",
+                "Gerakkan mouse untuk melihat sekitar, jalan dengan WASD, tahan Shift untuk lari. Ikuti panah kuning ke tujuan. Tekan M untuk melihat rute atau mencoba latihan angkot TB Simatupang.",
             ),
             (
                 C_ORANGE,
-                "2   Pandu tiga kendaraan masuk",
-                "Dekati kendaraan bertanda kuning lalu tekan E sebelum 60 detik habis. Motor memberi Rp2.000, mobil Rp5.000. Bantu kendaraan keluar untuk tip. Hanya kendaraan masuk yang menambah target.",
+                if parking {
+                    "2   Pandu tiga kendaraan masuk"
+                } else {
+                    objective.title.as_str()
+                },
+                if parking {
+                    "Kamu sudah bekerja di Kopdus. Dekati kendaraan bertanda kuning dan tekan E dalam 60 detik. Motor memberi Rp2.000, mobil Rp5.000. Bantu keluar untuk tip. Hanya kendaraan masuk yang menambah target."
+                } else {
+                    objective.hint.as_str()
+                },
             ),
             (
                 C_HOME,
                 "3   Pulang untuk gajian",
-                "Saat hitungan mencapai 3/3, ikuti rute pulang. Tekan E di Kos Putra untuk tidur. Upah, setoran Rp20.000 dan biaya hidup dihitung saat berganti hari.",
+                if parking {
+                    "Saat hitungan mencapai 3/3, ikuti rute pulang. Tekan E di Kos Putra untuk tidur. Upah, setoran Rp20.000 dan biaya hidup dihitung saat berganti hari."
+                } else {
+                    "Selesaikan target lalu kembali ke Kos Putra. Turun dari kendaraan dengan F. Tekan E di depan kos untuk tidur dan menerima upah."
+                },
             ),
             (
                 C_WORK,
@@ -2615,6 +2702,14 @@ fn build_big_map_card(
                     tf(&fonts.bold, 11.5),
                     TextColor(C_HOME),
                 ));
+                spawn_action_button(
+                    leg,
+                    fonts,
+                    "LATIHAN TB SIMATUPANG [J]",
+                    C_GOLD,
+                    C_BG_CARD,
+                    UiAction::SetPhase(GamePhase::Jakarta),
+                );
                 spawn_action_button(
                     leg,
                     fonts,

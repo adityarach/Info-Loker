@@ -262,7 +262,7 @@ pub fn collect_contacts(
             Option<(&mut ParkableMotor, &mut Visibility)>,
             Option<&crate::parking::Customer>,
         ),
-        Without<Player>,
+        (Without<Player>, Without<crate::jakarta::Flow>),
     >,
     player: Single<Entity, With<Player>>,
 ) {

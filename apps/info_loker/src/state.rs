@@ -40,6 +40,7 @@ pub enum GamePhase {
     Phone,
     Board,
     Map,
+    Jakarta,
     Event,
     BukuNasib,
     Credits,
@@ -259,6 +260,7 @@ impl GameSession {
                 self.phase = GamePhase::Phone;
             }
             "map" => self.phase = GamePhase::Map,
+            "jakarta" => self.phase = GamePhase::Jakarta,
             "help" => self.phase = GamePhase::Help,
             "menu" => self.phase = GamePhase::Menu,
             "pause" => self.phase = GamePhase::Pause,
@@ -281,10 +283,10 @@ impl GameSession {
                 self.toast = "Warga Kota Gemah Ripah (peci, hijab, helm, wajah berbeda).".into();
                 self.phase = GamePhase::Playing;
             }
-            "panduan" => self.phase = GamePhase::Help,
             "pulang" => {
                 self.parked_today = 3;
                 self.shift_cash_earned = 9000;
+                self.toast = "Target tercapai. Pulang ke kos untuk menerima upah.".into();
                 self.player_pos = Vec2::new(12., 8.);
                 self.phase = GamePhase::Playing;
             }
@@ -806,6 +808,7 @@ impl GameSession {
                     self.board_seen = snap.board_seen;
                     self.board_refreshes_left = snap.board_refreshes_left;
                     self.parked_today = snap.parked_today;
+                    self.parking_started = snap.parked_today > 0;
                     self.angkot_stops_today = snap.angkot_stops_today;
                     self.shift_cash_earned = snap.shift_cash_earned;
                     self.angkot_pos = Vec2::new(snap.angkot_x, snap.angkot_z);
@@ -1479,6 +1482,69 @@ mod tests {
         let mut game = GameSession::with_storage(LocalFsStorage::new(dir), false);
         game.start_new_run();
         game
+    }
+
+    #[test]
+    fn first_job_guides_the_player_without_an_application() {
+        let mut game = session();
+        game.debug_mode = true;
+        game.run.job_id = "tukang_parkir".into();
+        assert!(!game.board_seen);
+        assert_eq!(game.current_objective().target_pos, Some(PARKING_DUTY_POS));
+        let position = Vec2::new(13., 11.4);
+        game.parking_target = Some((position, false));
+        game.player_pos = position + Vec2::X * 2.;
+        assert!(game.current_objective().hint.contains("[E]"));
+        for _ in 0..3 {
+            game.record_parking_cash_vehicle(Interact::ParkVehicle, false);
+        }
+        assert_eq!(game.current_objective().target_pos, Some(HOME_INTERACT_POS));
+        assert!(game.current_objective().title.contains("selesai"));
+        game.try_sleep();
+        assert_eq!(game.run.day, 1);
+        assert!(game.parking_target.is_none() && !game.parking_started);
+    }
+
+    #[test]
+    fn practice_trip_preserves_career_and_returns_to_map() {
+        let mut game = session();
+        game.phase = GamePhase::Playing;
+        let before = (
+            game.clock_h,
+            game.run.uang,
+            game.player_pos,
+            game.angkot_pos,
+        );
+        let mut app = App::new();
+        app.insert_resource(game)
+            .init_resource::<crate::ui::PendingUiActions>()
+            .init_resource::<crate::sfx::SfxQueue>()
+            .add_systems(Update, crate::ui::handle_game_input);
+        for (key, phase) in [
+            (KeyCode::KeyM, GamePhase::Map),
+            (KeyCode::KeyJ, GamePhase::Jakarta),
+            (KeyCode::Escape, GamePhase::Map),
+            (KeyCode::KeyM, GamePhase::Playing),
+        ] {
+            let mut keys = ButtonInput::default();
+            keys.press(key);
+            app.insert_resource(keys);
+            app.update();
+            let mut game = app.world_mut().resource_mut::<GameSession>();
+            assert_eq!(game.phase, phase);
+            if phase == GamePhase::Jakarta {
+                game.tick_clock(180.);
+            }
+            assert_eq!(
+                (
+                    game.clock_h,
+                    game.run.uang,
+                    game.player_pos,
+                    game.angkot_pos
+                ),
+                before
+            );
+        }
     }
 
     #[test]

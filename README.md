@@ -15,7 +15,18 @@ Launcher memeriksa perubahan kode dengan Cargo. Untuk membangun tanpa membuka je
 
 Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_loker.exe`.
 
-**Alur satu hari (kerja GTA/RPG nyata + investigasi loker):** bangun jam **07:00** di **Kos Putra** → ikuti panah emas ke **Papan Info Loker** (`[E]`, papan 3D + 4 brosur warna): **Chat perekrut (`[C]`)**, **Cek lokasi (`[I]`)**, **Lapor loker palsu (`[Q]`)**, atau **Lamar (`[Enter]`)**.
+### Shift pertama
+
+1. **Berangkat.** Kamu sudah bekerja sebagai juru parkir. Jalan dengan WASD, tahan Shift untuk lari, dan ikuti panah kuning dari Kos Putra ke Kopdus. Tekan `M` untuk melihat rute. Waktu tunggu mulai berjalan ketika kamu mencapai area kerja.
+2. **Pandu 3 kendaraan masuk.** Dekati kendaraan bertanda kuning dan tekan `E`. Uang masuk langsung. Membantu kendaraan keluar memberi tip tanpa menaikkan target. Setelah target tercapai, kamu bisa lanjut bekerja atau pulang.
+3. **Gajian.** Ikuti rute kembali ke Kos Putra, tekan `E` untuk tidur, lalu baca rekap upah, uang tunai, komplain, setoran dan biaya hidup. Tekan `H` untuk melihat panduan lagi.
+
+[Panduan](screenshots/17_panduan.png) · [Rute](screenshots/11_map.png) · [Akhir shift](screenshots/18_pulang.png)
+
+Bila ingin pindah pekerjaan, buka papan loker dengan `E`. Pilih brosur, hubungi perekrut dengan `C`, periksa lokasi dengan `I`, laporkan penipuan dengan `Q`, atau lamar dengan Enter.
+
+### Pekerjaan dan kegiatan
+
 - **Tukang Parkir KOPDUS**: datangi **4 motor + 2 mobil** (jumlah motor lebih banyak, jeda antarkunjungan acak) di parkiran **KOPDUS (Koperasi Dusun Merah Burgundi)** → countdown **60 detik** melayang di atas kendaraan → `[E]` (`Wave` + peluit, motor `+Rp 2.000` masuk / `+Rp 1.000` keluar, mobil `+Rp 5.000` masuk / `+Rp 2.000` keluar). Jika dibiarkan melewati 60 detik, pelanggan marah dengan kalimat acak Indonesia (`"woi tukang parkir pea mana ini??"`, dll.) dan parkir/pergi **tanpa membayar**.
 - **Supir Angkot**: `[F]` naik/turun angkot biru (ada **BBM**, kutipan penumpang `"Kiri di depan, Bang!"`, halte hijau, setoran `Rp 25.000`/shift, isi BBM `[E]` dekat pangkalan `-Rp 15.000`).
 - **Supir Ambulans**: `[F]` naik Ambulans depan **Klinik Harapan** → `[G]` nyalakan **Sirene** (lampu merah/biru berkedip + SFX), jemput pasien darurat & antar ke Klinik (`+Rp 50.000`).
@@ -37,6 +48,12 @@ Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_lo
 | `1`–`4` / `C` / `I` / `Q` / `R` / `Enter` | Di Papan Info Loker: pilih brosur, chat perekrut, cek lokasi, lapor scam, ganti brosur (2×/hari), lamar kerja |
 | `Tab` (`1`–`4`) | HP In-Game (`Status`, `Ngobrol`, `DanaKilat`, `Toko`) |
 | `M` / `H` / `B` / `K` / `Esc` | Peta Distrik Ilustrasi / Panduan / Buku Nasib / Kredit & Lisensi / Menu **Jeda (Pause)** saat bermain |
+
+### Latihan angkot Jakarta
+
+Buka peta dengan `M`, lalu tekan `J`. Latihan ini menjeda karier. Ikuti lajur kiri di ruas Fatmawati–TB Simatupang sepanjang sekitar 393 m. Tekan `W` untuk melaju, `A/D` untuk menyesuaikan posisi dalam lajur dan Spasi untuk mengerem. Berhenti satu detik di dalam kotak kuning pada tiga halte. Gunakan `S` untuk mundur bila terlewat. Tekan `R` untuk mengulang atau Esc untuk kembali ke peta.
+
+[Lihat latihan](screenshots/19_jakarta.png). Sumbu jalan dan tapak gedung memakai data [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright). Lebar jalur, elevasi, fasad, halte, vegetasi dan lalu lintas disesuaikan untuk permainan. Kendali lajur berbantuan hanya berlaku pada latihan.
 
 ### Distrik dan kendaraan
 
@@ -66,7 +83,7 @@ cargo test --locked --manifest-path apps/info_loker/Cargo.toml
 cargo run --locked --release -p balance-sim
 ```
 
-Untuk uji render, set `INFO_LOKER_DEBUG` ke `menu`, `playing`, `board_chat`, `parkir`, `parkir_angry`, `parkir_malam`, `kedatangan`, `pelanggan`, `pintu`, `angkot`, `ambulans`, `phone_broke`, `phone_sultan`, `pause`, `map`, atau `faces` dan `INFO_LOKER_CAPTURE` ke lokasi PNG sebelum membuka game. Set `INFO_LOKER_SHOW_FPS=1` bila ingin menampilkan angka FPS di HUD. Game menyimpan satu frame lalu keluar. Mode debug tidak menulis save atau Buku Nasib. Hapus kedua variabel dari sesi terminal untuk bermain normal.
+Untuk uji render, set `INFO_LOKER_DEBUG` ke `menu`, `playing`, `board_chat`, `parkir`, `parkir_angry`, `parkir_malam`, `kedatangan`, `pelanggan`, `pintu`, `angkot`, `ambulans`, `phone_broke`, `phone_sultan`, `pause`, `map`, `help`, `pulang`, `jakarta` atau `faces` dan `INFO_LOKER_CAPTURE` ke lokasi PNG sebelum membuka game. Set `INFO_LOKER_SHOW_FPS=1` bila ingin menampilkan angka FPS di HUD. Game menyimpan satu frame lalu keluar. Mode debug tidak menulis save atau Buku Nasib. Hapus kedua variabel dari sesi terminal untuk bermain normal.
 
 ## Daftar Dokumen
 

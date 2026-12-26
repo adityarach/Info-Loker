@@ -108,10 +108,11 @@ pub fn update(
                 .insert(Hub(root, name.as_str() == "Stand"));
         }
     }
-    let playing = session.phase == GamePhase::Playing;
+    let lesson = session.phase == GamePhase::Jakarta;
+    let playing = session.phase == GamePhase::Playing || lesson;
     let dt = time.delta_secs().clamp(0.0001, 0.08);
     let dark = !(6.0..17.8).contains(&session.clock_h.rem_euclid(24.));
-    let driving = session.driving_angkot || session.driving_ambulans;
+    let driving = lesson || session.driving_angkot || session.driving_ambulans;
     if !driving {
         *manual = false
     }
@@ -120,6 +121,9 @@ pub fn update(
     }
     let mut horn = playing && keys.just_pressed(KeyCode::KeyJ);
     for (id, tf, body, mut m, bike) in &mut vehicles {
+        if tf.translation.x > 350. && !lesson {
+            continue;
+        }
         let van = m.variant.is_none();
         let (head, tail, pipe) = m.geometry();
         if m.lamps.is_none() {
@@ -172,7 +176,7 @@ pub fn update(
             });
             m.lamps = Some((front, back));
         }
-        let driven = (*body == Body::Angkot && session.driving_angkot)
+        let driven = (*body == Body::Angkot && (lesson || session.driving_angkot))
             || (*body == Body::Ambulance && session.driving_ambulans);
         let active = driven
             || bike.map_or(*body == Body::Van, |b| {

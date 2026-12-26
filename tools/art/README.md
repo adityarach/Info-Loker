@@ -35,3 +35,9 @@ Perintah keempat mengukur ulang delapan GLB tanpa menulis aset. Toleransi kontak
 `python tools/art/neighbourhood.py` memerlukan berkas lokal `packs/p1_real_ri/out/chunk*.json`. Hasilnya tersedia di `apps/info_loker/src/neighbourhood.rs`. Jalan penghubung serta lokasi misi berada di `district.rs`. Data peta berasal dari [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright).
 
 Untuk melihat hasil render, ikuti [petunjuk game](../../README.md) dan gunakan mode `playing`, `faces`, `parkir` dan `parkir_malam`. Untuk memeriksa tahapan kunjungan, gunakan `kedatangan` (belok dari jalan), `pelanggan` (membuka pintu mobil dan turun), atau `pintu` (masuk toko). Dua mode terakhir memulai kendaraan uji sesudah aba-aba masuk. Waktu simulasi untuk ketiga gambar dikunci hanya saat perekaman PNG.
+
+### Koridor Jakarta
+
+Jalankan `python tools/art/simatupang.py` dengan bpy 5, NumPy, Pillow dan Shapely 2.1. Skrip membaca [ekstrak OSM](simatupang_osm.json) dalam meter ke timur dan selatan dari 106,7953° BT, 6,29194° LS. Ekstrak dan sumbu rute merupakan data turunan [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) dengan [lisensi ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+
+Untuk memperbarui data, simpan [XML OSM](https://api.openstreetmap.org/api/0.6/map?bbox=106.7934,-6.2938,106.7990,-6.2902) di `target/simatupang.osm` dan tambahkan `--refresh`. Skrip hanya menyimpan koordinat dan kelas fitur yang diperlukan oleh model. Jalankan format Rust setelah pembuatan ulang. Periksa posisi marka, halte dan papan di `jakarta.rs` jika geometri jalan berubah.
