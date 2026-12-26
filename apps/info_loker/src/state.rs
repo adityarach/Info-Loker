@@ -8,7 +8,8 @@
 //! - **Papan Info Loker 3D**: kamera zoom mendekat ke papan kayu nyata, baca peluang/syarat/risiko.
 
 use crate::district::{
-    ANGKOT_BAY_POS, HOME_INTERACT_POS, KLINIK_POS, PARKING_DUTY_POS, PLAYER_SPAWN_POS, TAMBANG_POS,
+    AMB_BAY_POS, AMB_BAY_YAW, AMB_CALLS, ANGKOT_BAY_POS, HOME_INTERACT_POS, KLINIK_POS,
+    PARKING_DUTY_POS, PLAYER_SPAWN_POS, TAMBANG_POS,
 };
 use bevy::prelude::*;
 use il_content::load_vertical_slice;
@@ -477,7 +478,12 @@ pub struct GameSession {
     pub amb_siren: bool,
     pub amb_has_patient: bool,
     pub amb_call_pos: Vec2,
+    pub amb_call_idx: usize,
+    /// Fase animasi pasien nyata: 0=menunggu, 1=naik ke ambulans, 2=di dalam, 3=turun ke klinik.
+    pub amb_patient_phase: u8,
+    pub amb_patient_timer: f32,
     pub amb_calls_done: u32,
+    pub wrong_way: bool,
     pub tambang_shifts_today: u32,
     // Investigasi papan loker & HP
     pub chatted_ids: Vec<u64>,
@@ -563,13 +569,17 @@ impl GameSession {
             park_tips: 0,
             shift_cash_earned: 0,
             driving_ambulans: false,
-            amb_pos: Vec2::new(KLINIK_POS.x, -8.6),
-            amb_yaw: std::f32::consts::FRAC_PI_2,
+            amb_pos: AMB_BAY_POS,
+            amb_yaw: AMB_BAY_YAW,
             amb_speed: 0.0,
             amb_siren: false,
             amb_has_patient: false,
-            amb_call_pos: Vec2::new(-32.0, 2.5),
+            amb_call_pos: AMB_CALLS[0].0,
+            amb_call_idx: 0,
+            amb_patient_phase: 0,
+            amb_patient_timer: 0.0,
             amb_calls_done: 0,
+            wrong_way: false,
             tambang_shifts_today: 0,
             chatted_ids: Vec::new(),
             checked_addr_ids: Vec::new(),
@@ -606,15 +616,50 @@ impl GameSession {
 
     pub fn apply_fate_and_start(&mut self) {
         let fate = FATE_CARDS[self.roulette_target % FATE_CARDS.len()];
+        // Reset penuh agar pekerjaan, timer parkir, pasien, dan angkot sebelumnya tidak pernah tersisa!
         self.start_new_run();
         self.run.job_id = fate.job_id.to_string();
         self.run.uang = fate.uang;
         self.run.utang = fate.utang;
         self.run.ijazah = fate.ijazah;
         self.active_district = fate.district_id;
+        self.weather = match fate.district_id {
+            DistrictId::ArteriMedikaJaya => Weather::Rain,
+            DistrictId::SimpangKemakmuran => Weather::Overcast,
+            DistrictId::PasarManggaMuda | DistrictId::GangSempitHarapan => Weather::Clear,
+        };
         self.clock_h = fate.clock_h;
-        self.player_pos = fate.spawn;
+        self.player_pos = match fate.job_id {
+            "supir_angkot" | "kenek_angkot" => ANGKOT_BAY_POS + Vec2::new(0.0, -2.5),
+            "supir_ambulans" => AMB_BAY_POS + Vec2::new(0.0, -2.6),
+            _ => fate.spawn,
+        };
+        self.driving_angkot = false;
+        self.driving_ambulans = false;
+        self.amb_pos = AMB_BAY_POS;
+        self.amb_yaw = AMB_BAY_YAW;
+        self.amb_speed = 0.0;
+        self.amb_has_patient = false;
+        self.amb_patient_phase = 0;
+        self.amb_call_idx = 0;
+        self.amb_call_pos = AMB_CALLS[0].0;
+        self.amb_calls_done = 0;
+        self.angkot_pos = ANGKOT_BAY_POS;
+        self.angkot_yaw = -std::f32::consts::FRAC_PI_2;
+        self.angkot_speed = 0.0;
+        self.angkot_passengers = 0;
+        self.angkot_stops_today = 0;
+        self.angkot_target_stop = 1;
+        self.parked_today = 0;
+        self.parking_target = None;
+        self.parking_started = false;
+        self.park_complaints = 0;
+        self.park_tips = 0;
+        self.worked_today = false;
+        self.wrong_way = false;
+        self.reset_parking = true;
         self.board_seen = true;
+        self.phase = GamePhase::Playing;
         self.toast = format!(
             "Takdirmu: {} di {}! ({})",
             fate.title,
@@ -792,6 +837,37 @@ impl GameSession {
                         .into();
                 self.phase = GamePhase::Playing;
             }
+            "amb_pickup" => {
+                self.run.job_id = "supir_ambulans".into();
+                self.board_seen = true;
+                self.travel_to_district(DistrictId::ArteriMedikaJaya, true);
+                self.driving_ambulans = true;
+                self.amb_siren = true;
+                self.amb_pos = Vec2::new(-28.5, 3.6);
+                self.amb_yaw = std::f32::consts::FRAC_PI_2;
+                self.amb_call_idx = 0;
+                self.amb_call_pos = AMB_CALLS[0].0;
+                self.amb_patient_phase = 1;
+                self.amb_patient_timer = 0.85;
+                self.player_pos = self.amb_pos;
+                self.toast = "Pasien berjalan naik ke pintu belakang ambulans (LHT jalur Barat)!".into();
+                self.phase = GamePhase::Playing;
+            }
+            "amb_dropoff" => {
+                self.run.job_id = "supir_ambulans".into();
+                self.board_seen = true;
+                self.travel_to_district(DistrictId::ArteriMedikaJaya, true);
+                self.driving_ambulans = true;
+                self.amb_siren = true;
+                self.amb_pos = AMB_BAY_POS;
+                self.amb_yaw = AMB_BAY_YAW;
+                self.amb_has_patient = true;
+                self.amb_patient_phase = 3;
+                self.amb_patient_timer = 0.95;
+                self.player_pos = self.amb_pos;
+                self.toast = "Pasien turun & berjalan masuk ke IGD Klinik Harapan (LHT jalur Timur)!".into();
+                self.phase = GamePhase::Playing;
+            }
             "menu" => self.phase = GamePhase::Menu,
             "pause" => self.phase = GamePhase::Pause,
             "phone_broke" => {
@@ -887,19 +963,20 @@ impl GameSession {
             };
         }
         if self.driving_ambulans {
-            let target = if self.amb_has_patient {
-                KLINIK_POS + Vec2::new(0.0, 6.0)
+            let target = if self.amb_has_patient || self.amb_patient_phase == 3 {
+                AMB_BAY_POS
             } else {
                 self.amb_call_pos
             };
-            let label = if self.amb_has_patient {
-                "Antar pasien ke Klinik Harapan"
-            } else {
-                "Jemput pasien panggilan darurat"
+            let label = match self.amb_patient_phase {
+                1 => "Pasien sedang naik... Tunggu sebentar",
+                3 => "Pasien sedang turun ke Klinik Harapan...",
+                2 => "Antar pasien ke Klinik Harapan",
+                _ => "Jemput pasien panggilan darurat",
             };
             return ObjectiveInfo {
                 title: format!("{label}{}", dist(target)),
-                hint: "Dekati titik kuning. [G] sirene, [Spasi] rem, [F] turun.".into(),
+                hint: "Patuhi jalur kiri (LHT)! [G] sirene, [Spasi] rem, [F] turun.".into(),
                 target_pos: Some(target),
             };
         }
@@ -998,7 +1075,7 @@ impl GameSession {
         )
     }
 
-    fn is_mining_job(&self) -> bool {
+    pub fn is_mining_job(&self) -> bool {
         self.content
             .job(&self.run.job_id)
             .is_some_and(|j| j.track == "tambang")
@@ -1255,12 +1332,20 @@ impl GameSession {
 
     pub fn complete_ambulans_delivery(&mut self) {
         self.amb_has_patient = false;
+        self.amb_patient_phase = 0;
+        self.amb_patient_timer = 0.0;
         self.amb_calls_done += 1;
+        // Rotasi ke lokasi panggilan berikutnya agar tidak farming di titik yang sama!
+        self.amb_call_idx = (self.amb_call_idx + 1) % AMB_CALLS.len();
+        self.amb_call_pos = AMB_CALLS[self.amb_call_idx].0;
         self.worked_today = true;
         self.run.uang += 50_000;
         self.shift_cash_earned += 50_000;
         self.run.stats.add(StatKey::NamaBaik, 4);
-        self.toast = "Pasien tiba selamat di Klinik Harapan! Bonus +Rp 50.000!".into();
+        self.toast = format!(
+            "Pasien masuk Klinik Harapan! +Rp 50.000 · Panggilan baru: {}",
+            AMB_CALLS[self.amb_call_idx].1
+        );
         self.persist_save();
     }
 
@@ -1533,6 +1618,17 @@ impl GameSession {
                 let target_d = Self::job_district(&job_id, listing.id);
                 self.active_district = target_d;
                 self.worked_today = false;
+                self.parked_today = 0;
+                self.parking_target = None;
+                self.parking_started = false;
+                self.angkot_stops_today = 0;
+                self.angkot_target_stop = 1;
+                self.amb_calls_done = 0;
+                self.amb_has_patient = false;
+                self.amb_patient_phase = 0;
+                self.tambang_shifts_today = 0;
+                self.wrong_way = false;
+                self.reset_parking = true;
                 format!(
                     "DITERIMA sebagai {nama} di {}! Buka peta [M] untuk pindah lokasi.",
                     target_d.profile().name
@@ -2593,6 +2689,38 @@ mod tests {
         assert!(loaded.muted);
         assert_eq!(loaded.mouse_sens, 2.0);
         assert!(loaded.fullscreen);
+    }
+
+    #[test]
+    fn gacha_resets_previous_job_and_uses_lht_ambulance() {
+        let mut game = session();
+        game.start_new_run();
+        game.parked_today = 2;
+        game.angkot_stops_today = 2;
+        game.amb_calls_done = 1;
+        game.amb_has_patient = true;
+        game.amb_patient_phase = 2;
+        // Pilih kartu Relawan Ambulans Malam (index 4)
+        game.roulette_target = 4;
+        game.apply_fate_and_start();
+        assert_eq!(game.run.job_id, "supir_ambulans");
+        assert_eq!(game.parked_today, 0);
+        assert_eq!(game.angkot_stops_today, 0);
+        assert_eq!(game.amb_calls_done, 0);
+        assert!(!game.amb_has_patient);
+        assert_eq!(game.amb_patient_phase, 0);
+        assert_eq!(game.active_district, DistrictId::ArteriMedikaJaya);
+        // Ambulans di sisi Utara menghadap Timur (+X) = LHT Indonesia (tidak lawan arah!)
+        assert!(game.amb_pos.y < 0.0);
+        assert!(crate::motion::direction(game.amb_yaw).x > 0.9);
+        // Rotasi panggilan pasien setelah pengantaran
+        let first_call = game.amb_call_pos;
+        game.complete_ambulans_delivery();
+        assert_ne!(game.amb_call_pos, first_call);
+        // Seluruh halte angkot bebas dari tiang listrik (-24.0, -5.5)
+        for (stop, _) in crate::district::ANGKOT_STOPS {
+            assert!(stop.distance(Vec2::new(-24.0, -5.5)) > 3.5);
+        }
     }
 
     #[test]

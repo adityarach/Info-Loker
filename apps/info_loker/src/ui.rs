@@ -1656,7 +1656,9 @@ pub fn update_hud(
         t.set_if_neq(Text(format!("Rp{}", fmt_rp(session.run.uang))));
     }
     if let Ok(mut t) = job_q.single_mut() {
-        t.set_if_neq(Text(if session.driving_ambulans {
+        t.set_if_neq(Text(if session.wrong_way {
+            "⚠ LAWAN ARAH! Pindah ke lajur kiri (LHT)!".into()
+        } else if session.driving_ambulans {
             format!(
                 "Ambulans · Sirene {} · {} · {}",
                 if session.amb_siren { "ON" } else { "OFF" },
@@ -3055,7 +3057,7 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                 } else if session.settings.muted {
                     "Audio dibisukan · Buka Pengaturan [O] untuk menyalakan."
                 } else {
-                    "Musik latar aktif · v0.20 Kota Gemah Ripah"
+                    "Musik latar aktif · v0.22 Kota Gemah Ripah"
                 };
                 bot.spawn((Text::new(note), tf(&fonts.body, 10.5), TextColor(C_GOLD)));
             });

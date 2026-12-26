@@ -27,9 +27,20 @@ pub const WARUNG_POS: Vec2 = Vec2::new(-11.91, -11.4);
 pub const PARKING_DUTY_POS: Vec2 = Vec2::new(18.0, 15.6);
 pub const KIOSK_POS: Vec2 = Vec2::new(10.76, 29.);
 pub const KOPDUS_POS: Vec2 = Vec2::new(22.0, 31.4);
-pub const ANGKOT_BAY_POS: Vec2 = Vec2::new(16.0, -3.9);
+pub const ANGKOT_BAY_POS: Vec2 = Vec2::new(16.0, -3.55);
 pub const KLINIK_POS: Vec2 = Vec2::new(38.0, -14.0);
+/// Bay ambulans berada di sisi KIRI jalan jalur Timur (LHT), tidak lagi di atas trotoar/lawan arah.
+pub const AMB_BAY_POS: Vec2 = Vec2::new(38.0, -3.55);
+pub const AMB_BAY_YAW: f32 = -std::f32::consts::FRAC_PI_2;
 pub const TAMBANG_POS: Vec2 = Vec2::new(-38.0, 14.0);
+
+/// Titik jemput pasien ambulans (berotasi tiap pengantaran, 100% di bahu jalur LHT).
+pub const AMB_CALLS: [(Vec2, &str); 4] = [
+    (Vec2::new(-28.5, 6.2), "Seberang Kos Putra (Jalur Barat)"),
+    (Vec2::new(18.0, -6.2), "Seberang KOPDUS (Jalur Timur)"),
+    (Vec2::new(-14.0, -6.2), "Depan Warung Bu Sari (Jalur Timur)"),
+    (Vec2::new(22.0, 6.2), "Depan Parkiran KOPDUS (Jalur Barat)"),
+];
 
 /// 6 slot parkir KOPDUS (4 motor lebih banyak + 2 mobil lebih lebar).
 /// Tuple: (posisi, yaw, is_car)
@@ -49,7 +60,7 @@ pub const CARTS: &[(f32, f32, &str)] = &[
     (-21.60, 8.85, "bakso"),
     (27.32, -8.86, "gorengan"),
 ];
-pub const FLAGS: &[(f32, f32)] = &[(30.85, 25.75), (13.28, 25.75), (35.92, -8.6)];
+pub const FLAGS: &[(f32, f32)] = &[(30.85, 25.75), (13.28, 25.75), (42.2, -8.9)];
 pub const POTS: &[(f32, f32)] = &[
     (-16.2_f32, -10.06_f32),
     (-19.8, -10.06),
@@ -116,12 +127,12 @@ pub fn plots() -> impl Iterator<Item = &'static [f32; 5]> {
     ])
 }
 
-/// Halte / titik jemput penumpang angkot sepanjang koridor utama (bebas dari titik spawn hero).
+/// Halte searah jarum jam (LHT Indonesia: Utara ke Timur +X, Selatan ke Barat -X) dan bebas tiang listrik.
 pub const ANGKOT_STOPS: [(Vec2, &str); 4] = [
     (Vec2::new(16.0, -6.3), "Pangkalan Angkot Timur"),
-    (Vec2::new(-24.0, -6.3), "Depan Kos Putra"),
-    (Vec2::new(-38.0, -6.3), "Pertigaan Barat"),
+    (Vec2::new(38.0, -6.3), "Klinik Harapan"),
     (Vec2::new(38.0, 6.3), "Seberang Klinik Harapan"),
+    (Vec2::new(-28.5, 6.3), "Seberang Kos Putra"),
 ];
 
 /// Ketinggian permukaan tepat di `(x, z)` dalam meter.

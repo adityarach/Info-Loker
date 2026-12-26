@@ -259,8 +259,9 @@ pub fn collect_contacts(
             Entity,
             &Body,
             &mut Transform,
-            Option<(&mut ParkableMotor, &mut Visibility)>,
-            Option<&crate::parking::Customer>,
+            Option<&mut Visibility>,
+            Option<&mut ParkableMotor>,
+            Option<&mut crate::parking::Customer>,
             Option<&crate::world_view::DistrictHidden>,
         ),
         (Without<Player>, Without<crate::jakarta::Flow>),
@@ -268,37 +269,53 @@ pub fn collect_contacts(
     player: Single<Entity, With<Player>>,
 ) {
     contacts.discs.clear();
-    for (id, body, mut tf, motor, customer, hidden) in &mut actors {
+    for (id, body, mut tf, mut vis, motor, customer, hidden) in &mut actors {
         if hidden.is_some_and(|h| h.0) {
             continue;
         }
-        if customer.is_some_and(|c| !c.on_foot || session.reset_parking) {
-            continue;
-        }
-        if let Some((mut m, mut vis)) = motor {
+        let doorstep = if let Some(mut c) = customer {
+            if session.reset_parking {
+                c.on_foot = false;
+                c.doorstep = None;
+                c.velocity = Vec2::ZERO;
+                if let Some(v) = vis.as_deref_mut() {
+                    *v = Visibility::Hidden;
+                }
+                continue;
+            }
+            if !c.on_foot {
+                continue;
+            }
+            c.doorstep
+        } else {
+            None
+        };
+        if let Some(mut m) = motor {
             if session.reset_parking {
                 *tf = m.reset();
             }
             if m.pending() {
-                *vis = Visibility::Hidden;
+                if let Some(v) = vis.as_deref_mut() {
+                    *v = Visibility::Hidden;
+                }
                 continue;
             }
-            *vis = Visibility::Inherited;
+            if let Some(v) = vis.as_deref_mut() {
+                *v = Visibility::Inherited;
+            }
         }
         let (p, yaw) = match body {
             Body::Angkot => (session.angkot_pos, session.angkot_yaw),
             Body::Ambulance => (session.amb_pos, session.amb_yaw),
             _ => (
-                customer
-                    .and_then(|c| c.doorstep)
-                    .unwrap_or_else(|| tf.translation.xz()),
+                doorstep.unwrap_or_else(|| tf.translation.xz()),
                 tf.rotation.to_euler(EulerRot::YXZ).0,
             ),
         };
         contacts.place(id, *body, p, yaw);
     }
     if session.reset_parking {
-        for (id, kind, _, _, _, hidden) in &mut actors {
+        for (id, kind, _, _, _, _, hidden) in &mut actors {
             if hidden.is_some_and(|h| h.0) {
                 continue;
             }

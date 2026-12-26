@@ -16,10 +16,10 @@ use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::gltf::GltfAssetLabel;
 use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
-use bevy::light::{CascadeShadowConfigBuilder, VolumetricFog, VolumetricLight};
+use bevy::light::CascadeShadowConfigBuilder;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
-use bevy::render::view::ColorGrading;
+use bevy::render::view::{ColorGrading, NoIndirectDrawing};
 use bevy::window::{CursorGrabMode, CursorOptions};
 use il_world::ColliderBox;
 
@@ -627,10 +627,9 @@ pub fn setup_world(
             ));
         });
 
-    // Matahari pagi tropis hangat keemasan + cascade shadow mapping 4096px + volumetric god rays!
+    // Matahari pagi tropis hangat keemasan + 4-cascade shadow mapping 2048px (stabil & tajam di Intel Arc)!
     commands.spawn((
         SunLight,
-        VolumetricLight,
         DirectionalLight {
             illuminance: 20_000.0,
             shadow_maps_enabled: true,
@@ -670,18 +669,13 @@ pub fn setup_world(
     commands.spawn((
         Camera3d::default(),
         Hdr,
+        NoIndirectDrawing,
         Tonemapping::AcesFitted,
         ColorGrading::default(),
         Bloom {
             intensity: 0.22,
             low_frequency_boost: 0.58,
             ..Bloom::NATURAL
-        },
-        VolumetricFog {
-            ambient_color: Color::srgb(0.82, 0.86, 0.94),
-            ambient_intensity: 0.04,
-            jitter: 0.5,
-            step_count: 32,
         },
         DistanceFog {
             color: Color::srgb(0.68, 0.80, 0.92),
@@ -2220,18 +2214,13 @@ pub fn move_player_angkot_and_camera(
             *amb_tf = Body::Van.pose(next, yaw);
             contacts.place(amb_id, Body::Van, next, yaw);
             cam.yaw = follow(cam.yaw, yaw, 3.5, dt);
-
-            if !session.amb_has_patient && next.distance(session.amb_call_pos) <= 6.5 {
-                session.amb_has_patient = true;
-                session.persist_save();
-                session.toast = "Pasien naik! Segera bawa ke Klinik Harapan!".into();
-                sfx.0.push(SfxKind::Siren);
-            } else if session.amb_has_patient
-                && next.distance(KLINIK_POS + Vec2::new(0.0, 6.0)) <= 7.0
-            {
-                session.complete_ambulans_delivery();
-                sfx.0.push(SfxKind::Cash);
-            }
+            let fwd = crate::motion::direction(yaw);
+            session.wrong_way = next.x.abs() > 7.5
+                && next.y.abs() < 4.9
+                && speed.abs() > 1.5
+                && ((next.y < -0.6 && fwd.x * speed.signum() < -0.45)
+                    || (next.y > 0.6 && fwd.x * speed.signum() > 0.45));
+            // Alur naik/turun pasien nyata ditangani `ambulance::update_ambulance_and_pax`!
         } else if session.driving_angkot {
             // Fisika mengemudi angkot + konsumsi BBM nyata!
             let accel = if session.angkot_fuel <= 0.1 {
@@ -2279,6 +2268,12 @@ pub fn move_player_angkot_and_camera(
             *angkot_tf = Body::Van.pose(next, yaw);
             contacts.place(angkot_id, Body::Van, next, yaw);
             cam.yaw = follow(cam.yaw, yaw, 3.5, dt);
+            let fwd = crate::motion::direction(yaw);
+            session.wrong_way = next.x.abs() > 7.5
+                && next.y.abs() < 4.9
+                && speed.abs() > 1.5
+                && ((next.y < -0.6 && fwd.x * speed.signum() < -0.45)
+                    || (next.y > 0.6 && fwd.x * speed.signum() > 0.45));
 
             // Cek berhenti di halte tujuan!
             let (stop_pos, stop_name) = ANGKOT_STOPS[session.angkot_target_stop];
@@ -2332,6 +2327,7 @@ pub fn move_player_angkot_and_camera(
                 *velocity = Vec2::ZERO;
             }
             let old = session.player_pos;
+            session.wrong_way = false;
             let p = contacts.walk(player_id, old, *velocity * dt, &colliders.boxes);
             let actual = (p - old) / dt.max(0.0001);
             anim.stride_filtered(actual.length(), dt);
@@ -2384,6 +2380,12 @@ pub fn move_player_angkot_and_camera(
     } else if dbg_cam == "parkir_malam" {
         cam_tf.translation = Vec3::new(31.5, 4.1, 21.0);
         cam_tf.look_at(Vec3::new(23., 1.05, 11.8), Vec3::Y);
+    } else if dbg_cam == "amb_pickup" {
+        cam_tf.translation = Vec3::new(-20.5, 4.2, 1.5);
+        cam_tf.look_at(Vec3::new(-28.5, 1.1, 4.2), Vec3::Y);
+    } else if dbg_cam == "amb_dropoff" {
+        cam_tf.translation = Vec3::new(31.0, 4.2, -0.5);
+        cam_tf.look_at(Vec3::new(38.0, 1.6, -7.2), Vec3::Y);
     } else if dbg_cam == "dusk_street" {
         cam_tf.translation = Vec3::new(-16.0, 2.9, 1.8);
         cam_tf.look_at(Vec3::new(34.0, 5.2, 0.2), Vec3::Y);
@@ -2471,6 +2473,9 @@ fn find_nearest_interact(
         };
 
     for (ent, tf, m) in motors {
+        if !session.is_parking_job() {
+            break;
+        }
         let v_name = if m.is_car { "Mobil" } else { "Motor" };
         match m.state {
             ParkState::WaitingToPark => {
@@ -2530,41 +2535,51 @@ fn find_nearest_interact(
         WARUNG_POS + Vec2::new(0.0, 2.2),
         3.6,
     );
-    consider(
-        Interact::RefuelStation,
-        "Isi BBM Angkot (Rp 15rb)".into(),
-        None,
-        ANGKOT_BAY_POS + Vec2::new(-3.0, -3.2),
-        3.6,
-    );
-    consider(
-        Interact::KlinikCheckIn,
-        "Info Shift Ambulans".into(),
-        None,
-        KLINIK_POS + Vec2::new(0.0, 5.2),
-        3.5,
-    );
-    consider(
-        Interact::TambangShift,
-        "Inspeksi Kantor Tambang".into(),
-        None,
-        TAMBANG_POS + Vec2::new(0.0, -5.2),
-        4.2,
-    );
-    consider(
-        Interact::EnterAmbulans,
-        "Naik Ambulans [F]".into(),
-        None,
-        session.amb_pos,
-        4.8,
-    );
-    consider(
-        Interact::EnterAngkot,
-        "Naik Angkot Biru [F]".into(),
-        None,
-        session.angkot_pos,
-        4.8,
-    );
+    if session.is_angkot_job() {
+        consider(
+            Interact::RefuelStation,
+            "Isi BBM Angkot (Rp 15rb)".into(),
+            None,
+            ANGKOT_BAY_POS + Vec2::new(-3.0, -3.2),
+            3.6,
+        );
+    }
+    if session.run.job_id == "supir_ambulans" {
+        consider(
+            Interact::KlinikCheckIn,
+            "Info Shift Ambulans".into(),
+            None,
+            KLINIK_POS + Vec2::new(0.0, 5.2),
+            3.5,
+        );
+    }
+    if session.is_mining_job() {
+        consider(
+            Interact::TambangShift,
+            "Inspeksi Kantor Tambang".into(),
+            None,
+            TAMBANG_POS + Vec2::new(0.0, -5.2),
+            4.2,
+        );
+    }
+    if session.run.job_id == "supir_ambulans" || session.driving_ambulans {
+        consider(
+            Interact::EnterAmbulans,
+            "Naik Ambulans [F]".into(),
+            None,
+            session.amb_pos,
+            4.8,
+        );
+    }
+    if session.is_angkot_job() || session.driving_angkot {
+        consider(
+            Interact::EnterAngkot,
+            "Naik Angkot Biru [F]".into(),
+            None,
+            session.angkot_pos,
+            4.8,
+        );
+    }
     best.map(|(k, l, e, _)| (k, l, e))
 }
 
@@ -2645,16 +2660,20 @@ pub fn update_world_life(
         {
             session.parking_started = true;
         }
-        session.parking_target = parked
-            .iter()
-            .filter(|(m, _)| m.state == ParkState::WaitingToPark)
-            .min_by(|(_, a), (_, b)| {
-                a.translation
-                    .xz()
-                    .distance_squared(p)
-                    .total_cmp(&b.translation.xz().distance_squared(p))
-            })
-            .map(|(m, tf)| (tf.translation.xz(), m.is_car));
+        session.parking_target = if session.is_parking_job() {
+            parked
+                .iter()
+                .filter(|(m, _)| m.state == ParkState::WaitingToPark)
+                .min_by(|(_, a), (_, b)| {
+                    a.translation
+                        .xz()
+                        .distance_squared(p)
+                        .total_cmp(&b.translation.xz().distance_squared(p))
+                })
+                .map(|(m, tf)| (tf.translation.xz(), m.is_car))
+        } else {
+            None
+        };
     }
     if let Ok(mut btf) = beacon_q.single_mut() {
         if session.phase == GamePhase::Playing
@@ -2849,12 +2868,10 @@ pub fn update_daylight(
     sky_mat: Option<Res<SkyDomeMat>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut sun_q: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
-    mut cam_q: Query<
-        (&mut DistanceFog, &mut ColorGrading, &mut VolumetricFog),
-        With<Camera3d>,
-    >,
+    mut cam_q: Query<(&mut DistanceFog, &mut ColorGrading), With<Camera3d>>,
     mut lamps_q: Query<&mut PointLight, With<NightLampLight>>,
     mut clouds_q: Query<&mut Visibility, With<CloudMesh>>,
+    mut stop_markers_q: Query<&mut Visibility, (With<AngkotStopMarker>, Without<CloudMesh>)>,
 ) {
     let h = session.clock_h.rem_euclid(24.0);
     let dprof = session.active_district.profile();
@@ -2972,7 +2989,15 @@ pub fn update_daylight(
         tf.translation = Vec3::new(angle.cos() * 44.0, (angle.sin() * 58.0).max(28.0), 38.0);
         tf.look_at(Vec3::ZERO, Vec3::Y);
     }
-    if let Ok((mut fog, mut grading, mut vfog)) = cam_q.single_mut() {
+    let show_stops = session.is_angkot_job() || session.driving_angkot;
+    for mut vis in &mut stop_markers_q {
+        *vis = if show_stops {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if let Ok((mut fog, mut grading)) = cam_q.single_mut() {
         fog.color = sky;
         fog.falloff = FogFalloff::Linear {
             start: (dprof.fog_start * weather_fog_scale).max(16.0),
@@ -2993,15 +3018,10 @@ pub fn update_daylight(
             0.06
         };
         grading.shadows.saturation = 1.04;
-        grading.highlights.gain = if (16.2..19.0).contains(&h) { 1.04 } else { 1.02 };
-        vfog.ambient_color = sky;
-        vfog.ambient_intensity = if matches!(
-            weather,
-            crate::state::Weather::Rain | crate::state::Weather::Storm
-        ) {
-            0.05
+        grading.highlights.gain = if (16.2..19.0).contains(&h) {
+            1.04
         } else {
-            0.02
+            1.02
         };
     }
     for mut light in &mut lamps_q {

@@ -78,7 +78,7 @@ pub struct Customer {
     detour: crate::steering::Detour,
     pub on_foot: bool,
     pub doorstep: Option<Vec2>,
-    velocity: Vec2,
+    pub velocity: Vec2,
 }
 
 #[derive(Component)]
@@ -138,8 +138,25 @@ impl Trip {
 }
 
 fn wait(m: &mut ParkableMotor, game: &mut GameSession, dt: f32) {
+    // Jika pemain sedang bukan tukang parkir, kendaraan KOPDUS parkir sendiri tanpa marah/denda!
+    if !game.is_parking_job() {
+        m.timer += dt;
+        if m.timer < 1.8 {
+            return;
+        }
+        m.timer = 0.;
+        m.angry = false;
+        m.speech.clear();
+        m.speech_timer = 0.;
+        if m.state == ParkState::WaitingToPark {
+            m.state = ParkState::MovingIn;
+        } else {
+            m.state = ParkState::Leaving;
+        }
+        return;
+    }
     // Give a new attendant time to learn the route. Start the queue clock on arrival.
-    if game.is_parking_job() && !game.parking_started && game.parked_today == 0 {
+    if !game.parking_started && game.parked_today == 0 {
         return;
     }
     let entering = m.state == ParkState::WaitingToPark;

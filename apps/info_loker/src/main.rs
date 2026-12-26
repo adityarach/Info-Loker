@@ -1,8 +1,10 @@
 //! INFO LOKER v0.7 — Clean-slate build (Sculta kit + Blender-retargeted UAL1 humans + GTA-style jobs).
 
+mod ambulance;
 mod anims;
 mod corridor;
 mod district;
+mod district_theme;
 mod effects;
 mod jakarta;
 mod motion;
@@ -135,7 +137,7 @@ fn main() {
         ..default()
     })
     .insert_resource(session)
-    .insert_resource(bevy::light::DirectionalLightShadowMap { size: 4096 })
+    .insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 })
     .init_resource::<motion::Contacts>()
     .init_resource::<navigation::Route>()
     .init_resource::<jakarta::Lesson>()
@@ -145,6 +147,8 @@ fn main() {
         (
             world_view::setup_world,
             weather_fx::setup_weather_fx,
+            district_theme::setup_district_themes,
+            ambulance::setup_ambulance_and_pax,
             navigation::setup,
             jakarta::setup,
             ui::setup_ui,
@@ -167,6 +171,8 @@ fn main() {
             anims::update_char_animations,
             (
                 weather_fx::update_weather_fx,
+                district_theme::sync_district_themes,
+                ambulance::update_ambulance_and_pax,
                 procedural::update_foliage_and_puddles,
                 world_view::update_daylight,
             )
