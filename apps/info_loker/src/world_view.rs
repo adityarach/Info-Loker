@@ -2396,8 +2396,9 @@ pub fn move_player_angkot_and_camera(
                 dir -= right;
             }
             let sprint = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-            let speed =
-                if sprint { 5.65 } else { 1.62 } * if session.has_shoes { 1.15 } else { 1. };
+            let speed = if sprint { 5.65 } else { 1.62 }
+                * if session.has_shoes { 1.15 } else { 1. }
+                * session.vehicle_info().speed_mult;
             let intent = dir.xz().normalize_or_zero();
             let heading = crate::motion::direction(session.player_yaw);
             let facing = heading.dot(intent).max(0.);

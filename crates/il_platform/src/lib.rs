@@ -195,6 +195,20 @@ pub struct SessionProgress {
     pub extra_route: bool,
     #[serde(default)]
     pub extra_paid: bool,
+    #[serde(default)]
+    pub housing_tier: u8,
+    #[serde(default)]
+    pub vehicle_tier: u8,
+    #[serde(default)]
+    pub outfit_mask: u8,
+    #[serde(default)]
+    pub achievements: Vec<String>,
+    #[serde(default)]
+    pub claimed_achievements: Vec<String>,
+    #[serde(default)]
+    pub total_parked_all: u32,
+    #[serde(default)]
+    pub total_angkot_stops_all: u32,
 }
 
 /// Satu penulisan untuk saldo, inventaris, dan dunia. Format lama tetap dapat dibaca.

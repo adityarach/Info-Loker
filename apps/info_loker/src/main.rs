@@ -32,17 +32,19 @@ use state::GameSession;
 use std::path::PathBuf;
 
 fn resolve_assets_dir() -> String {
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(p) = exe.ancestors().nth(3)
-    {
-        let beside = p.join("assets");
-        if beside.is_dir() {
-            return beside.to_string_lossy().into_owned();
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors() {
+            for rel in ["assets", "apps/info_loker/assets"] {
+                let candidate = anc.join(rel);
+                if candidate.join("fonts").is_dir() {
+                    return candidate.to_string_lossy().into_owned();
+                }
+            }
         }
     }
     for candidate in ["apps/info_loker/assets", "assets"] {
         let p = PathBuf::from(candidate);
-        if p.is_dir()
+        if p.join("fonts").is_dir()
             && let Ok(abs) = std::fs::canonicalize(p)
         {
             return abs.to_string_lossy().into_owned();
@@ -203,6 +205,9 @@ fn main() {
                 ui::update_park_bubbles,
                 ui::update_opening_ui,
                 ui::update_hud,
+                ui::update_goal_hud,
+                ui::update_achievement_banner,
+                ui::animate_buttons,
                 ui::rebuild_modal_ui,
                 ui::animate_phone_popup,
                 ui::update_board_selection_ui,

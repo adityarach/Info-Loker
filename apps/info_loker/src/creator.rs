@@ -663,7 +663,8 @@ fn apply_creator_cmd(
             cstate.orbit_yaw = 0.0;
         }
         CreatorCmd::SaveAndExit => {
-            appearance.save(&mut session.storage, session.save_slot, session.debug_mode);
+            let (slot, dbg) = (session.save_slot, session.debug_mode);
+        appearance.save(&mut session.storage, slot, dbg);
             session.toast = "Penampilan warga disimpan!".into();
             sfx.0.push(SfxKind::Cash);
             match cstate.return_to {
@@ -696,7 +697,7 @@ type PlayerRigFilter = (With<Player>, Without<CreatorHero>);
 pub fn sync_hero_appearance(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    session: Res<GameSession>,
+    mut session: ResMut<GameSession>,
     mut appearance: ResMut<HeroAppearance>,
     mut cstate: ResMut<CreatorState>,
     mut creator_q: Query<(Entity, &mut Transform, &mut CharAnimState), With<CreatorHero>>,
@@ -714,6 +715,19 @@ pub fn sync_hero_appearance(
     if !session.debug_mode && cstate.initialized_for_slot != Some(session.save_slot) {
         *appearance = HeroAppearance::load(&session.storage, session.save_slot);
         cstate.initialized_for_slot = Some(session.save_slot);
+        cstate.rev = cstate.rev.wrapping_add(1);
+    }
+
+    // Terapkan baju yang baru dibeli / dipakai dari Toko SakuOS secara langsung ke 3D hero!
+    if let Some(outfit_idx) = session.pending_outfit.take()
+        && let Some(item) = crate::state::OUTFIT_ITEMS.get(outfit_idx)
+    {
+        appearance.top_idx = item.top_idx;
+        appearance.top_color_idx = item.top_color_idx;
+        appearance.bottom_idx = item.bottom_idx;
+        appearance.bottom_color_idx = item.bottom_color_idx;
+        let (slot, dbg) = (session.save_slot, session.debug_mode);
+        appearance.save(&mut session.storage, slot, dbg);
         cstate.rev = cstate.rev.wrapping_add(1);
     }
 

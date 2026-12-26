@@ -4,7 +4,8 @@ use crate::anims::{AnimClip, CharAnimState};
 use crate::district::{WORLD_MAX, WORLD_MIN};
 use crate::sfx::{SfxKind, SfxQueue};
 use crate::state::{
-    ALL_DISTRICTS, DistrictId, GamePhase, GameSession, Interact, ParkQuoteKind, PhoneTab, fmt_rp,
+    ACHIEVEMENT_DEFS, ALL_DISTRICTS, DistrictId, GamePhase, GameSession, HOUSING_TIERS, Interact,
+    OUTFIT_ITEMS, ParkQuoteKind, PhoneTab, VEHICLE_TIERS, fmt_rp,
 };
 use crate::world_view::{NearbyInteract, ParkState, ParkableMotor, Player};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -90,7 +91,12 @@ pub enum UiAction {
     CheckAddress,
     ReportListing,
     SetPhoneTab(PhoneTab),
+    SetShopPage(u8),
     BuyUpgrade(usize),
+    BuyHousing(u8),
+    BuyVehicle(u8),
+    BuyOutfit(usize),
+    ClaimAchievement(&'static str),
     TakePinjol,
     RepayDebt,
     EventChoice(usize),
@@ -111,6 +117,28 @@ pub struct HudMoneyText;
 pub struct HudObjectiveTitle;
 #[derive(Component)]
 pub struct HudObjectiveHint;
+#[derive(Component)]
+pub struct HudGoalTitle;
+#[derive(Component)]
+pub struct HudGoalFill;
+#[derive(Component)]
+pub struct HudAssetChips;
+#[derive(Component)]
+pub struct AchievementBanner;
+#[derive(Component)]
+pub struct AchievementBannerTitle;
+#[derive(Component)]
+pub struct AchievementBannerSub;
+#[derive(Component, Clone, Copy)]
+pub struct ButtonFX {
+    pub base: Color,
+    pub hover: Color,
+    pub pressed: Color,
+    pub top_edge: Color,
+    pub lip: Color,
+    pub base_lip_px: f32,
+    pub last_state: u8,
+}
 #[derive(Component)]
 pub struct HudFpsText;
 #[derive(Component)]
@@ -488,8 +516,108 @@ pub fn setup_ui(
                                 ..default()
                             },
                         ));
+                        // Garis pemisah tipis + TARGET BERIKUTNYA & aset pemain
+                        obj.spawn((
+                            Node {
+                                width: Val::Percent(100.),
+                                height: Val::Px(1.),
+                                margin: UiRect::vertical(Val::Px(3.)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.98, 0.80, 0.22, 0.28)),
+                        ));
+                        obj.spawn((
+                            Text::new("TARGET: Penguasa Parkir · +Rp 25.000"),
+                            tf(&fonts.bold, 10.5),
+                            TextColor(Color::srgb(0.98, 0.88, 0.56)),
+                            HudGoalTitle,
+                        ));
+                        obj.spawn((
+                            Node {
+                                width: Val::Percent(100.),
+                                height: Val::Px(5.5),
+                                border_radius: BorderRadius::all(Val::Px(99.)),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.16)),
+                            children![(
+                                Node {
+                                    width: Val::Percent(0.),
+                                    height: Val::Percent(100.),
+                                    border_radius: BorderRadius::all(Val::Px(99.)),
+                                    ..default()
+                                },
+                                BackgroundColor(C_GOLD),
+                                HudGoalFill,
+                            )],
+                        ));
+                        obj.spawn((
+                            Text::new("Kos Kipas · Jalan Kaki · 0/9 Target"),
+                            tf(&fonts.body, 9.8),
+                            TextColor(Color::srgba(0.84, 0.94, 0.88, 0.82)),
+                            HudAssetChips,
+                        ));
                     });
                 });
+
+            // Banner toast Achievement emas di tengah atas
+            root.spawn(Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(16.0),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            })
+            .with_children(|wrap| {
+                wrap.spawn((
+                    AchievementBanner,
+                    Node {
+                        padding: UiRect::axes(Val::Px(18.0), Val::Px(10.0)),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: Val::Px(2.0),
+                        border: UiRect {
+                            top: Val::Px(1.5),
+                            left: Val::Px(1.5),
+                            right: Val::Px(1.5),
+                            bottom: Val::Px(4.0),
+                        },
+                        border_radius: BorderRadius::all(Val::Px(14.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.14, 0.11, 0.04, 0.96)),
+                    BorderColor {
+                        top: Color::srgb(1.0, 0.90, 0.52),
+                        left: C_GOLD,
+                        right: C_GOLD,
+                        bottom: Color::srgb(0.62, 0.42, 0.06),
+                    },
+                    BoxShadow::new(
+                        Color::srgba(0.0, 0.0, 0.0, 0.55),
+                        Val::Px(0.0),
+                        Val::Px(8.0),
+                        Val::Px(2.0),
+                        Val::Px(20.0),
+                    ),
+                    Visibility::Hidden,
+                    children![
+                        (
+                            Text::new("TARGET TERCAPAI!"),
+                            tf(&fonts.bold, 13.0),
+                            TextColor(C_GOLD),
+                            AchievementBannerTitle,
+                        ),
+                        (
+                            Text::new("+Rp 25.000 · +2 Nama Baik"),
+                            tf(&fonts.body, 11.0),
+                            TextColor(C_TEXT),
+                            AchievementBannerSub,
+                        ),
+                    ],
+                ));
+            });
 
             // Minimap BULAT kanan atas (sesuai target konsep!)
             root.spawn(Node {
@@ -789,6 +917,205 @@ fn spawn_stat_bar(
         });
 }
 
+fn shift_rgb(c: Color, mult: f32, add: f32) -> Color {
+    let s = c.to_srgba();
+    Color::srgba(
+        (s.red * mult + add).clamp(0.0, 1.0),
+        (s.green * mult + add).clamp(0.0, 1.0),
+        (s.blue * mult + add).clamp(0.0, 1.0),
+        s.alpha,
+    )
+}
+
+fn button_fx(
+    base: Color,
+    lip_px: f32,
+) -> (
+    ButtonFX,
+    bevy::picking::hover::Hovered,
+    BackgroundColor,
+    BorderColor,
+    BoxShadow,
+    UiTransform,
+) {
+    let hover = shift_rgb(base, 1.12, 0.05);
+    let pressed = shift_rgb(base, 0.78, 0.0);
+    let top_edge = shift_rgb(base, 1.24, 0.14);
+    let lip = shift_rgb(base, 0.52, 0.0);
+    (
+        ButtonFX {
+            base,
+            hover,
+            pressed,
+            top_edge,
+            lip,
+            base_lip_px: lip_px,
+            last_state: 0,
+        },
+        bevy::picking::hover::Hovered(false),
+        BackgroundColor(base),
+        BorderColor {
+            top: top_edge,
+            left: shift_rgb(base, 1.05, 0.06),
+            right: shift_rgb(base, 0.92, 0.02),
+            bottom: lip,
+        },
+        BoxShadow::new(
+            Color::srgba(0.0, 0.0, 0.0, 0.36),
+            Val::Px(0.0),
+            Val::Px(4.0),
+            Val::Px(0.0),
+            Val::Px(9.0),
+        ),
+        UiTransform {
+            translation: Val2::ZERO,
+            scale: Vec2::ONE,
+            rotation: Rot2::IDENTITY,
+        },
+    )
+}
+
+#[allow(clippy::type_complexity)]
+pub fn animate_buttons(
+    mut q: Query<(
+        Option<&bevy::picking::hover::Hovered>,
+        Has<bevy::ui::Pressed>,
+        &mut ButtonFX,
+        &mut BackgroundColor,
+        &mut BorderColor,
+        &mut Node,
+        &mut UiTransform,
+        &mut BoxShadow,
+    )>,
+) {
+    for (hovered, is_pressed, mut fx, mut bg, mut border, mut node, mut xf, mut shadow) in &mut q {
+        let state = if is_pressed {
+            2
+        } else if hovered.is_some_and(|h| h.get()) {
+            1
+        } else {
+            0
+        };
+        if fx.last_state == state {
+            continue;
+        }
+        fx.last_state = state;
+        match state {
+            2 => {
+                *bg = BackgroundColor(fx.pressed);
+                node.border.bottom = Val::Px(1.0);
+                border.top = shift_rgb(fx.base, 0.85, 0.0);
+                border.bottom = fx.pressed;
+                xf.translation = Val2 {
+                    x: Val::Px(0.0),
+                    y: Val::Px(2.8),
+                };
+                xf.scale = Vec2::splat(0.968);
+                *shadow = BoxShadow::new(
+                    Color::srgba(0.0, 0.0, 0.0, 0.18),
+                    Val::Px(0.0),
+                    Val::Px(1.0),
+                    Val::Px(0.0),
+                    Val::Px(3.0),
+                );
+            }
+            1 => {
+                *bg = BackgroundColor(fx.hover);
+                node.border.bottom = Val::Px(fx.base_lip_px);
+                border.top = fx.top_edge;
+                border.bottom = fx.lip;
+                xf.translation = Val2 {
+                    x: Val::Px(0.0),
+                    y: Val::Px(-1.0),
+                };
+                xf.scale = Vec2::splat(1.022);
+                *shadow = BoxShadow::new(
+                    Color::srgba(0.0, 0.0, 0.0, 0.44),
+                    Val::Px(0.0),
+                    Val::Px(6.0),
+                    Val::Px(0.5),
+                    Val::Px(12.0),
+                );
+            }
+            _ => {
+                *bg = BackgroundColor(fx.base);
+                node.border.bottom = Val::Px(fx.base_lip_px);
+                border.top = fx.top_edge;
+                border.bottom = fx.lip;
+                xf.translation = Val2::ZERO;
+                xf.scale = Vec2::ONE;
+                *shadow = BoxShadow::new(
+                    Color::srgba(0.0, 0.0, 0.0, 0.36),
+                    Val::Px(0.0),
+                    Val::Px(4.0),
+                    Val::Px(0.0),
+                    Val::Px(9.0),
+                );
+            }
+        }
+    }
+}
+
+pub fn update_goal_hud(
+    session: Res<GameSession>,
+    mut goal_q: Query<&mut Text, (With<HudGoalTitle>, Without<HudAssetChips>)>,
+    mut chips_q: Query<&mut Text, (With<HudAssetChips>, Without<HudGoalTitle>)>,
+    mut fill_q: Query<&mut Node, With<HudGoalFill>>,
+) {
+    if session.phase != GamePhase::Playing {
+        return;
+    }
+    let goal = session.next_active_goal();
+    if let Ok(mut t) = goal_q.single_mut() {
+        t.set_if_neq(Text(format!("TARGET: {} · {}", goal.title, goal.reward_text)));
+    }
+    if let Ok(mut n) = fill_q.single_mut() {
+        n.width = Val::Percent((goal.progress * 100.0).clamp(0.0, 100.0));
+    }
+    if let Ok(mut c) = chips_q.single_mut() {
+        c.set_if_neq(Text(format!(
+            "{} · {} · {}/{} Target",
+            session.housing_info().short,
+            session.vehicle_info().short,
+            session.achievements.len(),
+            ACHIEVEMENT_DEFS.len()
+        )));
+    }
+}
+
+pub fn update_achievement_banner(
+    time: Res<Time>,
+    mut session: ResMut<GameSession>,
+    mut vis_q: Query<&mut Visibility, With<AchievementBanner>>,
+    mut title_q: Query<
+        &mut Text,
+        (With<AchievementBannerTitle>, Without<AchievementBannerSub>),
+    >,
+    mut sub_q: Query<
+        &mut Text,
+        (With<AchievementBannerSub>, Without<AchievementBannerTitle>),
+    >,
+) {
+    session.tick_achievement_toast(time.delta_secs());
+    let Ok(mut vis) = vis_q.single_mut() else {
+        return;
+    };
+    if let Some((ref title, reward, _)) = session.achievement_toast {
+        *vis = Visibility::Visible;
+        if let Ok(mut t) = title_q.single_mut() {
+            t.set_if_neq(Text(format!("TARGET TERCAPAI: {}", title.to_uppercase())));
+        }
+        if let Ok(mut s) = sub_q.single_mut() {
+            s.set_if_neq(Text(format!(
+                "Buka HP [Tab] -> Target untuk klaim +Rp {}",
+                fmt_rp(reward)
+            )));
+        }
+    } else {
+        *vis = Visibility::Hidden;
+    }
+}
+
 fn spawn_action_button(
     parent: &mut ChildSpawnerCommands,
     fonts: &UiFonts,
@@ -800,13 +1127,24 @@ fn spawn_action_button(
     parent.spawn((
         Button,
         Node {
-            padding: UiRect::axes(Val::Px(13.0), Val::Px(8.0)),
-            border: UiRect::all(Val::Px(1.5)),
-            border_radius: BorderRadius::all(Val::Px(8.0)),
+            padding: UiRect {
+                left: Val::Px(13.0),
+                right: Val::Px(13.0),
+                top: Val::Px(7.5),
+                bottom: Val::Px(7.5),
+            },
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect {
+                top: Val::Px(1.2),
+                left: Val::Px(1.2),
+                right: Val::Px(1.2),
+                bottom: Val::Px(4.0),
+            },
+            border_radius: BorderRadius::all(Val::Px(10.0)),
             ..default()
         },
-        BackgroundColor(bg),
-        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22)),
+        button_fx(bg, 4.0),
         observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| q.0.push(action)),
         children![(Text::new(label), tf(&fonts.bold, 12.0), TextColor(fg))],
     ));
@@ -1147,6 +1485,11 @@ pub fn handle_game_input(
                     UiAction::SetPhase(GamePhase::Playing),
                     &mut session, &mut cstate, &mut sfx,
                 );
+            } else if keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::KeyH) {
+                apply_action(
+                    UiAction::SetPhoneTab(PhoneTab::Home),
+                    &mut session, &mut cstate, &mut sfx,
+                );
             } else if keys.just_pressed(KeyCode::Digit1) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Status),
@@ -1154,17 +1497,27 @@ pub fn handle_game_input(
                 );
             } else if keys.just_pressed(KeyCode::Digit2) {
                 apply_action(
-                    UiAction::SetPhoneTab(PhoneTab::Inbox),
+                    UiAction::SetPhoneTab(PhoneTab::Karir),
                     &mut session, &mut cstate, &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit3) {
                 apply_action(
-                    UiAction::SetPhoneTab(PhoneTab::Pinjol),
+                    UiAction::SetPhoneTab(PhoneTab::Toko),
                     &mut session, &mut cstate, &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit4) {
                 apply_action(
-                    UiAction::SetPhoneTab(PhoneTab::Toko),
+                    UiAction::SetPhoneTab(PhoneTab::Target),
+                    &mut session, &mut cstate, &mut sfx,
+                );
+            } else if keys.just_pressed(KeyCode::Digit5) {
+                apply_action(
+                    UiAction::SetPhoneTab(PhoneTab::Inbox),
+                    &mut session, &mut cstate, &mut sfx,
+                );
+            } else if keys.just_pressed(KeyCode::Digit6) {
+                apply_action(
+                    UiAction::SetPhoneTab(PhoneTab::Pinjol),
                     &mut session, &mut cstate, &mut sfx,
                 );
             } else if session.phone_tab == PhoneTab::Pinjol && keys.just_pressed(KeyCode::KeyP) {
@@ -1425,9 +1778,61 @@ fn apply_action(
             session.phone_tab = tab;
             sfx.0.push(SfxKind::Click);
         }
+        UiAction::SetShopPage(pg) => {
+            session.shop_page = pg.min(3);
+            sfx.0.push(SfxKind::Click);
+        }
         UiAction::BuyUpgrade(idx) => {
+            let before = session.achievements.len();
             if session.buy_upgrade(idx) {
-                sfx.0.push(SfxKind::Cash);
+                sfx.0.push(if session.achievements.len() > before {
+                    SfxKind::Promo
+                } else {
+                    SfxKind::Cash
+                });
+            } else {
+                sfx.0.push(SfxKind::Click);
+            }
+        }
+        UiAction::BuyHousing(tier) => {
+            let before = session.achievements.len();
+            if session.buy_housing(tier) {
+                sfx.0.push(if session.achievements.len() > before {
+                    SfxKind::Promo
+                } else {
+                    SfxKind::Cash
+                });
+            } else {
+                sfx.0.push(SfxKind::Click);
+            }
+        }
+        UiAction::BuyVehicle(tier) => {
+            let before = session.achievements.len();
+            if session.buy_vehicle(tier) {
+                sfx.0.push(if session.achievements.len() > before {
+                    SfxKind::Promo
+                } else {
+                    SfxKind::Cash
+                });
+            } else {
+                sfx.0.push(SfxKind::Click);
+            }
+        }
+        UiAction::BuyOutfit(idx) => {
+            let before = session.achievements.len();
+            if session.buy_or_wear_outfit(idx) {
+                sfx.0.push(if session.achievements.len() > before {
+                    SfxKind::Promo
+                } else {
+                    SfxKind::Cash
+                });
+            } else {
+                sfx.0.push(SfxKind::Click);
+            }
+        }
+        UiAction::ClaimAchievement(id) => {
+            if session.claim_achievement(id) {
+                sfx.0.push(SfxKind::Promo);
             } else {
                 sfx.0.push(SfxKind::Click);
             }
@@ -2068,6 +2473,14 @@ pub fn rebuild_modal_ui(
         ^ (if session.has_fan { 1 << 51 } else { 0 })
         ^ (if session.has_vest { 1 << 52 } else { 0 })
         ^ (if session.has_laptop { 1 << 53 } else { 0 })
+        ^ ((session.housing_tier as u64) << 1)
+        ^ ((session.vehicle_tier as u64) << 6)
+        ^ ((session.outfit_mask as u64) << 11)
+        ^ ((session.active_outfit as u64) << 21)
+        ^ ((session.shop_page as u64) << 28)
+        ^ ((session.achievements.len() as u64) << 41)
+        ^ ((session.claimed_achievements.len() as u64) << 55)
+        ^ ((session.total_parked_all as u64) << 46)
         ^ ((session.buku_nasib.unlocked_endings.len() as u64) << 40)
         ^ (((session.settings.bgm_volume * 100.0).round() as u64) << 3)
         ^ (((session.settings.sfx_volume * 100.0).round() as u64) << 10)
@@ -2857,7 +3270,7 @@ fn spawn_menu_btn(
     label: &str,
     bg: Color,
     fg: Color,
-    border: Color,
+    _border: Color,
     action: UiAction,
     size: f32,
 ) {
@@ -2865,14 +3278,24 @@ fn spawn_menu_btn(
         Button,
         Node {
             width: Val::Percent(100.0),
-            padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+            padding: UiRect {
+                left: Val::Px(14.0),
+                right: Val::Px(14.0),
+                top: Val::Px(9.5),
+                bottom: Val::Px(9.5),
+            },
             justify_content: JustifyContent::Center,
-            border: UiRect::all(Val::Px(1.5)),
-            border_radius: BorderRadius::all(Val::Px(10.0)),
+            align_items: AlignItems::Center,
+            border: UiRect {
+                top: Val::Px(1.5),
+                left: Val::Px(1.5),
+                right: Val::Px(1.5),
+                bottom: Val::Px(4.5),
+            },
+            border_radius: BorderRadius::all(Val::Px(12.0)),
             ..default()
         },
-        BackgroundColor(bg),
-        BorderColor::all(border),
+        button_fx(bg, 4.5),
         observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| q.0.push(action)),
         children![(Text::new(label), tf(&fonts.bold, size), TextColor(fg))],
     ));
@@ -3010,33 +3433,34 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                 .with_children(|row| {
                     for (i, short) in ["Perantau", "SMK", "PHK"].iter().enumerate() {
                         let sel = i == session.selected_bg_idx;
+                        let chip_bg = if sel {
+                            Color::srgba(0.62, 0.46, 0.12, 0.92)
+                        } else {
+                            C_BG_SOFT
+                        };
                         row.spawn((
                             Button,
                             Node {
                                 flex_grow: 1.0,
                                 padding: UiRect::axes(Val::Px(6.0), Val::Px(7.0)),
                                 justify_content: JustifyContent::Center,
-                                border: UiRect::all(Val::Px(if sel { 2.0 } else { 1.0 })),
-                                border_radius: BorderRadius::all(Val::Px(8.0)),
+                                border: UiRect {
+                                    top: Val::Px(1.2),
+                                    left: Val::Px(1.2),
+                                    right: Val::Px(1.2),
+                                    bottom: Val::Px(3.5),
+                                },
+                                border_radius: BorderRadius::all(Val::Px(9.0)),
                                 ..default()
                             },
-                            BackgroundColor(if sel {
-                                Color::srgba(0.98, 0.80, 0.22, 0.22)
-                            } else {
-                                C_BG_SOFT
-                            }),
-                            BorderColor::all(if sel {
-                                C_GOLD
-                            } else {
-                                Color::srgba(1.0, 1.0, 1.0, 0.14)
-                            }),
+                            button_fx(chip_bg, 3.5),
                             observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
                                 q.0.push(UiAction::SelectBg(i))
                             }),
                             children![(
                                 Text::new(format!("[{}] {short}", i + 1)),
                                 tf(&fonts.bold, 11.0),
-                                TextColor(if sel { C_GOLD } else { C_TEXT })
+                                TextColor(if sel { Color::srgb(1.0, 0.96, 0.80) } else { C_TEXT })
                             )],
                         ));
                     }
@@ -3091,14 +3515,18 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                         Button,
                         Node {
                             flex_grow: 1.0,
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(9.0)),
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(8.5)),
                             justify_content: JustifyContent::Center,
-                            border: UiRect::all(Val::Px(1.2)),
-                            border_radius: BorderRadius::all(Val::Px(9.0)),
+                            border: UiRect {
+                                top: Val::Px(1.2),
+                                left: Val::Px(1.2),
+                                right: Val::Px(1.2),
+                                bottom: Val::Px(3.5),
+                            },
+                            border_radius: BorderRadius::all(Val::Px(10.0)),
                             ..default()
                         },
-                        BackgroundColor(C_BG_SOFT),
-                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.18)),
+                        button_fx(C_BG_SOFT, 3.5),
                         observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
                             q.0.push(UiAction::OpenSettings)
                         }),
@@ -3112,14 +3540,18 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                         Button,
                         Node {
                             flex_grow: 1.0,
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(9.0)),
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(8.5)),
                             justify_content: JustifyContent::Center,
-                            border: UiRect::all(Val::Px(1.2)),
-                            border_radius: BorderRadius::all(Val::Px(9.0)),
+                            border: UiRect {
+                                top: Val::Px(1.2),
+                                left: Val::Px(1.2),
+                                right: Val::Px(1.2),
+                                bottom: Val::Px(3.5),
+                            },
+                            border_radius: BorderRadius::all(Val::Px(10.0)),
                             ..default()
                         },
-                        BackgroundColor(C_BG_SOFT),
-                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.18)),
+                        button_fx(C_BG_SOFT, 3.5),
                         observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
                             q.0.push(UiAction::PlayOpening)
                         }),
@@ -3158,12 +3590,16 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                             flex_grow: 1.3,
                             padding: UiRect::axes(Val::Px(8.0), Val::Px(7.0)),
                             justify_content: JustifyContent::Center,
-                            border: UiRect::all(Val::Px(1.2)),
-                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            border: UiRect {
+                                top: Val::Px(1.2),
+                                left: Val::Px(1.2),
+                                right: Val::Px(1.2),
+                                bottom: Val::Px(3.5),
+                            },
+                            border_radius: BorderRadius::all(Val::Px(9.0)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgba(0.16, 0.36, 0.56, 0.90)),
-                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.2)),
+                        button_fx(Color::srgba(0.16, 0.36, 0.56, 0.94), 3.5),
                         observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
                             q.0.push(UiAction::NextSlot)
                         }),
@@ -3179,12 +3615,16 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                             flex_grow: 1.0,
                             padding: UiRect::axes(Val::Px(8.0), Val::Px(7.0)),
                             justify_content: JustifyContent::Center,
-                            border: UiRect::all(Val::Px(1.2)),
-                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            border: UiRect {
+                                top: Val::Px(1.2),
+                                left: Val::Px(1.2),
+                                right: Val::Px(1.2),
+                                bottom: Val::Px(3.5),
+                            },
+                            border_radius: BorderRadius::all(Val::Px(9.0)),
                             ..default()
                         },
-                        BackgroundColor(C_BG_SOFT),
-                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.16)),
+                        button_fx(C_BG_SOFT, 3.5),
                         observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
                             q.0.push(UiAction::SetPhase(GamePhase::BukuNasib))
                         }),
@@ -3200,12 +3640,16 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                             flex_grow: 0.8,
                             padding: UiRect::axes(Val::Px(8.0), Val::Px(7.0)),
                             justify_content: JustifyContent::Center,
-                            border: UiRect::all(Val::Px(1.2)),
-                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            border: UiRect {
+                                top: Val::Px(1.2),
+                                left: Val::Px(1.2),
+                                right: Val::Px(1.2),
+                                bottom: Val::Px(3.5),
+                            },
+                            border_radius: BorderRadius::all(Val::Px(9.0)),
                             ..default()
                         },
-                        BackgroundColor(C_BG_SOFT),
-                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.16)),
+                        button_fx(C_BG_SOFT, 3.5),
                         observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
                             q.0.push(UiAction::SetPhase(GamePhase::Credits))
                         }),
@@ -3223,7 +3667,7 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                 } else if session.settings.muted {
                     "Audio dibisukan · Buka Pengaturan [O] untuk menyalakan."
                 } else {
-                    "Musik latar aktif · v0.28 Kota Gemah Ripah"
+                    "Musik latar aktif · v0.30 Kota Gemah Ripah"
                 };
                 bot.spawn((Text::new(note), tf(&fonts.body, 10.5), TextColor(C_GOLD)));
             });
@@ -4008,43 +4452,126 @@ pub fn animate_phone_popup(
     }
 }
 
+fn phone_app_tile(
+    row: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    label: &str,
+    glyph: &str,
+    bg: Color,
+    badge: Option<String>,
+    tab: PhoneTab,
+) {
+    row.spawn((
+        Button,
+        Node {
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
+            padding: UiRect::axes(Val::Px(4.0), Val::Px(8.0)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(5.0),
+            border: UiRect {
+                top: Val::Px(1.5),
+                left: Val::Px(1.5),
+                right: Val::Px(1.5),
+                bottom: Val::Px(4.5),
+            },
+            border_radius: BorderRadius::all(Val::Px(18.0)),
+            ..default()
+        },
+        button_fx(bg, 4.5),
+        observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+            q.0.push(UiAction::SetPhoneTab(tab))
+        }),
+    ))
+    .with_children(|tile| {
+        if let Some(txt) = badge {
+            tile.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: Val::Px(5.0),
+                    top: Val::Px(4.0),
+                    min_width: Val::Px(17.0),
+                    height: Val::Px(17.0),
+                    padding: UiRect::axes(Val::Px(4.0), Val::Px(0.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border_radius: BorderRadius::all(Val::Px(99.0)),
+                    border: UiRect::all(Val::Px(1.2)),
+                    ..default()
+                },
+                BackgroundColor(C_RED),
+                BorderColor::all(Color::WHITE),
+                children![(Text::new(txt), tf(&fonts.bold, 9.0), TextColor(Color::WHITE))],
+            ));
+        }
+        tile.spawn((
+            Node {
+                width: Val::Px(36.0),
+                height: Val::Px(36.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(Val::Px(11.0)),
+                border: UiRect::all(Val::Px(1.2)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.22)),
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.34)),
+            children![(
+                Text::new(glyph),
+                tf(&fonts.bold, 13.0),
+                TextColor(Color::WHITE)
+            )],
+        ));
+        tile.spawn((
+            Text::new(label),
+            tf(&fonts.bold, 10.0),
+            TextColor(Color::srgb(0.98, 0.98, 0.96)),
+        ));
+    });
+}
+
 fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts: &UiFonts) {
     let tier = phone_tier(session);
-    let (chassis_col, bezel_col, screen_col, accent_col, bat_pct, bat_col, badge_txt) = match tier {
-        PhoneTier::Sultan => (
-            Color::srgb(0.06, 0.14, 0.11),
-            Color::srgb(0.92, 0.76, 0.28),
-            Color::srgb(0.05, 0.11, 0.09),
-            Color::srgb(0.96, 0.80, 0.28),
-            100.0_f32,
-            C_GREEN,
-            "SULTAN · AMAN",
-        ),
-        PhoneTier::Normal => (
-            Color::srgb(0.11, 0.13, 0.17),
-            Color::srgb(0.32, 0.36, 0.44),
-            Color::srgb(0.09, 0.11, 0.15),
-            C_BLUE,
-            68.0_f32,
-            C_GREEN,
-            "STABIL",
-        ),
-        PhoneTier::Broke => (
-            Color::srgb(0.16, 0.14, 0.11),
-            Color::srgb(0.56, 0.44, 0.24),
-            Color::srgb(0.10, 0.08, 0.07),
-            C_RED,
-            12.0_f32,
-            C_RED,
-            "KRITIS · UTANG",
-        ),
-    };
+    let (chassis_col, rim_col, screen_col, wall_top, accent_col, bat_pct, bat_col, badge_txt) =
+        match tier {
+            PhoneTier::Sultan => (
+                Color::srgb(0.11, 0.14, 0.13),
+                Color::srgb(0.88, 0.72, 0.30),
+                Color::srgb(0.04, 0.11, 0.09),
+                Color::srgba(0.12, 0.34, 0.24, 0.92),
+                Color::srgb(0.96, 0.80, 0.28),
+                100.0_f32,
+                C_GREEN,
+                "SULTAN",
+            ),
+            PhoneTier::Normal => (
+                Color::srgb(0.16, 0.18, 0.22),
+                Color::srgb(0.56, 0.61, 0.70),
+                Color::srgb(0.06, 0.09, 0.15),
+                Color::srgba(0.11, 0.22, 0.38, 0.94),
+                Color::srgb(0.38, 0.72, 0.98),
+                68.0_f32,
+                C_GREEN,
+                "4G AKTIF",
+            ),
+            PhoneTier::Broke => (
+                Color::srgb(0.18, 0.14, 0.12),
+                Color::srgb(0.58, 0.42, 0.26),
+                Color::srgb(0.09, 0.06, 0.06),
+                Color::srgba(0.30, 0.12, 0.11, 0.92),
+                C_RED,
+                12.0_f32,
+                C_RED,
+                "HEMAT!",
+            ),
+        };
 
-    // Popup smartphone nyata di sudut KANAN BAWAH dengan bayangan halus + tombol fisik samping (Power/Volume)
+    // Popup smartphone titanium di sudut KANAN BAWAH
     let start_bottom = if std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
-        20.0
+        18.0
     } else {
-        -610.0
+        -620.0
     };
     root.spawn((
         PhonePopupShell,
@@ -4052,73 +4579,130 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
             position_type: PositionType::Absolute,
             right: Val::Px(26.0),
             bottom: Val::Px(start_bottom),
-            width: Val::Px(322.0),
-            min_height: Val::Px(564.0),
-            padding: UiRect::all(Val::Px(9.0)),
+            width: Val::Px(326.0),
+            height: Val::Px(592.0),
+            padding: UiRect {
+                left: Val::Px(8.0),
+                right: Val::Px(8.0),
+                top: Val::Px(8.0),
+                bottom: Val::Px(6.0),
+            },
             flex_direction: FlexDirection::Column,
-            border: UiRect::all(Val::Px(4.5)),
-            border_radius: BorderRadius::all(Val::Px(36.0)),
+            row_gap: Val::Px(3.0),
+            border: UiRect::all(Val::Px(3.5)),
+            border_radius: BorderRadius::all(Val::Px(40.0)),
             ..default()
         },
         BackgroundColor(chassis_col),
-        BorderColor::all(bezel_col),
+        BorderColor {
+            top: shift_rgb(rim_col, 1.18, 0.12),
+            left: rim_col,
+            right: shift_rgb(rim_col, 0.85, 0.0),
+            bottom: shift_rgb(rim_col, 0.58, 0.0),
+        },
         BoxShadow::new(
-            Color::srgba(0.0, 0.0, 0.0, 0.58),
-            Val::Px(0.0),
+            Color::srgba(0.0, 0.0, 0.0, 0.65),
+            Val::Px(-4.0),
             Val::Px(14.0),
-            Val::Px(6.0),
-            Val::Px(34.0),
+            Val::Px(4.0),
+            Val::Px(38.0),
         ),
     ))
     .with_children(|shell| {
-        // Tombol samping fisik (Volume Atas/Bawah di kiri, Power di kanan)
-        for (left, top, h) in [(-8.0, 122.0, 34.0), (-8.0, 166.0, 34.0)] {
+        // Tombol samping fisik (Silent notch + Volume Up/Down kiri, Power kanan)
+        for (left, top, h) in [(-7.5, 92.0, 20.0), (-7.5, 126.0, 38.0), (-7.5, 174.0, 38.0)] {
             shell.spawn((
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px(left),
                     top: Val::Px(top),
-                    width: Val::Px(4.0),
+                    width: Val::Px(4.5),
                     height: Val::Px(h),
                     border_radius: BorderRadius::all(Val::Px(2.0)),
                     ..default()
                 },
-                BackgroundColor(bezel_col),
+                BackgroundColor(rim_col),
             ));
         }
         shell.spawn((
             Node {
                 position_type: PositionType::Absolute,
-                right: Val::Px(-8.0),
+                right: Val::Px(-7.5),
                 top: Val::Px(146.0),
-                width: Val::Px(4.0),
-                height: Val::Px(56.0),
+                width: Val::Px(4.5),
+                height: Val::Px(60.0),
                 border_radius: BorderRadius::all(Val::Px(2.0)),
                 ..default()
             },
-            BackgroundColor(bezel_col),
+            BackgroundColor(rim_col),
         ));
+
+        // Bingkai layar kaca berlapis + Dynamic Island
         shell
             .spawn((
                 Node {
                     width: Val::Percent(100.0),
                     flex_grow: 1.0,
                     padding: UiRect {
-                        left: Val::Px(13.0),
-                        right: Val::Px(13.0),
+                        left: Val::Px(12.0),
+                        right: Val::Px(12.0),
                         top: Val::Px(8.0),
-                        bottom: Val::Px(10.0),
+                        bottom: Val::Px(8.0),
                     },
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(9.0),
-                    border_radius: BorderRadius::all(Val::Px(24.0)),
+                    row_gap: Val::Px(7.0),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(30.0)),
                     overflow: Overflow::clip(),
                     ..default()
                 },
                 BackgroundColor(screen_col),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.14)),
             ))
             .with_children(|scr| {
-                // Retakan kaca HP saat kondisi bokek / terlilit utang (di bawah tombol agar tetap klikable!)
+                // Kilau pantulan kaca diagonal halus (specular sheen sudut kiri atas)
+                scr.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(-60.0),
+                        top: Val::Px(-30.0),
+                        width: Val::Px(250.0),
+                        height: Val::Px(110.0),
+                        ..default()
+                    },
+                    UiTransform {
+                        rotation: Rot2::degrees(-26.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.045)),
+                ));
+                // Ornamen wallpaper radial halus
+                scr.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: Val::Px(-40.0),
+                        top: Val::Px(40.0),
+                        width: Val::Px(210.0),
+                        height: Val::Px(210.0),
+                        border_radius: BorderRadius::all(Val::Px(999.0)),
+                        ..default()
+                    },
+                    BackgroundColor(shift_rgb(wall_top, 1.15, 0.0).with_alpha(0.32)),
+                ));
+                scr.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(-50.0),
+                        bottom: Val::Px(40.0),
+                        width: Val::Px(180.0),
+                        height: Val::Px(180.0),
+                        border_radius: BorderRadius::all(Val::Px(999.0)),
+                        ..default()
+                    },
+                    BackgroundColor(accent_col.with_alpha(0.11)),
+                ));
+
+                // Retakan kaca HP saat bokek / utang menumpuk
                 if tier == PhoneTier::Broke {
                     for &(left, top, len, deg, alpha) in &[
                         (-12.0_f32, 34.0_f32, 220.0_f32, 28.0_f32, 0.36_f32),
@@ -4143,24 +4727,9 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                             BackgroundColor(Color::srgba(0.95, 0.92, 0.86, alpha)),
                         ));
                     }
-                    // Titik benturan di pojok kiri atas kaca
-                    scr.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(10.0),
-                            top: Val::Px(64.0),
-                            width: Val::Px(18.0),
-                            height: Val::Px(18.0),
-                            border_radius: BorderRadius::all(Val::Px(99.0)),
-                            border: UiRect::all(Val::Px(1.5)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(1.0, 0.96, 0.90, 0.14)),
-                        BorderColor::all(Color::srgba(1.0, 0.96, 0.90, 0.36)),
-                    ));
                 }
 
-                // Status bar + dynamic notch
+                // Status bar + Dynamic Island (lensa kamera + earpiece + titik mic)
                 scr.spawn(Node {
                     width: Val::Percent(100.0),
                     flex_direction: FlexDirection::Row,
@@ -4169,44 +4738,80 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                     ..default()
                 })
                 .with_children(|sb| {
-                    sb.spawn((
-                        Text::new(session.clock_text().replace(':', ".")),
-                        tf(&fonts.bold, 11.5),
-                        TextColor(C_TEXT),
-                    ));
+                    sb.spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        ..default()
+                    })
+                    .with_children(|lt| {
+                        lt.spawn((
+                            Text::new(session.clock_text().replace(':', ".")),
+                            tf(&fonts.bold, 11.0),
+                            TextColor(C_TEXT),
+                        ));
+                        lt.spawn((
+                            Text::new("GEMAH-5G"),
+                            tf(&fonts.bold, 8.2),
+                            TextColor(Color::srgba(0.84, 0.88, 0.94, 0.88)),
+                        ));
+                    });
                     sb.spawn((
                         Node {
-                            width: Val::Px(88.0),
-                            height: Val::Px(16.0),
+                            width: Val::Px(94.0),
+                            height: Val::Px(20.0),
                             border_radius: BorderRadius::all(Val::Px(99.0)),
-                            justify_content: JustifyContent::FlexEnd,
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
                             align_items: AlignItems::Center,
-                            padding: UiRect::right(Val::Px(8.0)),
+                            padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb(0.02, 0.02, 0.03)),
-                        children![(
-                            Node {
-                                width: Val::Px(6.0),
-                                height: Val::Px(6.0),
-                                border_radius: BorderRadius::all(Val::Px(99.0)),
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgb(0.18, 0.28, 0.36))
-                        )],
+                        BackgroundColor(Color::srgb(0.01, 0.01, 0.02)),
+                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.08)),
+                        children![
+                            (
+                                Node {
+                                    width: Val::Px(30.0),
+                                    height: Val::Px(3.5),
+                                    border_radius: BorderRadius::all(Val::Px(99.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.18, 0.20, 0.24)),
+                            ),
+                            (
+                                Node {
+                                    width: Val::Px(9.0),
+                                    height: Val::Px(9.0),
+                                    border_radius: BorderRadius::all(Val::Px(99.0)),
+                                    border: UiRect::all(Val::Px(1.5)),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.08, 0.16, 0.28)),
+                                BorderColor::all(Color::srgb(0.24, 0.30, 0.40)),
+                                children![(
+                                    Node {
+                                        width: Val::Px(3.0),
+                                        height: Val::Px(3.0),
+                                        border_radius: BorderRadius::all(Val::Px(99.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgb(0.32, 0.62, 0.92)),
+                                )],
+                            ),
+                        ],
                     ));
                     sb.spawn(Node {
                         flex_direction: FlexDirection::Row,
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(4.0),
+                        column_gap: Val::Px(3.0),
                         ..default()
                     })
                     .with_children(|rt| {
-                        // Bar sinyal seluler + label 4G
-                        for bar_h in [4.0, 6.5, 9.0, 11.0] {
+                        for bar_h in [4.0, 6.0, 8.5, 10.5] {
                             rt.spawn((
                                 Node {
-                                    width: Val::Px(2.5),
+                                    width: Val::Px(2.3),
                                     height: Val::Px(bar_h),
                                     border_radius: BorderRadius::all(Val::Px(1.0)),
                                     ..default()
@@ -4215,19 +4820,14 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                             ));
                         }
                         rt.spawn((
-                            Text::new("4G"),
-                            tf(&fonts.bold, 9.0),
-                            TextColor(C_MUTED),
-                        ));
-                        rt.spawn((
                             Text::new(format!("{:.0}%", bat_pct)),
-                            tf(&fonts.bold, 10.5),
+                            tf(&fonts.bold, 9.0),
                             TextColor(bat_col),
                         ));
                         rt.spawn((
                             Node {
-                                width: Val::Px(24.0),
-                                height: Val::Px(11.0),
+                                width: Val::Px(22.0),
+                                height: Val::Px(10.5),
                                 padding: UiRect::all(Val::Px(1.5)),
                                 border: UiRect::all(Val::Px(1.2)),
                                 border_radius: BorderRadius::all(Val::Px(3.0)),
@@ -4247,179 +4847,728 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                     });
                 });
 
-                // Header ponsel + badge kondisi keuangan
-                scr.spawn(Node {
-                    width: Val::Percent(100.0),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
-                .with_children(|hdr| {
-                    hdr.spawn((
-                        Text::new("SakuWarga"),
-                        tf(&fonts.bold, 15.0),
-                        TextColor(C_TEXT),
-                    ));
-                    hdr.spawn((
-                        Node {
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(2.5)),
-                            border_radius: BorderRadius::all(Val::Px(99.0)),
-                            border: UiRect::all(Val::Px(1.2)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.06)),
-                        BorderColor::all(accent_col),
-                        children![(
-                            Text::new(badge_txt),
-                            tf(&fonts.bold, 9.5),
-                            TextColor(accent_col)
-                        )],
-                    ));
-                });
-
-                // Peringatan khusus saat bokek / utang
-                if tier == PhoneTier::Broke {
-                    scr.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            padding: UiRect::axes(Val::Px(9.0), Val::Px(5.0)),
-                            border_radius: BorderRadius::all(Val::Px(8.0)),
-                            border: UiRect::all(Val::Px(1.2)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.92, 0.24, 0.20, 0.22)),
-                        BorderColor::all(C_RED),
-                        children![(
-                            Text::new(if session.run.utang > 0 {
-                                "PERINGATAN: Tagihan DanaKilat aktif! Layar retak & baterai low."
-                            } else {
-                                "Saldo kritis! Segera kerja parkir atau angkot hari ini."
-                            }),
-                            tf(&fonts.bold, 10.0),
-                            TextColor(Color::srgb(1.0, 0.78, 0.74))
-                        )],
-                    ));
-                }
-
-                // Tab bar aplikasi bawah atas (compact 4 tombol)
-                scr.spawn(Node {
-                    width: Val::Percent(100.0),
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(4.0),
-                    ..default()
-                })
-                .with_children(|tabs| {
-                    for (tab, label) in [
-                        (PhoneTab::Status, "Status"),
-                        (PhoneTab::Inbox, "Chat"),
-                        (PhoneTab::Pinjol, "Pinjol"),
-                        (PhoneTab::Toko, "Toko"),
-                    ] {
-                        let active = session.phone_tab == tab;
-                        tabs.spawn((
-                            Button,
+                // Header aplikasi: di Home tampil merek SakuOS, di sub-app tampil tombol ← Home!
+                if session.phone_tab == PhoneTab::Home {
+                    scr.spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    })
+                    .with_children(|hdr| {
+                        hdr.spawn((
+                            Text::new("SakuOS"),
+                            tf(&fonts.bold, 13.5),
+                            TextColor(Color::srgb(0.95, 0.96, 0.98)),
+                        ));
+                        hdr.spawn((
                             Node {
-                                flex_grow: 1.0,
-                                padding: UiRect::axes(Val::Px(4.0), Val::Px(7.0)),
-                                justify_content: JustifyContent::Center,
-                                border_radius: BorderRadius::all(Val::Px(8.0)),
-                                border: UiRect::all(Val::Px(1.2)),
+                                padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                                border_radius: BorderRadius::all(Val::Px(99.0)),
+                                border: UiRect::all(Val::Px(1.0)),
                                 ..default()
                             },
-                            BackgroundColor(if active {
-                                accent_col
-                            } else {
-                                Color::srgba(1.0, 1.0, 1.0, 0.08)
-                            }),
-                            BorderColor::all(if active {
-                                accent_col
-                            } else {
-                                Color::srgba(1.0, 1.0, 1.0, 0.14)
-                            }),
-                            observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
-                                q.0.push(UiAction::SetPhoneTab(tab))
-                            }),
+                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.08)),
+                            BorderColor::all(accent_col),
                             children![(
-                                Text::new(label),
-                                tf(&fonts.bold, 10.5),
-                                TextColor(if active { C_INK } else { C_TEXT })
+                                Text::new(badge_txt),
+                                tf(&fonts.bold, 8.5),
+                                TextColor(accent_col)
                             )],
                         ));
-                    }
-                });
+                    });
+                } else {
+                    let app_name = match session.phone_tab {
+                        PhoneTab::Status => "SakuPay",
+                        PhoneTab::Karir => "Jenjang Karir",
+                        PhoneTab::Toko => "Toko Gemah",
+                        PhoneTab::Target => "Target & Hadiah",
+                        PhoneTab::Inbox => "Pesan Warga",
+                        PhoneTab::Pinjol => "DanaKilat",
+                        PhoneTab::Home => "SakuOS",
+                    };
+                    scr.spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(6.0),
+                        ..default()
+                    })
+                    .with_children(|hdr| {
+                        hdr.spawn((
+                            Button,
+                            Node {
+                                padding: UiRect::axes(Val::Px(9.0), Val::Px(4.0)),
+                                border: UiRect {
+                                    top: Val::Px(1.0),
+                                    left: Val::Px(1.0),
+                                    right: Val::Px(1.0),
+                                    bottom: Val::Px(3.0),
+                                },
+                                border_radius: BorderRadius::all(Val::Px(9.0)),
+                                ..default()
+                            },
+                            button_fx(Color::srgba(0.20, 0.25, 0.34, 0.96), 3.0),
+                            observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                                q.0.push(UiAction::SetPhoneTab(PhoneTab::Home))
+                            }),
+                            children![(
+                                Text::new("< Home"),
+                                tf(&fonts.bold, 9.8),
+                                TextColor(C_TEXT)
+                            )],
+                        ));
+                        hdr.spawn((
+                            Text::new(app_name),
+                            tf(&fonts.bold, 12.0),
+                            TextColor(C_TEXT),
+                        ));
+                        hdr.spawn((
+                            Text::new(format!("Rp{}", fmt_rp(session.run.uang))),
+                            tf(&fonts.bold, 9.5),
+                            TextColor(C_GOLD),
+                        ));
+                    });
+                }
 
                 // Konten aplikasi aktif
                 scr.spawn(Node {
                     width: Val::Percent(100.0),
                     flex_grow: 1.0,
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(8.0),
+                    row_gap: Val::Px(7.0),
                     ..default()
                 })
                 .with_children(|c| match session.phone_tab {
+                    PhoneTab::Home => {
+                        let goal = session.next_active_goal();
+                        let unclaimed = session.unclaimed_achievement_count();
+                        let pending_targets = if unclaimed > 0 {
+                            unclaimed
+                        } else {
+                            ACHIEVEMENT_DEFS
+                                .len()
+                                .saturating_sub(session.achievements.len())
+                        };
+                        // Kartu Hero Wallpaper + Saldo
+                        c.spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                padding: UiRect::all(Val::Px(11.0)),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(2.5),
+                                border_radius: BorderRadius::all(Val::Px(16.0)),
+                                border: UiRect::all(Val::Px(1.2)),
+                                ..default()
+                            },
+                            BackgroundColor(wall_top),
+                            BorderColor::all(accent_col.with_alpha(0.65)),
+                        ))
+                        .with_children(|w| {
+                            w.spawn((
+                                Text::new(format!(
+                                    "Hr {} · {}",
+                                    session.run.day + 1,
+                                    session.job_name()
+                                )),
+                                tf(&fonts.body, 9.5),
+                                TextColor(Color::srgba(0.96, 0.96, 0.92, 0.85)),
+                            ));
+                            w.spawn((
+                                Text::new(format!("Rp {}", fmt_rp(session.run.uang))),
+                                tf(&fonts.bold, 22.0),
+                                TextColor(if tier == PhoneTier::Broke {
+                                    Color::srgb(1.0, 0.68, 0.62)
+                                } else {
+                                    C_GOLD
+                                }),
+                            ));
+                            w.spawn((
+                                Text::new(format!(
+                                    "{} · {}",
+                                    session.housing_info().short,
+                                    session.vehicle_info().short
+                                )),
+                                tf(&fonts.bold, 9.2),
+                                TextColor(C_HOME),
+                            ));
+                        });
+
+                        // Widget Mini Goal di Home Screen
+                        c.spawn((
+                            Button,
+                            Node {
+                                width: Val::Percent(100.0),
+                                padding: UiRect::all(Val::Px(9.0)),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(4.0),
+                                border: UiRect {
+                                    top: Val::Px(1.2),
+                                    left: Val::Px(1.2),
+                                    right: Val::Px(1.2),
+                                    bottom: Val::Px(3.5),
+                                },
+                                border_radius: BorderRadius::all(Val::Px(14.0)),
+                                ..default()
+                            },
+                            button_fx(Color::srgba(0.11, 0.16, 0.22, 0.94), 3.5),
+                            observe(|_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                                q.0.push(UiAction::SetPhoneTab(PhoneTab::Target))
+                            }),
+                        ))
+                        .with_children(|g| {
+                            g.spawn(Node {
+                                width: Val::Percent(100.0),
+                                justify_content: JustifyContent::SpaceBetween,
+                                ..default()
+                            })
+                            .with_children(|r| {
+                                r.spawn((
+                                    Text::new(format!("TARGET: {}", goal.title)),
+                                    tf(&fonts.bold, 9.5),
+                                    TextColor(C_GOLD),
+                                ));
+                                r.spawn((
+                                    Text::new(goal.reward_text),
+                                    tf(&fonts.bold, 9.2),
+                                    TextColor(C_HOME),
+                                ));
+                            });
+                            g.spawn((
+                                Text::new(goal.detail),
+                                tf(&fonts.body, 8.8),
+                                TextColor(C_MUTED),
+                            ));
+                            g.spawn((
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    height: Val::Px(5.5),
+                                    border_radius: BorderRadius::all(Val::Px(99.0)),
+                                    overflow: Overflow::clip(),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.15)),
+                                children![(
+                                    Node {
+                                        width: Val::Percent(
+                                            (goal.progress * 100.0).clamp(2.0, 100.0),
+                                        ),
+                                        height: Val::Percent(100.0),
+                                        border_radius: BorderRadius::all(Val::Px(99.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(C_GOLD),
+                                )],
+                            ));
+                        });
+
+                        // Grid 3×2 ikon aplikasi warna-warni tactile 3D!
+                        c.spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(8.0),
+                            ..default()
+                        })
+                        .with_children(|r| {
+                            phone_app_tile(
+                                r,
+                                fonts,
+                                "SakuPay",
+                                "Rp",
+                                Color::srgb(0.14, 0.56, 0.36),
+                                None,
+                                PhoneTab::Status,
+                            );
+                            phone_app_tile(
+                                r,
+                                fonts,
+                                "Karir",
+                                "KR",
+                                Color::srgb(0.18, 0.44, 0.78),
+                                None,
+                                PhoneTab::Karir,
+                            );
+                            phone_app_tile(
+                                r,
+                                fonts,
+                                "Toko",
+                                "TK",
+                                Color::srgb(0.84, 0.44, 0.14),
+                                None,
+                                PhoneTab::Toko,
+                            );
+                        });
+                        c.spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(8.0),
+                            ..default()
+                        })
+                        .with_children(|r| {
+                            phone_app_tile(
+                                r,
+                                fonts,
+                                "Target",
+                                "TG",
+                                Color::srgb(0.76, 0.56, 0.10),
+                                (pending_targets > 0).then(|| pending_targets.to_string()),
+                                PhoneTab::Target,
+                            );
+                            phone_app_tile(
+                                r,
+                                fonts,
+                                "Chat",
+                                "CH",
+                                Color::srgb(0.12, 0.56, 0.58),
+                                (!session.inbox.is_empty())
+                                    .then(|| session.inbox.len().min(9).to_string()),
+                                PhoneTab::Inbox,
+                            );
+                            phone_app_tile(
+                                r,
+                                fonts,
+                                "Pinjol",
+                                "!",
+                                Color::srgb(0.72, 0.18, 0.20),
+                                (session.run.utang > 0).then(|| "!".to_string()),
+                                PhoneTab::Pinjol,
+                            );
+                        });
+                        if tier == PhoneTier::Broke {
+                            c.spawn((
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.92, 0.22, 0.20, 0.22)),
+                                BorderColor::all(C_RED),
+                                children![(
+                                    Text::new("Tagihan / saldo kritis! Layar retak & baterai low."),
+                                    tf(&fonts.bold, 8.8),
+                                    TextColor(Color::srgb(1.0, 0.78, 0.74))
+                                )],
+                            ));
+                        }
+                    }
                     PhoneTab::Status => {
-                        // Kartu saldo
                         c.spawn((
                             Node {
                                 width: Val::Percent(100.0),
                                 padding: UiRect::all(Val::Px(12.0)),
                                 flex_direction: FlexDirection::Column,
                                 row_gap: Val::Px(3.0),
-                                border_radius: BorderRadius::all(Val::Px(12.0)),
-                                border: UiRect::all(Val::Px(1.5)),
+                                border_radius: BorderRadius::all(Val::Px(14.0)),
+                                border: UiRect::all(Val::Px(1.4)),
                                 ..default()
                             },
-                            BackgroundColor(match tier {
-                                PhoneTier::Sultan => Color::srgba(0.14, 0.34, 0.24, 0.92),
-                                PhoneTier::Broke => Color::srgba(0.32, 0.12, 0.10, 0.88),
-                                PhoneTier::Normal => Color::srgba(0.14, 0.20, 0.28, 0.90),
-                            }),
+                            BackgroundColor(wall_top),
                             BorderColor::all(accent_col),
                         ))
                         .with_children(|w| {
                             w.spawn((
                                 Text::new("SALDO DOMPET"),
-                                tf(&fonts.body, 10.0),
+                                tf(&fonts.body, 9.5),
                                 TextColor(C_MUTED),
                             ));
                             w.spawn((
                                 Text::new(format!("Rp {}", fmt_rp(session.run.uang))),
                                 tf(&fonts.bold, 24.0),
-                                TextColor(if tier == PhoneTier::Broke {
-                                    Color::srgb(1.0, 0.62, 0.56)
-                                } else {
-                                    C_GOLD
-                                }),
+                                TextColor(C_GOLD),
                             ));
                             w.spawn((
                                 Text::new(format!("Utang: Rp {}", fmt_rp(session.run.utang))),
-                                tf(&fonts.typewriter, 11.0),
+                                tf(&fonts.typewriter, 10.5),
                                 TextColor(if session.run.utang > 0 {
-                                    Color::srgb(1.0, 0.58, 0.54)
+                                    Color::srgb(1.0, 0.60, 0.56)
                                 } else {
                                     C_HOME
                                 }),
                             ));
                         });
-
                         c.spawn((
                             Text::new(format!(
-                                "Hari {} · {} (T{})\nJeli: {} · Kerja: {:.0}% · Ganti brosur: {}",
+                                "Hari {} · {} (T{})\nHunian   : {}\nKendaraan: {}\nSkill    : Jeli {} · Shift {:.0}%",
                                 session.run.day + 1,
                                 session.job_name(),
                                 session.job_tier(),
+                                session.housing_info().name,
+                                session.vehicle_info().name,
                                 session.run.skill(Skill::Jeli),
                                 session.shift_work_fraction() * 100.0,
-                                session.board_refreshes_left,
                             )),
-                            tf(&fonts.typewriter, 10.5),
+                            tf(&fonts.typewriter, 9.8),
                             TextColor(C_TEXT),
                         ));
                         spawn_stat_bar(c, fonts, "Sehat ", StatBarKind::Sehat, C_GREEN);
                         spawn_stat_bar(c, fonts, "Waras ", StatBarKind::Waras, C_BLUE);
                         spawn_stat_bar(c, fonts, "Nama  ", StatBarKind::Nama, C_GOLD);
                         spawn_stat_bar(c, fonts, "Relasi", StatBarKind::Relasi, C_ORANGE);
+                    }
+                    PhoneTab::Karir => {
+                        for step in session.career_ladder() {
+                            let status_txt = if step.is_current {
+                                "AKTIF"
+                            } else if step.unlocked {
+                                "SIAP"
+                            } else {
+                                "KUNCI"
+                            };
+                            let border_c = if step.is_current {
+                                C_GOLD
+                            } else if step.unlocked {
+                                C_GREEN
+                            } else {
+                                Color::srgba(1.0, 1.0, 1.0, 0.14)
+                            };
+                            let veh_name = VEHICLE_TIERS
+                                .get(step.min_vehicle as usize)
+                                .map(|v| v.short)
+                                .unwrap_or("Jalan Kaki");
+                            c.spawn((
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    padding: UiRect::axes(Val::Px(9.0), Val::Px(6.5)),
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(2.0),
+                                    border_radius: BorderRadius::all(Val::Px(11.0)),
+                                    border: UiRect::all(Val::Px(1.2)),
+                                    ..default()
+                                },
+                                BackgroundColor(if step.is_current {
+                                    Color::srgba(0.24, 0.20, 0.06, 0.90)
+                                } else {
+                                    Color::srgba(0.11, 0.15, 0.22, 0.88)
+                                }),
+                                BorderColor::all(border_c),
+                            ))
+                            .with_children(|row| {
+                                row.spawn(Node {
+                                    width: Val::Percent(100.0),
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    ..default()
+                                })
+                                .with_children(|top| {
+                                    top.spawn((
+                                        Text::new(format!("T{} · {}", step.tier, step.name)),
+                                        tf(&fonts.bold, 10.2),
+                                        TextColor(if step.is_current { C_GOLD } else { C_TEXT }),
+                                    ));
+                                    top.spawn((
+                                        Text::new(status_txt),
+                                        tf(&fonts.bold, 8.8),
+                                        TextColor(border_c),
+                                    ));
+                                });
+                                row.spawn((
+                                    Text::new(format!(
+                                        "Rp{}/hr · Modal Rp{} · Nama {} · {}",
+                                        fmt_rp(step.wage),
+                                        fmt_rp(step.min_modal),
+                                        step.min_nama,
+                                        veh_name
+                                    )),
+                                    tf(&fonts.body, 8.6),
+                                    TextColor(C_MUTED),
+                                ));
+                            });
+                        }
+                        c.spawn((
+                            Text::new("Lamar kerja di Papan Info Loker [L] atau raih promosi!"),
+                            tf(&fonts.body, 8.8),
+                            TextColor(C_HOME),
+                        ));
+                    }
+                    PhoneTab::Toko => {
+                        // 4 Sub-tab Toko: Alat, Baju, Motor, Hunian
+                        c.spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(4.0),
+                            ..default()
+                        })
+                        .with_children(|tabs| {
+                            for (pg, label) in
+                                [(0u8, "Alat"), (1, "Baju"), (2, "Motor"), (3, "Hunian")]
+                            {
+                                let active = session.shop_page == pg;
+                                tabs.spawn((
+                                    Button,
+                                    Node {
+                                        flex_grow: 1.0,
+                                        padding: UiRect::axes(Val::Px(2.0), Val::Px(5.5)),
+                                        justify_content: JustifyContent::Center,
+                                        border: UiRect {
+                                            top: Val::Px(1.0),
+                                            left: Val::Px(1.0),
+                                            right: Val::Px(1.0),
+                                            bottom: Val::Px(3.0),
+                                        },
+                                        border_radius: BorderRadius::all(Val::Px(8.0)),
+                                        ..default()
+                                    },
+                                    button_fx(
+                                        if active {
+                                            Color::srgb(0.88, 0.56, 0.14)
+                                        } else {
+                                            Color::srgba(0.16, 0.20, 0.28, 0.96)
+                                        },
+                                        3.0,
+                                    ),
+                                    observe(
+                                        move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                                            q.0.push(UiAction::SetShopPage(pg))
+                                        },
+                                    ),
+                                    children![(
+                                        Text::new(label),
+                                        tf(&fonts.bold, 9.2),
+                                        TextColor(if active { C_INK } else { C_TEXT })
+                                    )],
+                                ));
+                            }
+                        });
+
+                        let mut spawn_shop_row =
+                            |title: &str, perk: &str, btn_txt: String, bg: Color, act: UiAction| {
+                                c.spawn((
+                                    Node {
+                                        width: Val::Percent(100.0),
+                                        padding: UiRect::axes(Val::Px(9.0), Val::Px(7.0)),
+                                        flex_direction: FlexDirection::Column,
+                                        row_gap: Val::Px(4.0),
+                                        border_radius: BorderRadius::all(Val::Px(11.0)),
+                                        border: UiRect::all(Val::Px(1.2)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba(0.11, 0.15, 0.22, 0.90)),
+                                    BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.12)),
+                                ))
+                                .with_children(|card| {
+                                    card.spawn((
+                                        Text::new(title),
+                                        tf(&fonts.bold, 10.2),
+                                        TextColor(C_TEXT),
+                                    ));
+                                    card.spawn((
+                                        Text::new(perk),
+                                        tf(&fonts.body, 8.6),
+                                        TextColor(C_MUTED),
+                                    ));
+                                    spawn_action_button(
+                                        card,
+                                        fonts,
+                                        &btn_txt,
+                                        bg,
+                                        Color::WHITE,
+                                        act,
+                                    );
+                                });
+                            };
+
+                        match session.shop_page {
+                            0 => {
+                                let items = [
+                                    (0usize, "Sepatu Kerja", "+15% kecepatan lari", 95_000, session.has_shoes),
+                                    (1, "Kipas Kos", "+10 Waras setiap tidur", 140_000, session.has_fan),
+                                    (2, "Rompi & Peluit", "+Rp1.000 tip parkir", 75_000, session.has_vest),
+                                    (3, "Laptop Bekas", "+10 Jeli & +10 Ilmu", 450_000, session.has_laptop),
+                                ];
+                                for (idx, name, perk, cost, owned) in items {
+                                    let (txt, bg) = if owned {
+                                        ("SUDAH DIMILIKI".to_string(), Color::srgb(0.22, 0.26, 0.30))
+                                    } else {
+                                        (format!("BELI · Rp {}", fmt_rp(cost)), C_BLUE)
+                                    };
+                                    spawn_shop_row(name, perk, txt, bg, UiAction::BuyUpgrade(idx));
+                                }
+                            }
+                            1 => {
+                                for o in OUTFIT_ITEMS {
+                                    let owned = (session.outfit_mask & (1u8 << o.idx)) != 0;
+                                    let active = session.active_outfit == o.idx;
+                                    let (txt, bg) = if active {
+                                        ("DIPAKAI".to_string(), C_GREEN)
+                                    } else if owned {
+                                        ("PAKAI".to_string(), Color::srgb(0.20, 0.44, 0.66))
+                                    } else {
+                                        (format!("BELI · Rp {}", fmt_rp(o.cost)), C_ORANGE)
+                                    };
+                                    spawn_shop_row(o.name, o.perk, txt, bg, UiAction::BuyOutfit(o.idx));
+                                }
+                            }
+                            2 => {
+                                for v in VEHICLE_TIERS {
+                                    let owned = session.vehicle_tier >= v.tier;
+                                    let active = session.vehicle_tier == v.tier;
+                                    let (txt, bg) = if active {
+                                        ("AKTIF".to_string(), C_GREEN)
+                                    } else if owned {
+                                        ("TERLEWATI".to_string(), Color::srgb(0.22, 0.26, 0.30))
+                                    } else {
+                                        (format!("BELI · Rp {}", fmt_rp(v.cost)), C_BLUE)
+                                    };
+                                    spawn_shop_row(v.name, v.perk, txt, bg, UiAction::BuyVehicle(v.tier));
+                                }
+                            }
+                            _ => {
+                                for h in HOUSING_TIERS {
+                                    let owned = session.housing_tier >= h.tier;
+                                    let active = session.housing_tier == h.tier;
+                                    let (txt, bg) = if active {
+                                        ("TEMPAT TINGGAL".to_string(), C_GREEN)
+                                    } else if owned {
+                                        ("TERLEWATI".to_string(), Color::srgb(0.22, 0.26, 0.30))
+                                    } else {
+                                        (format!("PINDAH · Rp {}", fmt_rp(h.cost)), C_ORANGE)
+                                    };
+                                    spawn_shop_row(h.name, h.perk, txt, bg, UiAction::BuyHousing(h.tier));
+                                }
+                            }
+                        }
+                    }
+                    PhoneTab::Target => {
+                        c.spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                padding: UiRect::axes(Val::Px(9.0), Val::Px(5.0)),
+                                justify_content: JustifyContent::SpaceBetween,
+                                border_radius: BorderRadius::all(Val::Px(10.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.98, 0.80, 0.22, 0.14)),
+                            children![
+                                (
+                                    Text::new(format!(
+                                        "Pencapaian: {}/{}",
+                                        session.achievements.len(),
+                                        ACHIEVEMENT_DEFS.len()
+                                    )),
+                                    tf(&fonts.bold, 10.0),
+                                    TextColor(C_GOLD),
+                                ),
+                                (
+                                    Text::new(if session.unclaimed_achievement_count() > 0 {
+                                        format!("{} siap diklaim!", session.unclaimed_achievement_count())
+                                    } else {
+                                        "Selesaikan & klaim hadiah".into()
+                                    }),
+                                    tf(&fonts.body, 8.6),
+                                    TextColor(C_HOME),
+                                ),
+                            ],
+                        ));
+                        for def in ACHIEVEMENT_DEFS {
+                            let done = session.has_achievement(def.id);
+                            let claimed = session.has_claimed_achievement(def.id);
+                            let pct = (session.achievement_progress(def.id) * 100.0).clamp(0.0, 100.0);
+                            c.spawn((
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    padding: UiRect::axes(Val::Px(8.0), Val::Px(4.5)),
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(2.0),
+                                    border_radius: BorderRadius::all(Val::Px(9.0)),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(if done && !claimed {
+                                    Color::srgba(0.28, 0.22, 0.06, 0.94)
+                                } else if done {
+                                    Color::srgba(0.14, 0.30, 0.20, 0.90)
+                                } else {
+                                    Color::srgba(0.11, 0.14, 0.20, 0.88)
+                                }),
+                                BorderColor::all(if done {
+                                    C_GOLD
+                                } else {
+                                    Color::srgba(1.0, 1.0, 1.0, 0.10)
+                                }),
+                            ))
+                            .with_children(|row| {
+                                row.spawn(Node {
+                                    width: Val::Percent(100.0),
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                })
+                                .with_children(|top| {
+                                    top.spawn((
+                                        Text::new(def.title),
+                                        tf(&fonts.bold, 9.2),
+                                        TextColor(if done { C_GOLD } else { C_TEXT }),
+                                    ));
+                                    if done && !claimed {
+                                        let id = def.id;
+                                        top.spawn((
+                                            Button,
+                                            Node {
+                                                padding: UiRect::axes(Val::Px(7.0), Val::Px(2.5)),
+                                                border: UiRect {
+                                                    top: Val::Px(0.8),
+                                                    left: Val::Px(0.8),
+                                                    right: Val::Px(0.8),
+                                                    bottom: Val::Px(2.5),
+                                                },
+                                                border_radius: BorderRadius::all(Val::Px(6.0)),
+                                                ..default()
+                                            },
+                                            button_fx(Color::srgb(0.86, 0.56, 0.10), 2.5),
+                                            observe(
+                                                move |_ev: On<Activate>,
+                                                      mut q: ResMut<PendingUiActions>| {
+                                                    q.0.push(UiAction::ClaimAchievement(id))
+                                                },
+                                            ),
+                                            children![(
+                                                Text::new(format!("KLAIM +{}rb", def.reward / 1_000)),
+                                                tf(&fonts.bold, 7.8),
+                                                TextColor(Color::WHITE)
+                                            )],
+                                        ));
+                                    } else {
+                                        top.spawn((
+                                            Text::new(if claimed {
+                                                "DITERIMA".to_string()
+                                            } else {
+                                                format!("+Rp{}", fmt_rp(def.reward))
+                                            }),
+                                            tf(&fonts.bold, 8.2),
+                                            TextColor(if claimed { C_GREEN } else { C_HOME }),
+                                        ));
+                                    }
+                                });
+                                row.spawn((
+                                    Text::new(def.desc),
+                                    tf(&fonts.body, 7.9),
+                                    TextColor(C_MUTED),
+                                ));
+                                row.spawn((
+                                    Node {
+                                        width: Val::Percent(100.0),
+                                        height: Val::Px(5.5),
+                                        min_height: Val::Px(5.5),
+                                        border_radius: BorderRadius::all(Val::Px(99.0)),
+                                        overflow: Overflow::clip(),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.16)),
+                                    children![(
+                                        Node {
+                                            width: Val::Percent(pct),
+                                            height: Val::Percent(100.0),
+                                            border_radius: BorderRadius::all(Val::Px(99.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(if done { C_GREEN } else { C_GOLD }),
+                                    )],
+                                ));
+                            });
+                        }
                     }
                     PhoneTab::Inbox => {
                         for (i, m) in session.inbox.iter().take(4).enumerate() {
@@ -4435,7 +5584,7 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                                     padding: UiRect::all(Val::Px(9.0)),
                                     flex_direction: FlexDirection::Column,
                                     row_gap: Val::Px(2.0),
-                                    border_radius: BorderRadius::all(Val::Px(12.0)),
+                                    border_radius: BorderRadius::all(Val::Px(13.0)),
                                     border: UiRect::all(Val::Px(1.0)),
                                     ..default()
                                 },
@@ -4448,12 +5597,12 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                                 children![
                                     (
                                         Text::new(format!("{} · {}", m.sender, m.time)),
-                                        tf(&fonts.bold, 10.0),
+                                        tf(&fonts.bold, 9.6),
                                         TextColor(if incoming { C_GOLD } else { C_WOOD_DARK })
                                     ),
                                     (
                                         Text::new(m.text.clone()),
-                                        tf(&fonts.body, 10.5),
+                                        tf(&fonts.body, 10.2),
                                         TextColor(if incoming { C_TEXT } else { C_INK })
                                     ),
                                 ],
@@ -4467,16 +5616,16 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                                 padding: UiRect::all(Val::Px(11.0)),
                                 flex_direction: FlexDirection::Column,
                                 row_gap: Val::Px(4.0),
-                                border_radius: BorderRadius::all(Val::Px(12.0)),
+                                border_radius: BorderRadius::all(Val::Px(13.0)),
                                 border: UiRect::all(Val::Px(1.5)),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.30, 0.10, 0.10, 0.65)),
+                            BackgroundColor(Color::srgba(0.30, 0.10, 0.10, 0.68)),
                             BorderColor::all(C_RED),
                             children![
                                 (
                                     Text::new("DANAKILAT · BUNGA 14%/BLN"),
-                                    tf(&fonts.bold, 11.5),
+                                    tf(&fonts.bold, 11.0),
                                     TextColor(Color::srgb(1.0, 0.68, 0.62))
                                 ),
                                 (
@@ -4485,7 +5634,7 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                                         fmt_rp(session.run.uang),
                                         fmt_rp(session.run.utang)
                                     )),
-                                    tf(&fonts.typewriter, 11.0),
+                                    tf(&fonts.typewriter, 10.5),
                                     TextColor(C_GOLD)
                                 ),
                             ],
@@ -4507,68 +5656,108 @@ fn build_phone_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                             UiAction::RepayDebt,
                         );
                     }
-                    PhoneTab::Toko => {
-                        let items = [
-                            (0, "Sepatu Kerja (+15% lari) - Rp95rb", session.has_shoes),
-                            (1, "Kipas Kos (+10 Waras) - Rp140rb", session.has_fan),
-                            (2, "Rompi & Peluit (+Rp1rb tip) - Rp75rb", session.has_vest),
-                            (3, "Laptop Bekas (+10 Jeli) - Rp450rb", session.has_laptop),
-                        ];
-                        for (idx, lbl, owned) in items {
-                            let txt = if owned {
-                                format!("[PUNYA] {lbl}")
-                            } else {
-                                lbl.to_string()
-                            };
-                            spawn_action_button(
-                                c,
-                                fonts,
-                                &txt,
-                                if owned { C_BG_SOFT } else { C_BLUE },
-                                if owned { C_MUTED } else { Color::WHITE },
-                                UiAction::BuyUpgrade(idx),
-                            );
-                        }
+                });
+
+                // Floating glass dock bawah
+                scr.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        padding: UiRect::all(Val::Px(5.0)),
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(6.0),
+                        justify_content: JustifyContent::SpaceBetween,
+                        border_radius: BorderRadius::all(Val::Px(16.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.08)),
+                    BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.14)),
+                ))
+                .with_children(|dock| {
+                    for (lbl, bg, act) in [
+                        ("Home", Color::srgba(0.18, 0.24, 0.34, 0.96), UiAction::SetPhoneTab(PhoneTab::Home)),
+                        ("Loker [L]", C_BLUE, UiAction::OpenBoard),
+                        ("Tutup", Color::srgba(0.24, 0.24, 0.28, 0.96), UiAction::SetPhase(GamePhase::Playing)),
+                    ] {
+                        dock.spawn((
+                            Button,
+                            Node {
+                                flex_grow: 1.0,
+                                padding: UiRect::axes(Val::Px(4.0), Val::Px(6.0)),
+                                justify_content: JustifyContent::Center,
+                                border: UiRect {
+                                    top: Val::Px(1.0),
+                                    left: Val::Px(1.0),
+                                    right: Val::Px(1.0),
+                                    bottom: Val::Px(3.0),
+                                },
+                                border_radius: BorderRadius::all(Val::Px(10.0)),
+                                ..default()
+                            },
+                            button_fx(bg, 3.0),
+                            observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
+                                q.0.push(act)
+                            }),
+                            children![(Text::new(lbl), tf(&fonts.bold, 9.5), TextColor(Color::WHITE))],
+                        ));
                     }
                 });
 
-                // Footer tombol cepat & home indicator
-                scr.spawn(Node {
-                    width: Val::Percent(100.0),
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(6.0),
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                })
-                .with_children(|btns| {
-                    spawn_action_button(
-                        btns,
-                        fonts,
-                        "Papan [L]",
-                        C_BLUE,
-                        Color::WHITE,
-                        UiAction::OpenBoard,
-                    );
-                    spawn_action_button(
-                        btns,
-                        fonts,
-                        "Tutup [Tab]",
-                        C_BG_SOFT,
-                        C_TEXT,
-                        UiAction::SetPhase(GamePhase::Playing),
-                    );
-                });
+                // Home gesture indicator pill
                 scr.spawn((
                     Node {
                         align_self: AlignSelf::Center,
-                        width: Val::Px(112.0),
-                        height: Val::Px(4.0),
-                        margin: UiRect::top(Val::Px(2.0)),
+                        width: Val::Px(104.0),
+                        height: Val::Px(3.8),
                         border_radius: BorderRadius::all(Val::Px(99.0)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.42)),
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.48)),
                 ));
+            });
+
+        // Strip speaker grill & port USB-C di bingkai bawah fisik
+        shell
+            .spawn(Node {
+                width: Val::Percent(100.0),
+                height: Val::Px(6.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(5.0),
+                ..default()
+            })
+            .with_children(|bot| {
+                for _ in 0..3 {
+                    bot.spawn((
+                        Node {
+                            width: Val::Px(3.0),
+                            height: Val::Px(3.0),
+                            border_radius: BorderRadius::all(Val::Px(99.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.72)),
+                    ));
+                }
+                bot.spawn((
+                    Node {
+                        width: Val::Px(22.0),
+                        height: Val::Px(3.5),
+                        border_radius: BorderRadius::all(Val::Px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.78)),
+                ));
+                for _ in 0..3 {
+                    bot.spawn((
+                        Node {
+                            width: Val::Px(3.0),
+                            height: Val::Px(3.0),
+                            border_radius: BorderRadius::all(Val::Px(99.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.72)),
+                    ));
+                }
             });
     });
 }
@@ -4606,12 +5795,16 @@ fn build_event_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
                 Node {
                     width: Val::Percent(100.0),
                     padding: UiRect::all(Val::Px(12.0)),
-                    border: UiRect::all(Val::Px(1.5)),
-                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                    border: UiRect {
+                        top: Val::Px(1.2),
+                        left: Val::Px(1.2),
+                        right: Val::Px(1.2),
+                        bottom: Val::Px(4.0),
+                    },
+                    border_radius: BorderRadius::all(Val::Px(10.0)),
                     ..default()
                 },
-                BackgroundColor(C_BG_SOFT),
-                BorderColor::all(Color::srgba(0.98, 0.80, 0.22, 0.45)),
+                button_fx(C_BG_SOFT, 4.0),
                 observe(move |_ev: On<Activate>, mut q: ResMut<PendingUiActions>| {
                     q.0.push(UiAction::EventChoice(i))
                 }),

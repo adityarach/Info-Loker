@@ -408,10 +408,260 @@ pub enum ParkQuoteKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PhoneTab {
     #[default]
+    Home,
     Status,
+    Karir,
+    Toko,
+    Target,
     Inbox,
     Pinjol,
-    Toko,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct HousingInfo {
+    pub tier: u8,
+    pub name: &'static str,
+    pub short: &'static str,
+    pub cost: i64,
+    pub sleep_energy: i32,
+    pub sleep_waras: i32,
+    pub sleep_nama: i32,
+    pub perk: &'static str,
+}
+
+pub const HOUSING_TIERS: [HousingInfo; 4] = [
+    HousingInfo {
+        tier: 0,
+        name: "Kos Putra Kipas",
+        short: "Kos Kipas",
+        cost: 0,
+        sleep_energy: 0,
+        sleep_waras: 0,
+        sleep_nama: 0,
+        perk: "Dasar, gerah tapi dekat warung Bu Sari",
+    },
+    HousingInfo {
+        tier: 1,
+        name: "Kos AC Bersih",
+        short: "Kos AC",
+        cost: 650_000,
+        sleep_energy: 12,
+        sleep_waras: 10,
+        sleep_nama: 1,
+        perk: "+12 Energi, +10 Waras, +1 Nama/hari",
+    },
+    HousingInfo {
+        tier: 2,
+        name: "Kontrakan Petak",
+        short: "Kontrakan",
+        cost: 2_500_000,
+        sleep_energy: 18,
+        sleep_waras: 16,
+        sleep_nama: 2,
+        perk: "+18 Energi, +16 Waras, +2 Nama/hari",
+    },
+    HousingInfo {
+        tier: 3,
+        name: "Rumah Klaster Asri",
+        short: "Rumah Asri",
+        cost: 12_000_000,
+        sleep_energy: 25,
+        sleep_waras: 24,
+        sleep_nama: 5,
+        perk: "+25 Energi, +24 Waras, +5 Nama/hari",
+    },
+];
+
+#[derive(Clone, Copy, Debug)]
+pub struct VehicleInfo {
+    pub tier: u8,
+    pub name: &'static str,
+    pub short: &'static str,
+    pub cost: i64,
+    pub speed_mult: f32,
+    pub perk: &'static str,
+}
+
+pub const VEHICLE_TIERS: [VehicleInfo; 4] = [
+    VehicleInfo {
+        tier: 0,
+        name: "Jalan Kaki",
+        short: "Jalan Kaki",
+        cost: 0,
+        speed_mult: 1.00,
+        perk: "Modal dengkul & sepatu kerja",
+    },
+    VehicleInfo {
+        tier: 1,
+        name: "Motor Bebek Bekas",
+        short: "Motor Bebek",
+        cost: 1_800_000,
+        speed_mult: 1.28,
+        perk: "+28% mobilitas keliling distrik",
+    },
+    VehicleInfo {
+        tier: 2,
+        name: "Motor Matic Baru",
+        short: "Motor Matic",
+        cost: 4_500_000,
+        speed_mult: 1.44,
+        perk: "+44% mobilitas & syarat karir naik",
+    },
+    VehicleInfo {
+        tier: 3,
+        name: "Mobil Niaga",
+        short: "Mobil Niaga",
+        cost: 14_000_000,
+        speed_mult: 1.60,
+        perk: "+60% mobilitas & aset armada",
+    },
+];
+
+#[derive(Clone, Copy, Debug)]
+pub struct OutfitInfo {
+    pub idx: usize,
+    pub name: &'static str,
+    pub cost: i64,
+    pub top_idx: usize,
+    pub top_color_idx: usize,
+    pub bottom_idx: usize,
+    pub bottom_color_idx: usize,
+    pub nama_bonus: i32,
+    pub perk: &'static str,
+}
+
+pub const OUTFIT_ITEMS: [OutfitInfo; 4] = [
+    OutfitInfo {
+        idx: 0,
+        name: "Kaos Santai Putih",
+        cost: 0,
+        top_idx: 0,
+        top_color_idx: 1,
+        bottom_idx: 0,
+        bottom_color_idx: 0,
+        nama_bonus: 0,
+        perk: "Setelan awal perantau",
+    },
+    OutfitInfo {
+        idx: 1,
+        name: "Kemeja Polo Navy",
+        cost: 125_000,
+        top_idx: 1,
+        top_color_idx: 3,
+        bottom_idx: 1,
+        bottom_color_idx: 3,
+        nama_bonus: 3,
+        perk: "Rapi buat lamar kerja (+3 Nama)",
+    },
+    OutfitInfo {
+        idx: 2,
+        name: "Sweater Army & Denim",
+        cost: 220_000,
+        top_idx: 2,
+        top_color_idx: 4,
+        bottom_idx: 0,
+        bottom_color_idx: 2,
+        nama_bonus: 5,
+        perk: "Hangat saat hujan (+5 Nama)",
+    },
+    OutfitInfo {
+        idx: 3,
+        name: "Polo Mustard Juragan",
+        cost: 390_000,
+        top_idx: 1,
+        top_color_idx: 7,
+        bottom_idx: 1,
+        bottom_color_idx: 1,
+        nama_bonus: 8,
+        perk: "Aura juragan kota (+8 Nama)",
+    },
+];
+
+#[derive(Clone, Copy, Debug)]
+pub struct AchievementDef {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub desc: &'static str,
+    pub reward: i64,
+}
+
+pub const ACHIEVEMENT_DEFS: [AchievementDef; 9] = [
+    AchievementDef {
+        id: "first_park",
+        title: "Penguasa Parkir",
+        desc: "Layani 1 kendaraan di KOPDUS",
+        reward: 25_000,
+    },
+    AchievementDef {
+        id: "park_10",
+        title: "Juru Parkir Andal",
+        desc: "Layani total 10 kendaraan",
+        reward: 100_000,
+    },
+    AchievementDef {
+        id: "first_upgrade",
+        title: "Modal Kerja Pertama",
+        desc: "Beli 1 perlengkapan kerja di Toko",
+        reward: 35_000,
+    },
+    AchievementDef {
+        id: "new_outfit",
+        title: "Gaya Anak Kota",
+        desc: "Beli & pakai baju baru di Toko",
+        reward: 40_000,
+    },
+    AchievementDef {
+        id: "cash_1m",
+        title: "Tabungan Pertama",
+        desc: "Kumpulkan saldo Rp 1.000.000",
+        reward: 100_000,
+    },
+    AchievementDef {
+        id: "upgrade_home",
+        title: "Pindah Kos Layak",
+        desc: "Upgrade hunian ke Kos AC / lebih tinggi",
+        reward: 200_000,
+    },
+    AchievementDef {
+        id: "first_vehicle",
+        title: "Bukan Pejalan Kaki",
+        desc: "Miliki motor/mobil pribadi",
+        reward: 150_000,
+    },
+    AchievementDef {
+        id: "debt_free_2m",
+        title: "Bebas Jerat Utang",
+        desc: "Saldo Rp 2.000.000 & Utang Rp 0",
+        reward: 250_000,
+    },
+    AchievementDef {
+        id: "tier2_career",
+        title: "Naik Kelas!",
+        desc: "Capai pekerjaan Tier 2 atau lebih tinggi",
+        reward: 500_000,
+    },
+];
+
+#[derive(Clone, Debug)]
+pub struct CareerStep {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub job_id: &'static str,
+    pub name: &'static str,
+    pub tier: u8,
+    pub wage: i64,
+    pub min_modal: i64,
+    pub min_nama: i32,
+    pub min_vehicle: u8,
+    pub unlocked: bool,
+    pub is_current: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveGoal {
+    pub title: String,
+    pub detail: String,
+    pub progress: f32,
+    pub reward_text: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -500,6 +750,17 @@ pub struct GameSession {
     pub has_fan: bool,
     pub has_vest: bool,
     pub has_laptop: bool,
+    pub housing_tier: u8,
+    pub vehicle_tier: u8,
+    pub outfit_mask: u8,
+    pub active_outfit: usize,
+    pub pending_outfit: Option<usize>,
+    pub achievements: Vec<String>,
+    pub claimed_achievements: Vec<String>,
+    pub total_parked_all: u32,
+    pub total_angkot_stops_all: u32,
+    pub shop_page: u8,
+    pub achievement_toast: Option<(String, i64, f32)>,
     pub settings: GameSettings,
     pub active_district: DistrictId,
     pub weather: Weather,
@@ -591,12 +852,23 @@ impl GameSession {
             chatted_ids: Vec::new(),
             checked_addr_ids: Vec::new(),
             board_chat_reply: String::new(),
-            phone_tab: PhoneTab::Status,
+            phone_tab: PhoneTab::Home,
             inbox: initial_inbox(),
             has_shoes: false,
             has_fan: false,
             has_vest: false,
             has_laptop: false,
+            housing_tier: 0,
+            vehicle_tier: 0,
+            outfit_mask: 1,
+            active_outfit: 0,
+            pending_outfit: None,
+            achievements: Vec::new(),
+            claimed_achievements: Vec::new(),
+            total_parked_all: 0,
+            total_angkot_stops_all: 0,
+            shop_page: 0,
+            achievement_toast: None,
             settings,
             active_district: DistrictId::PasarManggaMuda,
             weather: Weather::Clear,
@@ -758,7 +1030,15 @@ impl GameSession {
                 self.chat_selected_listing();
             }
             "phone" => {
+                self.phone_tab = PhoneTab::Home;
+                self.phase = GamePhase::Phone;
+            }
+            "phone_wallet" => {
                 self.phone_tab = PhoneTab::Status;
+                self.phase = GamePhase::Phone;
+            }
+            "phone_karir" => {
+                self.phone_tab = PhoneTab::Karir;
                 self.phase = GamePhase::Phone;
             }
             "phone_inbox" => {
@@ -766,7 +1046,15 @@ impl GameSession {
                 self.phase = GamePhase::Phone;
             }
             "phone_toko" => {
+                self.shop_page = 2;
                 self.phone_tab = PhoneTab::Toko;
+                self.phase = GamePhase::Phone;
+            }
+            "phone_target" => {
+                self.run.uang = 650_000;
+                self.total_parked_all = 4;
+                self.achievements = vec!["first_park".into()];
+                self.phone_tab = PhoneTab::Target;
                 self.phase = GamePhase::Phone;
             }
             "map" => self.phase = GamePhase::Map,
@@ -1474,6 +1762,297 @@ impl GameSession {
             }
         }
         self.toast = format!("Berhasil membeli {name}!");
+        self.check_achievements();
+        self.persist_save();
+        true
+    }
+
+    pub fn housing_info(&self) -> HousingInfo {
+        HOUSING_TIERS[(self.housing_tier as usize).min(HOUSING_TIERS.len() - 1)]
+    }
+
+    pub fn vehicle_info(&self) -> VehicleInfo {
+        VEHICLE_TIERS[(self.vehicle_tier as usize).min(VEHICLE_TIERS.len() - 1)]
+    }
+
+    pub fn has_achievement(&self, id: &str) -> bool {
+        self.achievements.iter().any(|a| a == id)
+    }
+
+    pub fn has_claimed_achievement(&self, id: &str) -> bool {
+        self.claimed_achievements.iter().any(|a| a == id)
+    }
+
+    pub fn unclaimed_achievement_count(&self) -> usize {
+        self.achievements
+            .iter()
+            .filter(|id| !self.has_claimed_achievement(id))
+            .count()
+    }
+
+    pub fn claim_achievement(&mut self, id: &str) -> bool {
+        let Some(def) = ACHIEVEMENT_DEFS.iter().find(|d| d.id == id) else {
+            return false;
+        };
+        if !self.has_achievement(id) || self.has_claimed_achievement(id) {
+            return false;
+        }
+        self.claimed_achievements.push(id.to_string());
+        self.run.uang = self.run.uang.saturating_add(def.reward);
+        self.run.stats.add(StatKey::NamaBaik, 2);
+        self.toast = format!(
+            "Hadiah {} diklaim! +Rp {} (+2 Nama Baik)",
+            def.title,
+            fmt_rp(def.reward)
+        );
+        self.persist_save();
+        true
+    }
+
+    pub fn achievement_progress(&self, id: &str) -> f32 {
+        match id {
+            "first_park" => (self.total_parked_all.max(self.parked_today) as f32).clamp(0.0, 1.0),
+            "park_10" => (self.total_parked_all as f32 / 10.0).clamp(0.0, 1.0),
+            "first_upgrade" => {
+                if self.has_shoes || self.has_fan || self.has_vest || self.has_laptop {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            "new_outfit" => {
+                if self.outfit_mask > 1 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            "cash_1m" => (self.run.uang.max(0) as f32 / 1_000_000.0).clamp(0.0, 1.0),
+            "upgrade_home" => {
+                if self.housing_tier >= 1 {
+                    1.0
+                } else {
+                    (self.run.uang.max(0) as f32 / HOUSING_TIERS[1].cost as f32).clamp(0.0, 0.99)
+                }
+            }
+            "first_vehicle" => {
+                if self.vehicle_tier >= 1 {
+                    1.0
+                } else {
+                    (self.run.uang.max(0) as f32 / VEHICLE_TIERS[1].cost as f32).clamp(0.0, 0.99)
+                }
+            }
+            "debt_free_2m" => {
+                let cash_p = (self.run.uang.max(0) as f32 / 2_000_000.0).clamp(0.0, 1.0);
+                if self.run.utang == 0 {
+                    cash_p
+                } else {
+                    (cash_p * 0.65).min(0.95)
+                }
+            }
+            "tier2_career" => {
+                if self.job_tier() >= 2 {
+                    1.0
+                } else {
+                    (self.job_tier() as f32 / 2.0).clamp(0.0, 0.9)
+                }
+            }
+            _ => 0.0,
+        }
+    }
+
+    pub fn check_achievements(&mut self) -> bool {
+        let mut unlocked_any = false;
+        for def in ACHIEVEMENT_DEFS {
+            if self.has_achievement(def.id) {
+                continue;
+            }
+            let met = match def.id {
+                "first_park" => self.total_parked_all >= 1 || self.parked_today >= 1,
+                "park_10" => self.total_parked_all >= 10,
+                "first_upgrade" => {
+                    self.has_shoes || self.has_fan || self.has_vest || self.has_laptop
+                }
+                "new_outfit" => self.outfit_mask > 1,
+                "cash_1m" => self.run.uang >= 1_000_000,
+                "upgrade_home" => self.housing_tier >= 1,
+                "first_vehicle" => self.vehicle_tier >= 1,
+                "debt_free_2m" => self.run.uang >= 2_000_000 && self.run.utang == 0,
+                "tier2_career" => self.job_tier() >= 2,
+                _ => false,
+            };
+            if met {
+                self.achievements.push(def.id.to_string());
+                self.achievement_toast = Some((def.title.to_string(), def.reward, 5.2));
+                self.toast = format!(
+                    "TARGET TERCAPAI: {}! Klaim +Rp {} di HP [Tab] -> Target.",
+                    def.title,
+                    fmt_rp(def.reward)
+                );
+                unlocked_any = true;
+            }
+        }
+        unlocked_any
+    }
+
+    pub fn tick_achievement_toast(&mut self, dt: f32) {
+        if let Some((_, _, ref mut rem)) = self.achievement_toast {
+            *rem -= dt;
+            if *rem <= 0.0 {
+                self.achievement_toast = None;
+            }
+        }
+    }
+
+    pub fn next_active_goal(&self) -> ActiveGoal {
+        for def in ACHIEVEMENT_DEFS {
+            if !self.has_achievement(def.id) {
+                return ActiveGoal {
+                    title: def.title.to_string(),
+                    detail: def.desc.to_string(),
+                    progress: self.achievement_progress(def.id),
+                    reward_text: format!("+Rp {}", fmt_rp(def.reward)),
+                };
+            }
+        }
+        ActiveGoal {
+            title: "Legenda Kota Gemah".into(),
+            detail: "Kejar jabatan Bos Tambang Bumi Rata!".into(),
+            progress: (self.job_tier() as f32 / 4.0).clamp(0.0, 1.0),
+            reward_text: "Tamat Puncak".into(),
+        }
+    }
+
+    pub fn career_ladder(&self) -> Vec<CareerStep> {
+        const SPECS: &[(&str, &str, u8, i64, i64, i32, u8)] = &[
+            ("tukang_parkir", "Tukang Parkir", 0, 75_000, 0, 0, 0),
+            ("supir_angkot", "Supir Angkot", 1, 135_000, 250_000, 15, 0),
+            ("supir_ambulans", "Supir Ambulans", 2, 215_000, 750_000, 45, 0),
+            (
+                "supir_truk_tambang",
+                "Supir Truk Tambang",
+                2,
+                320_000,
+                1_500_000,
+                40,
+                1,
+            ),
+            (
+                "pemilik_rental",
+                "Pemilik Rental",
+                3,
+                680_000,
+                5_000_000,
+                50,
+                2,
+            ),
+            ("bos_tambang", "Bos Tambang", 4, 2_200_000, 14_000_000, 65, 3),
+        ];
+        let nama = self.run.stats.nama_baik;
+        SPECS
+            .iter()
+            .map(|&(id, name, tier, fallback_wage, modal, min_nama, min_veh)| {
+                let wage = self
+                    .content
+                    .job(id)
+                    .map(|j| j.wage)
+                    .unwrap_or(fallback_wage);
+                let is_current = self.run.job_id == id;
+                let unlocked = is_current
+                    || (self.run.uang >= modal && nama >= min_nama && self.vehicle_tier >= min_veh);
+                CareerStep {
+                    job_id: id,
+                    name,
+                    tier,
+                    wage,
+                    min_modal: modal,
+                    min_nama,
+                    min_vehicle: min_veh,
+                    unlocked,
+                    is_current,
+                }
+            })
+            .collect()
+    }
+
+    pub fn buy_housing(&mut self, tier: u8) -> bool {
+        let Some(info) = HOUSING_TIERS.get(tier as usize).copied() else {
+            return false;
+        };
+        if tier <= self.housing_tier {
+            self.toast = format!("Hunian {} sudah lebih baik / dimiliki.", info.name);
+            return false;
+        }
+        if self.run.uang < info.cost {
+            self.toast = format!(
+                "Modal belum cukup untuk {} (Rp {}).",
+                info.name,
+                fmt_rp(info.cost)
+            );
+            return false;
+        }
+        self.run.uang -= info.cost;
+        self.housing_tier = tier;
+        self.run.stats.add(StatKey::Waras, 8);
+        self.run.stats.add(StatKey::NamaBaik, 4);
+        self.toast = format!("Pindah ke {}! Tidur jadi jauh lebih nyaman.", info.name);
+        self.check_achievements();
+        self.persist_save();
+        true
+    }
+
+    pub fn buy_vehicle(&mut self, tier: u8) -> bool {
+        let Some(info) = VEHICLE_TIERS.get(tier as usize).copied() else {
+            return false;
+        };
+        if tier <= self.vehicle_tier {
+            self.toast = format!("Kendaraan {} sudah kamu miliki.", info.name);
+            return false;
+        }
+        if self.run.uang < info.cost {
+            self.toast = format!(
+                "Modal belum cukup untuk {} (Rp {}).",
+                info.name,
+                fmt_rp(info.cost)
+            );
+            return false;
+        }
+        self.run.uang -= info.cost;
+        self.vehicle_tier = tier;
+        self.run.stats.add(StatKey::NamaBaik, 3);
+        self.toast = format!("Beli {}! Mobilitas +{}%.", info.name, ((info.speed_mult - 1.0) * 100.0).round());
+        self.check_achievements();
+        self.persist_save();
+        true
+    }
+
+    pub fn buy_or_wear_outfit(&mut self, idx: usize) -> bool {
+        let Some(info) = OUTFIT_ITEMS.get(idx).copied() else {
+            return false;
+        };
+        let bit = 1u8 << (idx.min(7));
+        let owned = (self.outfit_mask & bit) != 0;
+        if !owned {
+            if self.run.uang < info.cost {
+                self.toast = format!(
+                    "Uang belum cukup untuk {} (Rp {}).",
+                    info.name,
+                    fmt_rp(info.cost)
+                );
+                return false;
+            }
+            self.run.uang -= info.cost;
+            self.outfit_mask |= bit;
+            if info.nama_bonus > 0 {
+                self.run.stats.add(StatKey::NamaBaik, info.nama_bonus);
+            }
+            self.toast = format!("Membeli & memakai {}!", info.name);
+        } else {
+            self.toast = format!("Memakai {}.", info.name);
+        }
+        self.active_outfit = idx;
+        self.pending_outfit = Some(idx);
+        self.check_achievements();
         self.persist_save();
         true
     }
@@ -1501,6 +2080,7 @@ impl GameSession {
         self.run.stats.add(StatKey::NamaBaik, 4);
         self.amb_siren = false;
         self.toast = "Pasien tiba · +Rp50.000. Pulang ke kos untuk gajian.".into();
+        self.check_achievements();
         self.persist_save();
     }
 
@@ -1522,6 +2102,7 @@ impl GameSession {
         self.run.stats.add(StatKey::Energi, -20);
         self.run.stats.add(StatKey::Waras, -3);
         self.toast = "Shift inspeksi tambang selesai! (+Rp 60.000, +2.5 jam)".into();
+        self.check_achievements();
         self.persist_save();
         true
     }
@@ -1607,6 +2188,13 @@ impl GameSession {
                         self.has_fan = p.has_fan;
                         self.has_vest = p.has_vest;
                         self.has_laptop = p.has_laptop;
+                        self.housing_tier = p.housing_tier.min((HOUSING_TIERS.len() - 1) as u8);
+                        self.vehicle_tier = p.vehicle_tier.min((VEHICLE_TIERS.len() - 1) as u8);
+                        self.outfit_mask = p.outfit_mask | 1;
+                        self.achievements = p.achievements;
+                        self.claimed_achievements = p.claimed_achievements;
+                        self.total_parked_all = p.total_parked_all;
+                        self.total_angkot_stops_all = p.total_angkot_stops_all;
                         self.park_complaints = p.park_complaints;
                         self.park_tips = p.park_tips;
                         self.driving_angkot = p.driving_angkot;
@@ -1894,6 +2482,7 @@ impl GameSession {
         if self.is_parking_job() && action == Interact::ParkVehicle {
             self.parking_started = true;
             self.parked_today += 1;
+            self.total_parked_all = self.total_parked_all.saturating_add(1);
             self.worked_today = true;
         }
         self.run.stats.add(StatKey::NamaBaik, 1);
@@ -1904,6 +2493,7 @@ impl GameSession {
             "keluar aman"
         };
         self.toast = format!("{kind} {label} +Rp {} tunai! “{quote}”", fmt_rp(paid));
+        self.check_achievements();
         self.persist_save();
         quote
     }
@@ -2029,6 +2619,7 @@ impl GameSession {
                     && scenario == ParkScenario::SelfParkStubborn)
             {
                 self.parked_today += 1;
+                self.total_parked_all = self.total_parked_all.saturating_add(1);
                 self.worked_today = true;
             }
         }
@@ -2047,6 +2638,7 @@ impl GameSession {
         } else {
             format!("{kind} {step} ({note}) · “{quote}”")
         };
+        self.check_achievements();
         self.persist_save();
         (paid, quote)
     }
@@ -2145,12 +2737,14 @@ impl GameSession {
         self.shift_cash_earned += amount;
         if self.is_angkot_job() {
             self.angkot_stops_today += 1;
+            self.total_angkot_stops_all = self.total_angkot_stops_all.saturating_add(1);
             if self.angkot_stops_today >= 3 {
                 self.worked_today = true;
             }
         }
         self.run.stats.add(StatKey::Relasi, 1);
         self.toast = msg;
+        self.check_achievements();
         self.persist_save();
     }
 
@@ -2191,6 +2785,16 @@ impl GameSession {
             - report.living_cost;
         if self.has_fan {
             self.run.stats.add(StatKey::Waras, 10);
+        }
+        let h_info = self.housing_info();
+        if h_info.sleep_energy > 0 {
+            self.run.stats.add(StatKey::Energi, h_info.sleep_energy);
+        }
+        if h_info.sleep_waras > 0 {
+            self.run.stats.add(StatKey::Waras, h_info.sleep_waras);
+        }
+        if h_info.sleep_nama > 0 {
+            self.run.stats.add(StatKey::NamaBaik, h_info.sleep_nama);
         }
         let mut msg = if cash_only {
             format!(
@@ -2341,6 +2945,7 @@ impl GameSession {
             self.inbox.truncate(4);
         }
         self.phase = GamePhase::Playing;
+        self.check_achievements();
         self.check_ending();
         self.persist_save();
     }
@@ -2433,6 +3038,13 @@ impl GameSession {
                 tambang_shifts_today: self.tambang_shifts_today,
                 extra_route: self.extra_route,
                 extra_paid: self.extra_paid,
+                housing_tier: self.housing_tier,
+                vehicle_tier: self.vehicle_tier,
+                outfit_mask: self.outfit_mask,
+                achievements: self.achievements.clone(),
+                claimed_achievements: self.claimed_achievements.clone(),
+                total_parked_all: self.total_parked_all,
+                total_angkot_stops_all: self.total_angkot_stops_all,
             }),
         };
         self.save_failed = false;
@@ -3740,5 +4352,71 @@ mod tests {
         game.do_tambang_shift();
         assert_eq!(game.clock_h, 23.75);
         assert_eq!(game.run.uang, before + 60_000);
+    }
+
+    #[test]
+    fn progression_housing_vehicle_outfit_achievements_and_save_reload() {
+        let mut game = session();
+        game.debug_mode = false;
+        game.run.job_id = "tukang_parkir".into();
+        game.run.uang = 3_000_000;
+        game.run.utang = 0;
+
+        // Beli baju baru -> memicu achievement new_outfit (+40rb) & pending_outfit
+        assert!(game.buy_or_wear_outfit(1));
+        assert_eq!(game.pending_outfit, Some(1));
+        assert_eq!(game.active_outfit, 1);
+        assert!(game.has_achievement("new_outfit"));
+        assert!(game.has_achievement("cash_1m"));
+        assert!(game.has_achievement("debt_free_2m"));
+        assert_eq!(game.unclaimed_achievement_count(), 3);
+        let pre_claim = game.run.uang;
+        assert!(game.claim_achievement("new_outfit"));
+        assert_eq!(game.run.uang, pre_claim + 40_000);
+        assert!(!game.claim_achievement("new_outfit"));
+        assert_eq!(game.unclaimed_achievement_count(), 2);
+
+        // Upgrade hunian -> Kos AC (+200rb reward saat diklaim)
+        assert!(game.buy_housing(1));
+        assert_eq!(game.housing_tier, 1);
+        assert!(game.has_achievement("upgrade_home"));
+
+        // Beli kendaraan -> Motor Bebek Bekas (+150rb reward saat diklaim)
+        assert!(game.buy_vehicle(1));
+        assert_eq!(game.vehicle_tier, 1);
+        assert!(game.vehicle_info().speed_mult > 1.2);
+        assert!(game.has_achievement("first_vehicle"));
+
+        // Karier ladder menunjukkan syarat & unlock Supir Angkot
+        let ladder = game.career_ladder();
+        assert!(ladder.len() == 6);
+        assert!(ladder.iter().any(|s| s.job_id == "bos_tambang" && !s.unlocked));
+        assert!(ladder.iter().any(|s| s.job_id == "tukang_parkir" && s.is_current));
+
+        // Pastikan total_parked_all & klaim persist lewat LocalFsStorage
+        game.record_parking_cash_vehicle(Interact::ParkVehicle, false);
+        assert!(game.total_parked_all >= 1);
+        assert!(game.has_achievement("first_park"));
+
+        let uang_before = game.run.uang;
+        let ach_len = game.achievements.len();
+        let claimed_len = game.claimed_achievements.len();
+        game.persist_save();
+        game.housing_tier = 0;
+        game.vehicle_tier = 0;
+        game.outfit_mask = 1;
+        game.achievements.clear();
+        game.claimed_achievements.clear();
+        game.total_parked_all = 0;
+        game.continue_saved_run();
+
+        assert_eq!(game.housing_tier, 1);
+        assert_eq!(game.vehicle_tier, 1);
+        assert_eq!(game.outfit_mask & (1 << 1), 1 << 1);
+        assert_eq!(game.total_parked_all, 1);
+        assert_eq!(game.achievements.len(), ach_len);
+        assert_eq!(game.claimed_achievements.len(), claimed_len);
+        assert!(game.has_claimed_achievement("new_outfit"));
+        assert_eq!(game.run.uang, uang_before);
     }
 }
