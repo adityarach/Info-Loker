@@ -42,9 +42,9 @@ impl AnimClip {
     // Duration and phase of the leading left thigh, measured on both UAL rigs.
     fn cycle(self) -> Option<(f32, f32)> {
         match self {
-            Self::Walk => Some((33. / 24., 0.845)),
-            Self::Jog => Some((23. / 24., 0.775)),
-            Self::Sprint => Some((17. / 24., 0.706)),
+            Self::Walk => Some((32. / 24., 0.84)),
+            Self::Jog => Some((22. / 24., 0.77)),
+            Self::Sprint => Some((16. / 24., 0.69)),
             _ => None,
         }
     }
@@ -115,11 +115,7 @@ impl CharAnimState {
             return;
         }
         // Grounded shoe travel measured over the Walk contact interval.
-        let walk_rate = if self.model_key.starts_with("woman") || self.model_key == "ibu_hijab" {
-            1.14
-        } else {
-            1.045
-        };
+        let walk_rate = 0.97;
         let threshold = match self.desired {
             AnimClip::Idle => 0.23,
             _ => 0.09,
@@ -139,9 +135,9 @@ impl CharAnimState {
         } else if speed < jog {
             (AnimClip::Walk, walk_rate)
         } else if speed < sprint {
-            (AnimClip::Jog, 3.5)
+            (AnimClip::Jog, 4.35)
         } else {
-            (AnimClip::Sprint, 5.9)
+            (AnimClip::Sprint, 6.5)
         };
         self.set_locomotion(clip);
         self.pace = if clip == AnimClip::Idle {
@@ -279,7 +275,7 @@ pub fn update_char_animations(
             if dist < 3.6 && !st.greeted && session.phase == crate::state::GamePhase::Playing {
                 st.play_one_shot(AnimClip::Wave, 1.65);
                 st.greeted = true;
-            } else if st.one_shot_timer <= 0. {
+            } else if st.one_shot_timer <= 0. && st.desired == AnimClip::Wave {
                 st.set_locomotion(AnimClip::Idle);
             }
         }
@@ -329,9 +325,74 @@ pub fn update_char_animations(
     }
 }
 
+/// Seed both parts from their actor, so the eyelids and lashes stay together.
+#[derive(Component)]
+pub struct Blink {
+    rng: il_core::Rng,
+    remaining: f32,
+}
+
+pub fn link_eyes(
+    mut commands: Commands,
+    parents: Query<&ChildOf>,
+    new: Query<(Entity, &Name), Added<bevy::mesh::morph::MorphWeights>>,
+    actors: Query<(), With<CharAnimState>>,
+) {
+    for (id, name) in &new {
+        if matches!(name.as_str(), "HeroBody" | "NPCBody" | "Lashes_Main")
+            && let Some(actor) = parents.iter_ancestors(id).find(|e| actors.contains(*e))
+        {
+            let mut rng = il_core::Rng::new(actor.to_bits());
+            let remaining = 1. + rng.f32() * 4.;
+            commands.entity(id).insert(Blink { rng, remaining });
+        }
+    }
+}
+
+pub fn blink(
+    time: Res<Time>,
+    mut faces: Query<(&mut Blink, &mut bevy::mesh::morph::MorphWeights)>,
+) {
+    for (mut clock, mut morph) in &mut faces {
+        clock.remaining -= time.delta_secs();
+        let weight = if clock.remaining <= 0. {
+            clock.remaining = 2.1 + clock.rng.f32()*4.3;
+            0.
+        } else {
+            (clock.remaining/0.125).min((0.20-clock.remaining)/0.075).clamp(0.,1.)
+        };
+        if let Some(&old) = morph.weights().last()
+            && (old-weight).abs() > 0.001
+        {
+            *morph.weights_mut().last_mut().unwrap() = weight;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::AnimClip::*;
+    #[test]
+    fn blink_keeps_creator_controls_and_lashes_in_sync() {
+        use bevy::{mesh::morph::MorphWeights, prelude::*};
+        let mut app = App::new();
+        app.init_resource::<Time>().add_systems(Update, (super::link_eyes, super::blink).chain());
+        let actor = app.world_mut().spawn(super::CharAnimState::new("hero_creator_male", Idle)).id();
+        let body = app.world_mut().spawn((Name::new("HeroBody"),
+            MorphWeights::new(vec![0.4;11],None).unwrap(),ChildOf(actor))).id();
+        let lashes = app.world_mut().spawn((Name::new("Lashes_Main"),
+            MorphWeights::new(vec![0.],None).unwrap(),ChildOf(actor))).id();
+        app.update();
+        for e in [body,lashes] {
+            app.world_mut().get_mut::<super::Blink>(e).unwrap().remaining = 0.125;
+        }
+        app.update();
+        let face = app.world().get::<MorphWeights>(body).unwrap().weights();
+        assert_eq!(face[..10],[0.4;10]);
+        assert!(face[10] > 0.99);
+        assert_eq!(face[10],app.world().get::<MorphWeights>(lashes).unwrap().weights()[0]);
+    }
+
     #[test]
     fn stride_matches_left_leg_across_speed_changes() {
         for prev in [Walk, Jog, Sprint] {

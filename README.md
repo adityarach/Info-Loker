@@ -2,9 +2,13 @@
 
 > *Game simulasi karier 3rd-person bernuansa Indonesia: dari tukang parkir sampai bos tambang... atau bangkrut, terlilit pinjol, kena tipu "loker abal-abal".*
 
-**Vertical Slice v0.24** · 26 Desember 2026 · Windows
+**Vertical Slice v0.30** · 26 Desember 2026 · Windows
 
 [Karakter](screenshots/12_faces.png) · [Pasar](screenshots/29_bonus_pasar.png) · [Simpang](screenshots/30_bonus_simpang.png) · [Gang](screenshots/31_bonus_gang.png) · [Arteri](screenshots/32_bonus_arteri.png)
+
+[Motor dan helm](screenshots/34_bike_rider.png) · [Sweter dan celana pendek](screenshots/51_sweater.png) · [Kabar Dini](screenshots/47_cerita.png) · [Pagi](screenshots/48_langit.png) · [Senja](screenshots/49_senja.png) · [Malam](screenshots/50_malam.png)
+
+Proyek Windows memakai Bevy untuk permainan dan Blender untuk pembuatan model. Dongakkan kamera untuk melihat langit, awan bergerak, dan perubahan cuaca. Versi sebelumnya tersedia di `archive/v0.29-antigravity` pada commit `e7c7cbd`.
 
 Peta dan minimap mengikuti geometri distrik. Rute angkot dan ambulans memakai lajur kiri dengan dua titik putar balik. [Lihat contoh rute halte seberang](screenshots/28_map_angkot.png).
 
@@ -23,16 +27,25 @@ Atau jalankan langsung binary hasil build: `apps/info_loker/target/debug/info_lo
 ### Shift pertama
 
 1. **Cek tugas di kiri atas.** Roda Takdir menentukan pekerjaan dan titik awal. Kamu sudah punya pekerjaan. Ikuti panah kuning atau buka peta dengan `M`. Gunakan WASD untuk bergerak dan tahan Shift untuk lari.
-2. **Tuntaskan target pekerjaanmu.** Di Kopdus, dekati kendaraan bertanda kuning dan tekan `E` untuk memandu tiga kendaraan masuk. Bantuan keluar memberi tip. Untuk angkot, layani tiga halte. Untuk ambulans, jemput satu pasien dan antar ke Klinik Harapan. Untuk pekerjaan tambang, selesaikan satu inspeksi.
-3. **Pulang untuk gajian.** Saat target selesai, rute berganti ke Kos Putra. Berhenti dan turun dengan `F` jika berkendara. Tekan `E` di depan kos untuk tidur dan membaca rekap hari itu. Tekan `H` untuk membuka panduan.
+2. **Tuntaskan target pekerjaanmu.** Di Kopdus, dekati kendaraan bertanda kuning dan tekan `E` untuk melayani tiga kendaraan. Pengunjung yang parkir sendiri dihitung saat kamu membantu mereka keluar. Untuk angkot, layani tiga halte. Untuk ambulans, jemput satu pasien dan antar ke Klinik Harapan. Untuk pekerjaan tambang, selesaikan satu inspeksi.
+3. **Tutup hari.** Setelah target selesai, ikuti rute ke Kos Putra. Uang parkir masuk saat dibayar pelanggan. Tekan `Y` untuk lanjut menjaga Kopdus sebelum pukul 22.00 dan tekan lagi untuk selesai. Berhenti dan turun dengan `F` jika berkendara. Tekan `E` di depan kos untuk tidur dan membaca rekap hari itu. Tekan `H` untuk membuka panduan.
 
 [Panduan](screenshots/17_panduan.png) · [Rute](screenshots/11_map.png) · [Akhir shift](screenshots/18_pulang.png)
 
 Bila ingin pindah pekerjaan, buka papan loker dengan `E`. Pilih brosur, hubungi perekrut dengan `C`, periksa lokasi dengan `I`, laporkan penipuan dengan `Q`, atau lamar dengan Enter.
 
+### Kabar Dini
+
+Setelah menyelesaikan satu shift dan tidur di kos, kamu mendapat kabar dari Bu Sari. Bila ada kejadian lain yang sudah jatuh tempo, kejadian itu muncul lebih dahulu. Pilih satu dari dua cara membantu Dini.
+
+* **Periksa lowongan.** Buka papan dengan `E`, pilih brosur, lalu tekan `I`. Ulangi pada brosur berbeda. Setiap pemeriksaan baru memakan waktu 20 menit. Setelah shift, rute kuning mengarah ke papan selama bukti masih kurang.
+* **Cari kenalan.** Selesaikan shift, turun dari kendaraan, lalu tekan `T`. Datangi warga yang ditandai dan tekan `E` untuk membantu.
+
+Setelah tugas cerita selesai, tidur di kos untuk membaca kabar berikutnya. Pilihan terakhir menentukan imbalan. Kemajuan cerita tersimpan di slot karier.
+
 ### Setelah shift utama
 
-Kamu boleh langsung pulang. Untuk menambah penghasilan, turun dari kendaraan dan tekan `T` sebelum pukul 23.45. Ikuti panah ke lokasi berwarna biru di peta. Tekan `E` di dekat petugas untuk menyelesaikan bantuan. Waktu maju 15 menit dan saldo bertambah Rp12.000. Tekan `T` lagi untuk mengarahkan rute ke kos kapan saja.
+Kamu boleh langsung pulang. Untuk menambah penghasilan, turun dari kendaraan dan tekan `T` sebelum pukul 23.45. Ikuti panah ke lokasi berwarna biru di peta. Tekan `E` di dekat petugas untuk menyelesaikan bantuan. Waktu maju 15 menit dan saldo bertambah Rp12.000. Tekan `T` lagi untuk kembali ke tujuan utama.
 
 | Distrik | Lokasi | Bantuan |
 |---|---|---|
@@ -45,7 +58,7 @@ Pembayaran berlaku satu kali per hari di seluruh distrik, termasuk ketika berpin
 
 ### Pekerjaan dan kegiatan
 
-- **Tukang Parkir KOPDUS**: datangi **4 motor + 2 mobil** (jumlah motor lebih banyak, jeda antarkunjungan acak) di parkiran **KOPDUS (Koperasi Dusun Merah Burgundi)** → countdown **60 detik** melayang di atas kendaraan → `[E]` (`Wave` + peluit, motor `+Rp 2.000` masuk / `+Rp 1.000` keluar, mobil `+Rp 5.000` masuk / `+Rp 2.000` keluar). Jika dibiarkan melewati 60 detik, pelanggan marah dengan kalimat acak Indonesia (`"woi tukang parkir pea mana ini??"`, dll.) dan parkir/pergi **tanpa membayar**.
+- **Tukang Parkir KOPDUS** bertugas memandu empat motor dan dua mobil yang datang bergantian. Perhatikan waktu tunggu dan label masuk atau keluar. Ada yang membayar di muka, saat keluar, atau memberi tip. Setelah melayani tiga kendaraan, kamu bebas lanjut menjaga parkir, membantu warga atau pulang. Ketika kamu meninggalkan area setelah target tercapai, pengunjung bisa parkir sendiri tanpa memberi denda.
 - **Sopir angkot** naik dengan `F` di dekat angkot biru. Berhenti di kotak kuning menghadap arah panah. Penumpang berjalan ke pintu dan ongkos masuk sesudah ia naik. Setoran untuk tiga halte Rp25.000. Isi BBM di pangkalan dengan `E` seharga Rp15.000.
 - **Sopir ambulans** naik di Klinik Harapan dengan `F`. Tekan `G` untuk sirene. Berhenti di titik jemput, tunggu pasien naik dari belakang, lalu antar kembali ke klinik untuk memperoleh Rp50.000. Panggilan selanjutnya tersedia esok hari.
 - **Tambang**: setelah promosi atau rekomendasi kerja tambang, tekan `[E]` di **Kantor Tambang** untuk inspeksi (+Rp 60.000, 2,5 jam). Mulai paling lambat pukul 20.30.
@@ -102,7 +115,7 @@ cargo test --locked --manifest-path apps/info_loker/Cargo.toml
 cargo run --locked --release -p balance-sim
 ```
 
-Untuk uji render, set `INFO_LOKER_DEBUG` ke `bonus_pasar`, `bonus_simpang`, `bonus_gang`, `bonus_arteri`, `menu`, `playing`, `board_chat`, `parkir`, `parkir_angry`, `parkir_malam`, `kedatangan`, `pelanggan`, `pintu`, `angkot`, `map_angkot`, `angkot_turn`, `ambulans`, `phone_broke`, `phone_sultan`, `pause`, `map`, `help`, `pulang`, `jakarta` atau `faces` dan `INFO_LOKER_CAPTURE` ke lokasi PNG sebelum membuka game. Set `INFO_LOKER_SHOW_FPS=1` bila ingin menampilkan angka FPS di HUD. Game menyimpan satu frame lalu keluar. Mode debug tidak menulis save atau Buku Nasib. Hapus kedua variabel dari sesi terminal untuk bermain normal.
+Untuk uji render, set `INFO_LOKER_DEBUG` ke `langit`, `langit_senja`, `langit_malam`, `cerita`, `bike_rider`, `creator_full`, `creator_shorts`, `creator_sweater`, `bonus_pasar`, `bonus_simpang`, `bonus_gang`, `bonus_arteri`, `menu`, `playing`, `board_chat`, `parkir`, `parkir_angry`, `parkir_malam`, `kedatangan`, `pelanggan`, `pintu`, `angkot`, `map_angkot`, `angkot_turn`, `ambulans`, `phone_broke`, `phone_sultan`, `pause`, `map`, `help`, `pulang`, `jakarta` atau `faces` dan `INFO_LOKER_CAPTURE` ke lokasi PNG sebelum membuka game. Set `INFO_LOKER_SHOW_FPS=1` bila ingin menampilkan angka FPS di HUD. Game menyimpan satu frame lalu keluar. Mode debug tidak menulis save atau Buku Nasib. Hapus kedua variabel dari sesi terminal untuk bermain normal.
 
 ## Daftar Dokumen
 

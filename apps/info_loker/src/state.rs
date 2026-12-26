@@ -661,6 +661,7 @@ impl GameSession {
         self.parked_today = 0;
         self.parking_target = None;
         self.parking_started = false;
+        self.run.flags.remove("kopdus_lembur");
         self.park_complaints = 0;
         self.park_tips = 0;
         self.worked_today = false;
@@ -747,6 +748,10 @@ impl GameSession {
         self.start_new_run();
         self.help_seen = true;
         match mode.as_str() {
+            "cerita" => {
+                self.active_event = self.content.event("sari_pesan").cloned();
+                self.phase = GamePhase::Event;
+            }
             "board" => self.open_board(),
             "board_chat" => {
                 self.open_board();
@@ -905,6 +910,15 @@ impl GameSession {
                 self.phone_tab = PhoneTab::Status;
                 self.phase = GamePhase::Phone;
             }
+            "langit" | "langit_malam" | "langit_senja" => {
+                self.clock_h = match mode.as_str() {
+                    "langit_malam" => 21.,
+                    "langit_senja" => 17.6,
+                    _ => 8.,
+                };
+                self.weather = Weather::Clear;
+                self.phase = GamePhase::Playing;
+            }
             "faces" | "hero_ibot" | "hero_ibot_3q" => {
                 self.board_seen = true;
                 self.player_pos = Vec2::new(-14.9, -7.8);
@@ -916,7 +930,7 @@ impl GameSession {
                 };
                 self.phase = GamePhase::Playing;
             }
-            "creator_male" | "creator_alt" | "creator_full" | "creator_female" => {
+            "creator_male" | "creator_alt" | "creator_full" | "creator_female" | "creator_sweater" | "creator_shorts" => {
                 self.board_seen = true;
                 self.phase = GamePhase::CharCreator;
             }
@@ -941,7 +955,7 @@ impl GameSession {
             "pulang" => {
                 self.parked_today = 3;
                 self.shift_cash_earned = 9000;
-                self.toast = "Target tercapai. Pulang ke kos untuk menerima upah.".into();
+                self.toast = "Uang parkir sudah masuk. Tidur di kos untuk melihat rekap hari ini.".into();
                 self.player_pos = Vec2::new(12., 8.);
                 self.phase = GamePhase::Playing;
             }
@@ -1008,6 +1022,37 @@ impl GameSession {
         }
     }
 
+    pub fn overtime(&self) -> bool {
+        self.is_parking_job() && self.parked_today >= 3 && self.clock_h < 22.
+            && self.run.flag("kopdus_lembur") > 0 && !self.extra_route && !self.extra_paid
+    }
+
+    pub fn toggle_overtime(&mut self) {
+        if self.is_parking_job() && self.parked_today >= 3 && self.clock_h < 22. && !self.extra_paid {
+            let active = !self.overtime();
+            self.extra_route = false;
+            self.run.flags.insert("kopdus_lembur".into(), i32::from(active));
+            self.toast = if active { "Lanjut jaga Kopdus. Tekan [Y] untuk selesai." }
+                else { "Jaga selesai. Ikuti rute pulang atau bantu warga." }.into();
+            self.persist_save();
+        }
+    }
+
+    pub fn story_hint(&self) -> Option<String> {
+        if self.run.flag("sari_tamat") > 0 {
+            None
+        } else if self.run.flag("sari_cek") > 0 {
+            let n = self.run.flag("sari_alamat");
+            Some(if n >= 2 { "Dini · Dua alamat siap untuk rekap hari.".into() }
+                else { format!("Dini · Cek alamat {n}/2 di papan loker [I]") })
+        } else if self.run.flag("sari_titip") > 0 {
+            Some(if self.run.flag("sari_warga") > 0 { "Dini · Kontak didapat. Tidur di kos." }
+                else { "Dini · Bantu warga setelah shift [T]" }.into())
+        } else {
+            None
+        }
+    }
+
     pub fn current_objective(&self) -> ObjectiveInfo {
         let dist = |p: Vec2| format!(" ({:.0} m)", p.distance(self.player_pos));
         let done = self.shift_work_fraction() >= 1.;
@@ -1048,12 +1093,32 @@ impl GameSession {
         if let Some(objective) = self.extra_objective() {
             return objective;
         }
+        if done && !self.overtime() && self.run.flag("sari_cek") > 0
+            && self.run.flag("sari_alamat") < 2 && !self.listings.is_empty() && self.clock_h < 23.65
+        {
+            let board = crate::district::BOARD_POS + Vec2::Y * 1.2;
+            return ObjectiveInfo {
+                title: format!("Bantu Dini · Papan loker{}", dist(board)),
+                hint: "[E] Buka papan · Pilih dua brosur berbeda dan tekan [I] untuk tiap alamat.".into(),
+                target_pos: Some(board),
+            };
+        }
+        if self.is_parking_job() && done && !self.overtime() {
+            return ObjectiveInfo {
+                title: format!("Kopdus selesai · Kos{}", dist(HOME_INTERACT_POS)),
+                hint: format!("Tunai Rp{} · [E] Tidur di kos{}{}",
+                    fmt_rp(self.shift_cash_earned),
+                    if self.can_do_extra() { "\n[T] Bantu warga" } else { "" },
+                    if self.clock_h < 22. && !self.extra_paid { " · [Y] Lanjut jaga" } else { "" }),
+                target_pos: Some(HOME_INTERACT_POS),
+            };
+        }
         if self.is_parking_job() && !self.extra_paid && self.clock_h < 22.0 {
             let (target, car) = self.parking_target.unwrap_or((PARKING_DUTY_POS, false));
             let near = self.player_pos.distance(target) <= 5.;
             let kind = if car { "mobil" } else { "motor" };
-            let extra = if self.can_do_extra() {
-                " · [T] Kerja sampingan"
+            let extra = if self.overtime() {
+                " · [Y] Selesai"
             } else {
                 ""
             };
@@ -1062,7 +1127,7 @@ impl GameSession {
                 "Ikuti rute kuning ke Kopdus. [WASD] jalan, [Shift] lari, [M] peta.".into()
             } else if self.parking_target.is_none() {
                 format!(
-                    "Tunai langsung Rp {} · {} dilayani.\nTunggu kendaraan atau bebas pulang ke kos kapan saja.{extra}",
+                    "Tunai Rp{} · {} dilayani.\nTunggu tanda kendaraan berikutnya.{extra}",
                     fmt_rp(self.shift_cash_earned),
                     self.parked_today
                 )
@@ -1078,8 +1143,8 @@ impl GameSession {
             };
             ObjectiveInfo {
                 title: format!(
-                    "Jaga Kopdus · {} dilayani{}",
-                    self.parked_today,
+                    "Kopdus · {}{}",
+                    if done { format!("Lembur · {}", self.parked_today) } else { format!("{}/3 kendaraan", self.parked_today) },
                     dist(target)
                 ),
                 hint,
@@ -1293,6 +1358,9 @@ impl GameSession {
                 return;
             }
             self.checked_addr_ids.push(l.id);
+            if self.run.flag("sari_cek") > 0 && self.run.flag("sari_alamat") < 2 {
+                self.run.add_flag("sari_alamat", 1);
+            }
             if l.scam.is_some() {
                 self.listings[self.board_selected]
                     .visible_hint
@@ -1730,6 +1798,7 @@ impl GameSession {
                 self.parked_today = 0;
                 self.parking_target = None;
                 self.parking_started = false;
+                self.run.flags.remove("kopdus_lembur");
                 self.angkot_stops_today = 0;
                 self.angkot_target_stop = 1;
                 self.boarding_time = 0.;
@@ -2172,6 +2241,7 @@ impl GameSession {
         self.parked_today = 0;
         self.parking_target = None;
         self.parking_started = false;
+        self.run.flags.remove("kopdus_lembur");
         self.park_complaints = 0;
         self.park_tips = 0;
         self.angkot_stops_today = 0;
@@ -2201,6 +2271,9 @@ impl GameSession {
         self.player_pos = PLAYER_SPAWN_POS;
         self.refresh_listings();
 
+        if work_frac >= 1. {
+            self.run.flags.insert("sari_shift".into(), 1);
+        }
         if !self.run.is_finished() && self.maybe_trigger_interactive_event() {
             self.phase = GamePhase::Event;
         } else {
@@ -2223,6 +2296,21 @@ impl GameSession {
                 return true;
             }
         }
+        if self.run.flag("sari_shift") > 0 && self.run.flag("sari_tamat") == 0 {
+            let chapter = if self.run.flag("sari_alamat") >= 2 {
+                Some("sari_alamat")
+            } else if self.run.flag("sari_warga") > 0 {
+                Some("sari_tetangga")
+            } else if self.run.flag("sari_cek") == 0 && self.run.flag("sari_titip") == 0 {
+                Some("sari_pesan")
+            } else {
+                None
+            };
+            if let Some(ev) = chapter.and_then(|id| self.content.event(id)) {
+                self.active_event = Some(ev.clone());
+                return true;
+            }
+        }
         if self.rng.chance(0.45) {
             let mut sim = Sim::new(&self.content, self.rng.next_u64());
             self.active_event = sim.pick_random_event(&self.run).cloned();
@@ -2239,10 +2327,19 @@ impl GameSession {
             return;
         };
         let label = choice.text.clone();
+        let chapter = ev.id.starts_with("sari_");
         let mut sim = Sim::new(&self.content, self.rng.next_u64());
         sim.resolve_choice(&mut self.run, ev, idx);
         self.active_event = None;
         self.toast = format!("Pilihanmu: {label}");
+        if chapter {
+            self.inbox.insert(0,ChatMsg {
+                sender: "Bu Sari".into(), role: "Kabar Dini".into(),
+                text: self.story_hint().unwrap_or_else(|| format!("Terima kasih sudah bantu Dini! {label}")),
+                time: self.clock_text().replace(':', "."),
+            });
+            self.inbox.truncate(4);
+        }
         self.phase = GamePhase::Playing;
         self.check_ending();
         self.persist_save();
@@ -2436,6 +2533,67 @@ mod tests {
     }
 
     #[test]
+    fn overtime_switches_routes_and_survives_saving() {
+        let mut game = session();
+        game.run.job_id = "tukang_parkir".into();
+        game.toggle_overtime();
+        assert!(!game.overtime());
+        game.parked_today = 3;
+        assert_eq!(game.current_objective().target_pos, Some(HOME_INTERACT_POS));
+        game.toggle_overtime();
+        game.continue_saved_run();
+        assert!(game.overtime());
+        assert_eq!(game.current_objective().target_pos, Some(PARKING_DUTY_POS));
+        game.toggle_extra();
+        assert!(!game.overtime() && game.extra_route);
+        game.toggle_extra();
+        assert_eq!(game.current_objective().target_pos, Some(HOME_INTERACT_POS));
+    }
+
+    #[test]
+    fn dini_branches_use_real_tasks_and_reward_once() {
+        for branch in 0..2 {
+            let mut game = session();
+            game.run.job_id = "tukang_parkir".into();
+            game.parked_today = 3;
+            game.try_sleep();
+            game.continue_saved_run();
+            assert_eq!(game.active_event.as_ref().unwrap().id, "sari_pesan");
+            game.choose_event_option(branch);
+            game.parked_today = 3;
+            if branch == 0 {
+                game.open_board();
+                game.board_selected = 0;
+                game.check_address_selected_listing();
+                game.check_address_selected_listing();
+                assert_eq!(game.run.flag("sari_alamat"), 1);
+                game.continue_saved_run();
+                game.board_selected = 1;
+                game.check_address_selected_listing();
+                assert_eq!(game.run.flag("sari_alamat"), 2);
+            } else {
+                game.toggle_extra();
+                game.player_pos = crate::local::stop(game.active_district).counter();
+                assert!(game.finish_extra());
+                assert!(!game.finish_extra());
+                game.continue_saved_run();
+                assert_eq!(game.run.flag("sari_warga"), 1);
+            }
+            game.try_sleep();
+            let expected = if branch == 0 { "sari_alamat" } else { "sari_tetangga" };
+            assert_eq!(game.active_event.as_ref().unwrap().id, expected);
+            let cash = game.run.uang;
+            game.choose_event_option(0);
+            game.choose_event_option(0);
+            game.continue_saved_run();
+            assert_eq!(game.run.uang, cash + if branch == 0 { 20_000 } else { 0 });
+            assert_eq!(game.run.flag("sari_tamat"), 1);
+            assert!(game.story_hint().is_none());
+            assert!(game.active_event.is_none());
+        }
+    }
+
+    #[test]
     fn practice_trip_preserves_career_and_returns_to_map() {
         let mut game = session();
         game.phase = GamePhase::Playing;
@@ -2562,6 +2720,7 @@ mod tests {
                     velocity: Vec2::X * dir * 1.4,
                     blocked_time: 0.,
                     stroll_timer: 8.,
+                    routine: crate::world_view::Routine::new(22),
                     pause: 0.,
                     speed: 1.4,
                     dir,
@@ -3500,6 +3659,7 @@ mod tests {
                             velocity: Vec2::X * dir * 1.4,
                             blocked_time: 0.,
                             stroll_timer: 30.,
+                            routine: crate::world_view::Routine::new(1),
                             pause: 0.,
                             speed: 1.4,
                             dir,

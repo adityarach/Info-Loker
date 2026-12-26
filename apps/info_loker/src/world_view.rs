@@ -64,8 +64,22 @@ pub struct DistrictCrowd {
     pub min_tier: u8,
 }
 
+#[derive(Asset, TypePath, bevy::render::render_resource::AsBindGroup, Debug, Clone)]
+pub struct Sky {
+    #[uniform(0)]
+    horizon: LinearRgba,
+    #[uniform(1)]
+    climate: Vec4,
+}
+
+impl Material for Sky {
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        "shaders/langit.wesl".into()
+    }
+}
+
 #[derive(Resource)]
-pub struct SkyDomeMat(pub Handle<StandardMaterial>);
+pub struct SkyDomeMat(pub Handle<Sky>);
 
 #[derive(Resource)]
 pub struct AsphaltMat(pub Handle<StandardMaterial>);
@@ -100,6 +114,73 @@ pub struct NpcActivity {
     pub timer: f32,
     pub seed: f32,
     pub talk_cd: f32,
+    focus: Option<Vec2>,
+    rng: il_core::Rng,
+}
+
+/// Separate streams keep street life from changing career rolls and earnings.
+pub struct Routine {
+    rng: il_core::Rng,
+    pace: f32,
+    offset: f32,
+    look: Vec2,
+    gesture: AnimClip,
+}
+
+impl Routine {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            rng: il_core::Rng::new(seed),
+            pace: 1.,
+            offset: 0.,
+            look: Vec2::ZERO,
+            gesture: AnimClip::Idle,
+        }
+    }
+
+    fn choose(&mut self, p: Vec2, dir: f32, friend: Option<Vec2>, rain: bool) -> (f32, f32) {
+        self.pace = 0.80 + self.rng.f32() * 0.32 + if rain { 0.21 } else { 0. };
+        self.offset = self.rng.f32() * 0.38 - 0.19;
+        let next = 5. + self.rng.f32() * 13.;
+        if rain || self.rng.chance(0.34) {
+            return (next, 0.);
+        }
+        if let Some(target) = friend {
+            self.look = target;
+            self.gesture = if self.rng.chance(0.25) { AnimClip::Wave } else { AnimClip::IdleTalk };
+            (next, 2.1 + 1.8 * self.rng.f32())
+        } else {
+            self.look = p + Vec2::new(dir * self.rng.f32(), p.y.signum() * 2.);
+            self.gesture = AnimClip::Idle;
+            (next, 1.1 + 1.65 * self.rng.f32())
+        }
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[test]
+    fn walkers_adapt_to_company_and_rain() {
+        let p = Vec2::new(15., -6.5);
+        let friend = Vec2::new(16., -8.);
+        let mut day = Routine::new(1234);
+        let mut stops = 0;
+        for _ in 0..36 {
+            if day.choose(p, 1., Some(friend), false).1 > 0. {
+                assert!(matches!(day.gesture, AnimClip::IdleTalk | AnimClip::Wave));
+                assert_eq!(day.look, friend);
+                stops += 1;
+            }
+            assert_eq!(day.choose(p, 1., Some(friend), true).1, 0.);
+            assert!(day.pace >= 1.);
+            if day.choose(p, -1., None, false).1 > 0. {
+                assert_eq!(day.gesture, AnimClip::Idle);
+            }
+        }
+        assert!((1..36).contains(&stops));
+    }
 }
 
 #[derive(Component)]
@@ -109,6 +190,7 @@ pub struct SidewalkNpc {
     pub velocity: Vec2,
     pub blocked_time: f32,
     pub stroll_timer: f32,
+    pub routine: Routine,
     pub pause: f32,
     pub speed: f32,
     pub dir: f32,
@@ -220,6 +302,8 @@ pub fn setup_world(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut skies: ResMut<Assets<Sky>>,
+    appearance: Res<crate::creator::HeroAppearance>,
 ) {
     let bank = load_char_anim_bank(&asset_server, &mut graphs, CHAR_MODELS);
     commands.insert_resource(bank);
@@ -241,7 +325,6 @@ pub fn setup_world(
     );
     spawn_sculta_district(&mut commands, &asset_server, &mut meshes, &mut materials);
     spawn_signage_and_life_props(&mut commands, &asset_server, &mut meshes, &mut materials);
-    spawn_lowpoly_clouds(&mut commands, &mut meshes, &mut materials);
     spawn_horizon_backdrop(
         &mut commands,
         &mut meshes,
@@ -687,7 +770,7 @@ pub fn setup_world(
     commands
         .spawn((
             Player,
-            CharAnimState::new("hero_creator_male", AnimClip::Idle),
+            CharAnimState::new(appearance.model_key(), AnimClip::Idle),
             NearbyInteract(None),
             Transform::from_xyz(sp.x, py, sp.y)
                 .with_rotation(Quat::from_rotation_y(session.player_yaw)),
@@ -698,7 +781,7 @@ pub fn setup_world(
                 crate::creator::PlayerModelSlot,
                 WorldAssetRoot(
                     asset_server.load(
-                        GltfAssetLabel::Scene(0).from_asset(crate::creator::MALE_GLB),
+                        GltfAssetLabel::Scene(0).from_asset(appearance.model_path()),
                     ),
                 ),
                 Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
@@ -742,12 +825,9 @@ pub fn setup_world(
     // Volume kabut dikelola via `VolumetricFog` + `VolumetricLight` pada kamera/matahari
     // agar tidak menimbulkan wall-out pada sudut kamera rendah di Intel Arc Vulkan.
 
-    // Sky dome gradien vertikal (zenith -> horizon) agar sky lighting tidak flat
-    let sky_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.62, 0.78, 0.94),
-        unlit: true,
-        cull_mode: None,
-        ..default()
+    let sky_mat = skies.add(Sky {
+        horizon: LinearRgba::WHITE,
+        climate: Vec4::ZERO,
     });
     commands.insert_resource(SkyDomeMat(sky_mat.clone()));
     commands.spawn((
@@ -782,7 +862,7 @@ pub fn setup_world(
             } else {
                 -0.89
             },
-            pitch: 0.20,
+            pitch: 0.128,
             arm: 0.,
             focus_y: None,
             distance: if session.player_pos.y > 9. { 7.1 } else { 5.5 },
@@ -1744,50 +1824,6 @@ fn spawn_signage_and_life_props(
     }
 }
 
-#[derive(Component)]
-pub struct CloudMesh;
-
-#[derive(Resource)]
-pub struct CloudMat(pub Handle<StandardMaterial>);
-
-fn spawn_lowpoly_clouds(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-) {
-    let cloud_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.98, 0.98, 0.99, 0.62),
-        emissive: LinearRgba::new(0.28, 0.30, 0.34, 1.0),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 1.0,
-        unlit: true,
-        ..default()
-    });
-    commands.insert_resource(CloudMat(cloud_mat.clone()));
-    for &(cx, cy, cz, sc) in &[
-        (110.0_f32, 62.0_f32, -88.0_f32, 1.5_f32),
-        (-86.0, 66.0, -76.0, 1.6),
-        (18.0, 72.0, -135.0, 1.8),
-    ] {
-        for (ox, oy, oz, sx, sy, sz) in [
-            (0.0, 0.0, 0.0, 8.5, 1.2, 3.2),
-            (-4.2, -0.4, 0.5, 5.2, 0.9, 2.6),
-            (4.4, -0.3, -0.4, 5.6, 1.0, 2.7),
-            (1.1, 1.4, 0.1, 4.4, 1.1, 2.4),
-        ] {
-            commands.spawn((
-                CloudMesh,
-                bevy::light::NotShadowCaster,
-                Mesh3d(meshes.add(Sphere::new(sc))),
-                MeshMaterial3d(cloud_mat.clone()),
-                Visibility::Visible,
-                Transform::from_xyz(cx + ox * sc, cy + oy * sc, cz + oz * sc)
-                    .with_scale(Vec3::new(sx, sy, sz)),
-            ));
-        }
-    }
-}
-
 fn spawn_tropical_foliage(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -1865,6 +1901,12 @@ fn spawn_tropical_foliage(
 }
 
 fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
+    let mut seeds = il_core::Rng::new(if std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
+        93
+    } else {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_nanos() as u64
+    });
     // 8 NPC berjalan di trotoar Utara & Selatan dengan klip Walk asli!
     let walk_defs: &[(&str, &str, f32, f32, f32)] = &[
         ("man_casual2", "models/kota/npc_man_casual2.glb", -6.3, 1.45, 1.0),
@@ -1896,7 +1938,8 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
                     z_walk: z,
                     velocity: Vec2::X * dir * spd,
                     blocked_time: 0.,
-                    stroll_timer: 5.3 + i as f32 * 2.41,
+                    stroll_timer: 2. + seeds.f32() * 10.,
+                    routine: Routine::new(seeds.next_u64()),
                     pause: 0.,
                     speed: spd,
                     dir,
@@ -2008,6 +2051,8 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
                 Body::Person,
                 NpcActivity {
                     base_yaw: yaw,
+                    focus: None,
+                    rng: il_core::Rng::new(seeds.next_u64()),
                     seated: clip == AnimClip::Sit,
                     timer: 2.2 + ((idx as f32 * 2.37) % 6.5),
                     seed: idx as f32 * 1.71 + x * 0.13 + z * 0.19,
@@ -2210,7 +2255,7 @@ pub fn move_player_angkot_and_camera(
         }
         let sens = session.settings.mouse_sens;
         cam.yaw -= delta.x * 0.0032 * sens;
-        cam.pitch = (cam.pitch + delta.y * 0.0028 * sens).clamp(-0.04, 1.05);
+        cam.pitch = (cam.pitch + delta.y * 0.0028 * sens).clamp(-0.48, 1.05);
         for ev in mouse_wheel.read() {
             let step = match ev.unit {
                 MouseScrollUnit::Line => ev.y * 0.85,
@@ -2353,10 +2398,17 @@ pub fn move_player_angkot_and_camera(
             let sprint = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
             let speed =
                 if sprint { 5.65 } else { 1.62 } * if session.has_shoes { 1.15 } else { 1. };
-            let target = dir.xz().normalize_or_zero() * speed;
+            let intent = dir.xz().normalize_or_zero();
+            let heading = crate::motion::direction(session.player_yaw);
+            let facing = heading.dot(intent).max(0.);
+            // Plant the leading foot before accelerating out of a tight turn.
+            let target = intent * speed * (0.22 + 0.78 * facing);
+            if intent != Vec2::ZERO {
+                session.player_yaw = follow(session.player_yaw, angle(intent), 10.5, dt);
+            }
             *velocity = velocity.lerp(
                 target,
-                1. - (-dt * if target == Vec2::ZERO { 18. } else { 12. }).exp(),
+                1. - (-dt * if target == Vec2::ZERO { 14. } else { 8.8 }).exp(),
             );
             if velocity.length() < 0.035 {
                 *velocity = Vec2::ZERO;
@@ -2366,8 +2418,8 @@ pub fn move_player_angkot_and_camera(
             let p = contacts.walk(player_id, old, *velocity * dt, &colliders.boxes);
             let actual = (p - old) / dt.max(0.0001);
             anim.stride_filtered(actual.length(), dt);
-            if actual.length_squared() > 0.02 {
-                session.player_yaw = follow(session.player_yaw, angle(actual), 14., dt);
+            if actual.length_squared() > 0.02 && intent.dot(actual.normalize_or_zero()) > 0.25 {
+                session.player_yaw = follow(session.player_yaw, angle(actual), 3., dt);
             }
             player_tf.rotation = Quat::from_rotation_y(session.player_yaw);
             let y = if crate::local::stop(session.active_district).paved(p)
@@ -2416,6 +2468,9 @@ pub fn move_player_angkot_and_camera(
             Vec3::new(p.x - 3.65, 2.37, p.y + place.front * 8.)
         };
         cam_tf.look_at(Vec3::new(p.x, 1.69, p.y + place.front), Vec3::Y);
+    } else if dbg_cam.starts_with("langit") {
+        cam_tf.translation = Vec3::new(-4.0, 1.75, -1.5);
+        cam_tf.look_at(Vec3::new(24., 9.8, 4.), Vec3::Y);
     } else if dbg_cam == "faces" {
         cam_tf.translation = Vec3::new(-12.8, 1.72, -5.8);
         cam_tf.look_at(Vec3::new(-14.6, 1.44, -8.8), Vec3::Y);
@@ -2502,7 +2557,9 @@ pub fn move_player_angkot_and_camera(
         cam.focus_y = Some(focus_pos.y);
         let target_cam = focus_pos + offset.normalize_or_zero() * cam.arm;
         cam_tf.translation = Vec3::new(target_cam.x, target_cam.y.max(0.75), target_cam.z);
-        cam_tf.look_at(focus_pos, Vec3::Y);
+        // Keep the camera above the paving without losing upward pitch.
+        let rise = (cam_tf.translation.y - target_cam.y).max(0.);
+        cam_tf.look_at(focus_pos + Vec3::Y * rise, Vec3::Y);
     }
 }
 
@@ -2904,6 +2961,14 @@ pub fn update_world_life(
             tr.velocity = 0.;
         }
     }
+    let rain = matches!(session.weather, crate::state::Weather::Rain | crate::state::Weather::Storm);
+    let neighbors: Vec<_> = act_q.iter().map(|(_,tf,_)| tf.translation.xz())
+        .chain((!session.driving_angkot && !session.driving_ambulans).then_some(pp))
+        .collect();
+    let listener = |p: Vec2| neighbors.iter().copied().filter(|q| {
+        let d = p.distance_squared(*q);
+        d > 0.55 && d < 7.0 && (q.y - p.y).abs() < 2.5
+    }).min_by(|a,b| a.distance_squared(p).total_cmp(&b.distance_squared(p)));
     for (id, mut anim, mut tf, mut n, hidden) in &mut npcs_q {
         if hidden.is_some_and(|h| h.0) {
             anim.stride(0.);
@@ -2919,13 +2984,15 @@ pub fn update_world_life(
         // or in the apron shared with reversing vehicles.
         n.stroll_timer -= dt;
         if n.stroll_timer <= 0. && p.x.abs() > 11. && !(p.y > 0. && (8.0..36.0).contains(&p.x)) {
-            n.pause = 1.25 + 0.64 * (p.x * 0.91).sin();
-            n.stroll_timer = 13.3 + 3.2 * p.x.cos();
+            let dir = n.dir;
+            let (next, pause) = n.routine.choose(p, dir, listener(p), rain);
+            n.pause = pause;
+            n.stroll_timer = next + pause;
         }
         n.pause = (n.pause - dt).max(0.);
-        let pace = n.speed * (1. + 0.046 * (t * 1.37 + n.min_x + n.speed * 19.).sin());
+        let pace = n.speed * n.routine.pace;
         let step = pace * dt;
-        let lane = n.z_walk.signum() * 6.55 - n.dir * 0.49;
+        let lane = n.z_walk.signum() * 6.55 - n.dir * 0.49 + n.routine.offset;
         let goal = Vec2::new(p.x + n.dir * 3.7, lane);
         let heading = if n.pause > 0. {
             Vec2::ZERO
@@ -2944,18 +3011,11 @@ pub fn update_world_life(
         let q = contacts.walk(id, p, n.velocity * dt, boxes);
         let dist = q.distance(p);
         if n.pause > 0. {
-            let look = Vec2::new(n.dir * 0.38, p.y.signum());
+            let look = n.routine.look - p;
             tf.rotation = tf
                 .rotation
                 .slerp(Quat::from_rotation_y(angle(look)), 1. - (-3.6 * dt).exp());
             n.blocked_time = 0.;
-            if n.pause > 0.4 {
-                anim.set_locomotion(if (p.x as i32).rem_euclid(2) == 0 {
-                    AnimClip::Interact
-                } else {
-                    AnimClip::IdleTalk
-                });
-            }
         } else {
             // Sideways shuffling at a bottleneck is not forward progress. Let
             // the two directions yield at different times to break a deadlock.
@@ -2979,7 +3039,12 @@ pub fn update_world_life(
         if dist / dt.max(0.0001) > 0.45 {
             nearest_walker_d = nearest_walker_d.min(pp.distance(q));
         }
-        anim.stride_filtered(dist / dt.max(0.0001), dt);
+        if n.pause > 0. && n.velocity.length() < 0.15 {
+            anim.set_locomotion(n.routine.gesture);
+            anim.pace = n.routine.pace;
+        } else {
+            anim.stride_filtered(dist / dt.max(0.0001), dt);
+        }
         let y = step_height(tf.translation.y, q, dt);
         tf.translation = Vec3::new(q.x, y, q.y);
         contacts.place(id, Body::Person, q, 0.);
@@ -3001,21 +3066,18 @@ pub fn update_world_life(
             continue;
         }
         if anim.one_shot_timer <= 0.0 && act.timer <= 0.0 {
-            let pick = ((t * 1.7 + act.seed * 3.1).sin().abs() * 3.0) as u32;
-            match pick {
-                0 => {
-                    anim.set_locomotion(AnimClip::Idle);
-                    act.timer = 4.2 + (act.seed.sin().abs() * 3.8);
-                }
-                1 => {
-                    anim.set_locomotion(AnimClip::IdleTalk);
-                    act.timer = 5.0 + (act.seed.cos().abs() * 4.5);
-                }
-                _ => {
-                    anim.play_one_shot(AnimClip::Interact, 2.2);
-                    act.timer = 3.8 + (act.seed.sin().abs() * 2.5);
-                }
+            act.focus = listener(p).filter(|_| act.rng.chance(0.59));
+            if act.focus.is_some() {
+                anim.set_locomotion(AnimClip::IdleTalk);
+                act.timer = 2.3 + 2.1 * act.rng.f32();
+            } else if act.rng.chance(0.18) {
+                anim.play_one_shot(AnimClip::Interact, 1.93);
+                act.timer = 1.96;
+            } else {
+                anim.set_locomotion(AnimClip::Idle);
+                act.timer = 2.5 + act.rng.f32() * 5.6;
             }
+            anim.pace = 0.85 + 0.24 * act.rng.f32();
         }
         if anim.desired == AnimClip::IdleTalk {
             nearest_crowd_d = nearest_crowd_d.min(d);
@@ -3032,8 +3094,8 @@ pub fn update_world_life(
             }
         }
         // Menoleh halus ke arah pemain saat dekat atau mengedarkan pandangan ke jalanan
-        let want_yaw = if d < 5.0 && session.phase == GamePhase::Playing {
-            angle(pp - p)
+        let want_yaw = if let Some(q) = act.focus {
+            angle(q - p)
         } else {
             act.base_yaw + (t * 0.42 + act.seed).sin() * 0.30
         };
@@ -3155,7 +3217,8 @@ pub fn update_daylight(
     session: Res<GameSession>,
     mut clear: ResMut<ClearColor>,
     mut ambient: ResMut<GlobalAmbientLight>,
-    cloud_mat: Option<Res<CloudMat>>,
+    time: Res<Time>,
+    mut skies: ResMut<Assets<Sky>>,
     asphalt_mat: Option<Res<AsphaltMat>>,
     sky_mat: Option<Res<SkyDomeMat>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -3163,8 +3226,7 @@ pub fn update_daylight(
     mut fill: Query<&mut DirectionalLight, (With<SkyFill>, Without<SunLight>)>,
     mut cam_q: Query<(&mut DistanceFog, &mut ColorGrading), With<Camera3d>>,
     mut lamps_q: Query<&mut PointLight, With<NightLampLight>>,
-    mut clouds_q: Query<&mut Visibility, With<CloudMesh>>,
-    mut stop_markers_q: Query<(&AngkotStopMarker, &mut Visibility), Without<CloudMesh>>,
+    mut stop_markers_q: Query<(&AngkotStopMarker, &mut Visibility)>,
 ) {
     let h = session.clock_h.rem_euclid(24.0);
     let dprof = session.active_district.profile();
@@ -3245,34 +3307,18 @@ pub fn update_daylight(
         light.illuminance = (sun_lux * 0.115) * weather_dim;
     }
     if let Some(sm) = sky_mat
-        && let Some(mut mat) = materials.get_mut(&sm.0)
+        && let Some(mut mat) = skies.get_mut(&sm.0)
     {
-        mat.base_color = sky;
+        mat.horizon = sky.to_linear();
+        let daylight = ((19.8-h)/2.3).clamp(0.,1.) * ((h-5.2)/1.4).clamp(0.,1.);
+        mat.climate = Vec4::new(time.elapsed_secs(), (1.-weather_dim)*1.8, daylight,
+            (h-5.8)*std::f32::consts::PI/12.5);
     }
     if let Some(am) = asphalt_mat
         && let Some(mut mat) = materials.get_mut(&am.0)
     {
         mat.reflectance = 0.36 + 0.54 * wet;
         mat.perceptual_roughness = 1.0 - 0.22 * wet;
-    }
-    let show_clouds = (6.5..16.2).contains(&h) && weather != crate::state::Weather::Storm;
-    for mut vis in &mut clouds_q {
-        *vis = if show_clouds {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-    }
-    if let Some(cm) = cloud_mat
-        && let Some(mut mat) = materials.get_mut(&cm.0)
-    {
-        let s = sky.to_srgba();
-        mat.base_color = Color::srgba(
-            (s.red * 0.35 + 0.65).clamp(0.0, 1.0),
-            (s.green * 0.35 + 0.65).clamp(0.0, 1.0),
-            (s.blue * 0.35 + 0.65).clamp(0.0, 1.0),
-            0.58,
-        );
     }
     if let Ok((mut sun, mut tf)) = sun_q.single_mut() {
         // The sky dome no longer masks the sun. Keep detail in white roofs and skin.

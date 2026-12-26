@@ -250,7 +250,9 @@ impl Trip {
 
 fn wait(m: &mut ParkableMotor, game: &mut GameSession, dt: f32) {
     // Jika pemain sedang bukan tukang parkir, kendaraan KOPDUS parkir sendiri tanpa marah/denda!
-    if !game.is_parking_job() {
+    if !game.is_parking_job() || (game.parked_today >= 3 && !game.overtime()
+        && (game.extra_route || game.extra_paid || game.player_pos.distance(crate::district::PARKING_DUTY_POS) > 13.))
+    {
         m.timer += dt;
         if m.timer < 1.8 {
             return;
@@ -744,19 +746,60 @@ pub fn animate_doors(
         }
     }
 }
-pub fn helmets(
-    motors: Query<&ParkableMotor>,
-    mut helmets: Query<(&ChildOf, &mut Transform), HelmetFilter>,
+#[derive(Component)]
+pub struct HelmetAnchor(Entity);
+
+/// Resolve the socket once when the skinned scene becomes available.
+pub fn link_helmets(
+    mut commands: Commands,
+    parents: Query<&ChildOf>,
+    customers: Query<(), With<Customer>>,
+    added: Query<(Entity, &Name), Added<Name>>,
 ) {
-    for (parent, mut tf) in &mut helmets {
-        if let Ok(m) = motors.get(parent.parent()) {
-            let t = ease(m.trip.progress / 0.45);
-            // Realistic helmet proportion (~0.28 m tall) resting cleanly on the motorbike saddle when parked.
-            tf.scale = Vec3::splat(0.78);
-            tf.translation = Vec3::new(0., 1.495, 0.052).lerp(Vec3::new(0.0, 0.785, 0.28), t)
-                + Vec3::Y * (PI * t).sin() * 0.20;
-            tf.rotation = Quat::from_rotation_z(t * 0.12);
+    for (id, name) in &added {
+        if name.as_str() == "HelmetSocket"
+            && let Some(owner) = parents.iter_ancestors(id).find(|e| customers.contains(*e))
+        {
+            commands.entity(owner).insert(HelmetAnchor(id));
         }
+    }
+}
+
+fn helmet_pose(anchor: Transform, progress: f32) -> Transform {
+    // Socket faces +Z, the visor faces -Z. The GLB origin is on the rim.
+    let t = ease((progress - 0.055) / 0.42);
+    let rotation = anchor.rotation * Quat::from_rotation_y(PI);
+    let head = anchor.translation - rotation * Vec3::Y * 0.142;
+    let saddle = Vec3::new(0., 0.785, 0.28);
+    let lift = (PI * t).sin();
+    Transform {
+        translation: head.lerp(saddle, t) + Vec3::new(0.26, 0.36, -0.09) * lift,
+        rotation: rotation.slerp(Quat::from_rotation_z(0.12), t),
+        scale: Vec3::splat(0.79),
+    }
+}
+
+pub fn helmets(
+    mut commands: Commands,
+    transforms: bevy::transform::helper::TransformHelper,
+    motors: Query<&ParkableMotor>,
+    sockets: Query<&HelmetAnchor>,
+    helmets: Query<(Entity, &ChildOf), HelmetFilter>,
+) {
+    for (id, parent) in &helmets {
+        let bike = parent.parent();
+        let Ok(m) = motors.get(bike) else { continue };
+        let anchor = if m.trip.progress >= 0.475 {
+            Transform::IDENTITY
+        } else {
+            let Some(head) = sockets.get(m.trip.customer).ok().and_then(|s| transforms.compute_global_transform(s.0).ok()) else {
+                commands.entity(id).insert(Visibility::Hidden);
+                continue;
+            };
+            let Ok(vehicle) = transforms.compute_global_transform(bike) else { continue };
+            head.reparented_to(&vehicle)
+        };
+        commands.entity(id).insert((helmet_pose(anchor, m.trip.progress), Visibility::Inherited));
     }
 }
 
@@ -768,6 +811,17 @@ mod district_tests {
         motion::{Body, Contacts},
         state::ALL_DISTRICTS,
     };
+    #[test]
+    fn helmet_tracks_head_and_releases_onto_saddle() {
+        for y in [1.36,1.5,1.57] {
+            let head = Transform::from_xyz(0., y, -0.08).with_rotation(Quat::from_rotation_x(0.2));
+            let helmet = helmet_pose(head,0.);
+            let center = helmet.translation + helmet.rotation * Vec3::Y * 0.142;
+            assert!(center.distance(head.translation)<0.001);
+            let parked = helmet_pose(head,1.);
+            assert!(parked.translation.distance(Vec3::new(0.,0.785,0.28))<0.001);
+        }
+    }
     #[test]
     fn entrances_and_exits_clear_district_props() {
         let id = Entity::from_bits(12);

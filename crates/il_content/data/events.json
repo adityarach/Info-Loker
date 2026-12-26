@@ -1,5 +1,135 @@
 [
   {
+    "id": "sari_pesan",
+    "random": false,
+    "tags": [
+      "warung"
+    ],
+    "text": "Bu Sari menyelipkan dua brosur ke bawah piringmu. “Dini, anak saya, mau merantau. Katanya tinggal bayar uang seragam, besok langsung kerja. Kamu dulu cari kerja di sini juga, kan?”",
+    "choices": [
+      {
+        "id": "periksa",
+        "text": "“Biar saya cek dulu, Bu.” Periksa alamat dua brosur di papan loker.",
+        "effects": [
+          {
+            "type": "flag",
+            "name": "sari_cek",
+            "delta": 1
+          }
+        ]
+      },
+      {
+        "id": "titip",
+        "text": "“Ada kerja harian dekat sini.” Ambil satu tugas warga setelah shift.",
+        "effects": [
+          {
+            "type": "flag",
+            "name": "sari_titip",
+            "delta": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "sari_alamat",
+    "random": false,
+    "tags": [
+      "warung"
+    ],
+    "text": "Dini menelepon dari terminal. “Untung ada catatan alamatmu. Orang yang minta uang seragam itu malah memblokir nomorku waktu kutanya kantornya.” Bu Sari menitipkan ongkos untukmu.",
+    "choices": [
+      {
+        "id": "terima",
+        "text": "Terima ongkos jalan Rp20.000 dan simpan catatan alamat.",
+        "effects": [
+          {
+            "type": "uang",
+            "delta": 20000
+          },
+          {
+            "type": "skill",
+            "skill": "jeli",
+            "delta": 2
+          },
+          {
+            "type": "flag",
+            "name": "sari_tamat",
+            "delta": 1
+          }
+        ]
+      },
+      {
+        "id": "bagikan",
+        "text": "Tempel panduan cek lowongan di warung. Nama baik +5, relasi +3.",
+        "effects": [
+          {
+            "type": "stat",
+            "stat": "nama_baik",
+            "delta": 5
+          },
+          {
+            "type": "stat",
+            "stat": "relasi",
+            "delta": 3
+          },
+          {
+            "type": "flag",
+            "name": "sari_tamat",
+            "delta": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "sari_tetangga",
+    "random": false,
+    "tags": [
+      "warung"
+    ],
+    "text": "Dini sudah di warung, masih memakai tas ransel. “Orang yang kamu bantu kemarin ngajak aku kerja besok. Jadi aku nggak perlu bayar uang seragam itu.” Ia menyodorkan dua gelas teh.",
+    "choices": [
+      {
+        "id": "kenalan",
+        "text": "Kenalkan Dini ke warga lain. Relasi +5, kemampuan bicara +2.",
+        "effects": [
+          {
+            "type": "stat",
+            "stat": "relasi",
+            "delta": 5
+          },
+          {
+            "type": "skill",
+            "skill": "ngomong",
+            "delta": 2
+          },
+          {
+            "type": "flag",
+            "name": "sari_tamat",
+            "delta": 1
+          }
+        ]
+      },
+      {
+        "id": "istirahat",
+        "text": "Duduk dan cerita tentang hari pertama di kota. Waras +10.",
+        "effects": [
+          {
+            "type": "stat",
+            "stat": "waras",
+            "delta": 10
+          },
+          {
+            "type": "flag",
+            "name": "sari_tamat",
+            "delta": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
     "id": "evt_razia_parkir",
     "text": "Satuan Tertib Kota mendadak menyisir area parkir liar. Warga berlarian mengamankan motor.",
     "weight": 5,

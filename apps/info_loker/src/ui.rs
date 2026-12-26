@@ -930,6 +930,8 @@ pub fn handle_game_input(
                     format!("Progres disimpan di slot {}.", session.save_slot + 1)
                 };
                 session.persist_save();
+            } else if keys.just_pressed(KeyCode::KeyY) {
+                session.toggle_overtime();
             } else if keys.just_pressed(KeyCode::KeyT) {
                 session.toggle_extra();
                 sfx.0.push(SfxKind::Click);
@@ -1773,7 +1775,12 @@ pub fn update_hud(
         t.set_if_neq(Text(obj.title));
     }
     if let Ok(mut t) = obj_hint_q.single_mut() {
-        t.set_if_neq(Text(obj.hint));
+        let mut hint = obj.hint;
+        if let Some(chapter) = session.story_hint() {
+            hint.push('\n');
+            hint.push_str(&chapter);
+        }
+        t.set_if_neq(Text(hint));
     }
     if let Ok(mut t) = clock_q.single_mut() {
         t.set_if_neq(Text(format!(
@@ -3303,7 +3310,7 @@ fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts, session: &G
                     (
                         C_ORANGE,
                         "2. Tuntaskan satu shift",
-                        "Pandu 3 kendaraan masuk [E], layani 3 halte, antar 1 pasien, atau inspeksi kantor tambang [E]. Saat menyetir, berhenti di kotak kuning dan tunggu penumpang.",
+                        "Layani 3 kendaraan [E], layani 3 halte, antar 1 pasien, atau inspeksi kantor tambang [E]. Saat menyetir, berhenti di kotak kuning dan tunggu penumpang.",
                     ),
                     (
                         C_BLUE,
@@ -3312,8 +3319,8 @@ fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts, session: &G
                     ),
                     (
                         C_HOME,
-                        "4. Pulang & Gajian",
-                        "Pulang ke Kos Putra [E] untuk gajian. Sebelum pulang, tekan [T] jika ingin kerja tambahan selama 15 menit untuk Rp12.000.",
+                        "4. Pulang dan ikuti cerita Dini",
+                        "Di Kopdus, pilih [Y] untuk lanjut jaga. [T] bantu warga (+Rp12.000) atau tidur di kos [E]. Setelah shift pertama, pilih cara membantu Dini.",
                     ),
                 ] {
                     left.spawn((
@@ -4579,7 +4586,12 @@ fn build_event_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
             ));
         }
         c.spawn((
-            Text::new("KEJADIAN KOTA"),
+            Text::new(match ev.id.as_str() {
+                "sari_pesan" => "KABAR DINI    /    01    ·    DUA BROSUR",
+                "sari_alamat" => "KABAR DINI    /    02    ·    ALAMAT ASLI",
+                "sari_tetangga" => "KABAR DINI    /    02    ·    SEGELAS TEH",
+                _ => "KEJADIAN KOTA",
+            }),
             tf(&fonts.bold, 12.0),
             TextColor(C_ORANGE),
         ));
@@ -4685,7 +4697,7 @@ fn build_credits_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             TextColor(C_GOLD),
         ));
         c.spawn((
-            Text::new("INFO LOKER v0.24\nEngine: Rust + Bevy 0.20.1 (Vulkan)\n\nAset Karakter, Animasi & Rambu:\nQuaternius (modular_men, modular_women, UAL1, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nBangunan, kendaraan, pengendara, vegetasi dan properti:\nSculta (wrong-nebula/sculta) + Blender 5 (bpy)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nTapak bangunan dan ruas jalan di sekitar distrik:\n© OpenStreetMap contributors (ODbL 1.0)\nhttps://www.openstreetmap.org/copyright\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh 100% fiktif."),
+            Text::new("INFO LOKER v0.30\nEngine: Rust + Bevy 0.20.1 (Vulkan)\n\nKarakter MPFB2 / MakeHuman CC0, animasi dan rambu\nQuaternius (modular_men, modular_women, UAL1, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nBangunan, kendaraan, pengendara, vegetasi dan properti:\nSculta (wrong-nebula/sculta) + Blender 5 (bpy)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nTapak bangunan dan ruas jalan di sekitar distrik:\n© OpenStreetMap contributors (ODbL 1.0)\nhttps://www.openstreetmap.org/copyright\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh 100% fiktif."),
             tf(&fonts.body, 12.0),
             TextColor(C_TEXT),
         ));

@@ -2,6 +2,19 @@
 
 Game membaca GLB dari `apps/info_loker/assets/models/kota/` serta papan loker dan tiang dari kit Sculta di `models/kit/`. Jalankan perintah berikut dari direktori utama proyek. Blender dipakai melalui modul Python `bpy` 5.0.1.
 
+## Karakter MPFB2 v0.30
+
+Game memuat delapan model `npc_*.glb` dan dua model `hero_creator_*.glb`. Model dasar diekspor lewat `build_mpfb_hero.py` dan `build_mpfb_npcs.py` dari Blender dengan MPFB2. Untuk mengulangi tahap akhir, salin ekspor awal dari commit `e7c7cbd` ke `target/mpfb-v029` atau gunakan ekspor Blender baru dengan rig dan nama bagian yang sama. Jalankan dari akar proyek dengan NumPy dan SciPy terpasang.
+
+```powershell
+python tools/art/fit_cast.py --source target/mpfb-v029
+python tools/art/fit_cast.py --verify
+```
+
+Skrip menulis GLB ke folder kota. Setelah mengekspor langsung ke folder kota, jalankan `python tools/art/fit_cast.py` tanpa argumen. Model bertanda `fitted` hanya diperiksa. Jangan memakai model lama yang belum diproses sebagai pengganti langsung karena pengendara memerlukan simpul `HelmetSocket`. Simpul mengikuti tulang kepala hingga helm berpindah ke jok. Kontrol wajah 1–10 dipakai editor dan kanal terakhir mengatur kedipan.
+
+Periksa `faces`, `bike_rider`, `creator_full`, `creator_sweater` dan `creator_shorts` setelah mengubah bentuk dasar. Uji geometri memeriksa bobot, indeks, ketinggian sol dan posisi pergelangan. Uji ini belum mencakup seluruh kemungkinan perpotongan kain saat bergerak.
+
 ## Kendaraan, bangunan dan tanaman
 
 ```powershell

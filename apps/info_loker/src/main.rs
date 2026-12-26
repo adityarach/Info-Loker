@@ -133,6 +133,7 @@ fn main() {
                 file_path: resolve_assets_dir(),
                 ..default()
             }),
+        MaterialPlugin::<world_view::Sky>::default(),
         FrameTimeDiagnosticsPlugin::default(),
     ))
     .insert_resource(ClearColor(Color::srgb(0.68, 0.82, 0.94)))
@@ -163,7 +164,7 @@ fn main() {
             navigation::setup,
             jakarta::setup,
             sleep::setup_kos_bedroom,
-            creator::setup_creator_studio,
+            creator::setup_creator_studio.before(world_view::setup_world),
             ui::setup_ui,
             sfx::setup_sfx,
         ),
@@ -179,7 +180,7 @@ fn main() {
             world_view::update_world_life,
             parking::update,
             parking::animate_doors,
-            parking::helmets,
+            parking::link_helmets,
             (jakarta::update, effects::update).chain(),
             (sleep::animate_room_props, sleep::update_sleep_cutscene).chain(),
             (
@@ -189,7 +190,7 @@ fn main() {
                 creator::rebuild_creator_ui,
             )
                 .chain(),
-            anims::update_char_animations,
+            (anims::update_char_animations, anims::link_eyes, anims::blink).chain(),
             (
                 weather_fx::update_weather_fx,
                 ambulance::update_ambulance_and_pax,
@@ -214,5 +215,8 @@ fn main() {
         )
             .chain(),
     )
+    .add_systems(PostUpdate, parking::helmets
+        .after(bevy::app::AnimationSystems)
+        .before(bevy::transform::TransformSystems::Propagate))
     .run();
 }

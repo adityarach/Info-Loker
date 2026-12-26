@@ -113,13 +113,14 @@ impl GameSession {
             self.toast = if self.extra_paid {
                 "Bantuan hari ini sudah dibayar."
             } else if self.clock_h >= 23.75 {
-                "Sudah tutup. Pulang ke kos untuk gajian."
+                "Sudah tutup. Pulang ke kos untuk istirahat."
             } else {
                 "Selesaikan shift utama dan turun dari kendaraan dulu."
             }
             .into();
             return;
         }
+        self.run.flags.remove("kopdus_lembur");
         self.extra_route = !self.extra_route;
         self.toast = if self.extra_route {
             format!("{} · 15 menit · +Rp12.000", stop(self.active_district).task)
@@ -157,11 +158,14 @@ impl GameSession {
         }
         self.extra_route = false;
         self.extra_paid = true;
+        if self.run.flag("sari_titip") > 0 {
+            self.run.flags.insert("sari_warga".into(), 1);
+        }
         self.run.uang += 12_000;
         self.shift_cash_earned += 12_000;
         self.clock_h += 0.25;
         self.toast = format!(
-            "{} +Rp12.000 · Pulang untuk gajian.",
+            "{} +Rp12.000 · Pulang untuk rekap hari.",
             stop(self.active_district).thanks
         );
         self.persist_save();

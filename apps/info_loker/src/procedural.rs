@@ -168,7 +168,7 @@ pub fn build_sky_dome() -> Mesh {
 
     for r in 0..=rings {
         let v = r as f32 / rings as f32;
-        let phi = (v - 0.12).clamp(-0.12, 1.0) * std::f32::consts::FRAC_PI_2;
+        let phi = (v * 1.32 - 0.32) * std::f32::consts::FRAC_PI_2;
         let y = phi.sin() * radius;
         let rr = phi.cos() * radius;
         for s in 0..=segs {

@@ -264,7 +264,7 @@ impl HeroAppearance {
         self.shoes_idx = next() % SHOES.len();
         self.shoes_color_idx = next() % SHOE_COLORS.len();
         for v in &mut self.morphs {
-            *v = ((next() % 11) as f32 * 0.08).clamp(0.0, 0.8);
+            *v = ((next() % 7 + next() % 7) as f32) * 0.045;
         }
     }
 }
@@ -406,6 +406,19 @@ pub fn setup_creator_studio(
             cstate.cam_view = CreatorCamView::Setengah;
             cstate.tab = CreatorTab::Busana;
             cstate.orbit_yaw = -0.34;
+        }
+        "creator_sweater" | "creator_shorts" => {
+            *appearance = HeroAppearance {
+                female: dbg == "creator_shorts",
+                top_idx: 2,
+                top_color_idx: 4,
+                bottom_idx: 2,
+                bottom_color_idx: 2,
+                ..default()
+            };
+            cstate.cam_view = CreatorCamView::Penuh;
+            cstate.tab = CreatorTab::Busana;
+            cstate.orbit_yaw = -0.36;
         }
         "creator_full" => {
             *appearance = HeroAppearance::default();
@@ -694,7 +707,7 @@ pub fn sync_hero_appearance(
     names_q: Query<&Name>,
     mut vis_q: Query<&mut Visibility>,
     mut morph_q: Query<&mut MorphWeights>,
-    mat_q: Query<&MeshMaterial3d<StandardMaterial>>,
+    mat_q: Query<Ref<MeshMaterial3d<StandardMaterial>>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // Jika slot save berubah di Menu Utama, muat appearance milik slot itu
@@ -754,7 +767,11 @@ pub fn sync_hero_appearance(
             // 1. Toggle modular meshes by exact Blender node name
             if let Ok(name) = names_q.get(entity) {
                 let n = name.as_str();
-                let show = if let Some(idx) = n.strip_prefix("Hair_").and_then(|s| s.parse::<usize>().ok()) {
+                let show = if n == "BareLegs" {
+                    Some(appearance.bottom_idx == 2)
+                } else if n == "BareArms" {
+                    Some(appearance.top_idx != 2)
+                } else if let Some(idx) = n.strip_prefix("Hair_").and_then(|s| s.parse::<usize>().ok()) {
                     Some(idx == appearance.hair_idx)
                 } else if let Some(idx) = n.strip_prefix("Brow_").and_then(|s| s.parse::<usize>().ok()) {
                     Some(idx == appearance.brow_idx)
@@ -786,7 +803,10 @@ pub fn sync_hero_appearance(
             }
 
             // 2. Drive 10 live facial morph targets on HeroBody!
-            if let Ok(mut mw) = morph_q.get_mut(entity) {
+            if let Ok(mut mw) = morph_q.get_mut(entity)
+                && mw.weights().len() >= 10
+                && mw.weights().iter().zip(appearance.morphs).any(|(a,b)| (*a-b).abs() > 0.002)
+            {
                 let ws = mw.weights_mut();
                 for (i, w) in ws.iter_mut().enumerate().take(10) {
                     let target = appearance.morphs[i];
@@ -797,9 +817,14 @@ pub fn sync_hero_appearance(
             }
 
             // 3. Apply live PBR tinting by material category (determined via parent node name)
-            if let Ok(mh) = mat_q.get(entity)
-                && let Some(mut mat) = materials.get_mut(&mh.0)
-            {
+            if let Ok(mh) = mat_q.get(entity) {
+                // The studio and the street use the same skin, 32m apart.
+                // Keep all parts of the two hero rigs together, including
+                // sleeves outside the bind-pose bounds.
+                if mh.is_added() {
+                    commands.entity(entity).insert(bevy::camera::visibility::NoFrustumCulling);
+                }
+                let Some(mat) = materials.get(&mh.0) else { continue };
                 let mut tag = None;
                 if let Ok(nm) = names_q.get(entity) {
                     tag = Some(nm.as_str());
@@ -808,12 +833,15 @@ pub fn sync_hero_appearance(
                 if t.contains("eyelash") {
                     // Bulu mata selalu matte gelap tanpa kilau putih dari lampu studio
                     let want = Color::linear_rgb(0.025, 0.02, 0.02);
-                    if mat.base_color != want {
-                        mat.base_color = want;
+                    if (mat.base_color != want || mat.reflectance != 0. || mat.metallic != 0.
+                        || mat.perceptual_roughness != 0.98)
+                        && let Some(mut edit) = materials.get_mut(&mh.0)
+                    {
+                        edit.base_color = want;
+                        edit.perceptual_roughness = 0.98;
+                        edit.reflectance = 0.;
+                        edit.metallic = 0.;
                     }
-                    mat.perceptual_roughness = 0.98;
-                    mat.reflectance = 0.0;
-                    mat.metallic = 0.0;
                     continue;
                 }
                 let tint = if t.contains("base") && !t.contains("teeth") || t == "herobody" {
@@ -832,21 +860,20 @@ pub fn sync_hero_appearance(
                 {
                     Some(HAIR_COLORS[appearance.hair_color_idx].1)
                 } else if t.contains("shirt") || t.contains("polo") || t.contains("sweater") {
-                    mat.cull_mode = None;
                     Some(TOP_COLORS[appearance.top_color_idx].1)
                 } else if t.contains("pants") || t.contains("shorts") {
-                    mat.cull_mode = None;
                     Some(BOTTOM_COLORS[appearance.bottom_color_idx].1)
                 } else if t.contains("shoes") || t.contains("boots") {
-                    mat.cull_mode = None;
                     Some(SHOE_COLORS[appearance.shoes_color_idx].1)
                 } else {
                     None
                 };
                 if let Some(rgb) = tint {
                     let want = Color::linear_rgb(rgb[0], rgb[1], rgb[2]);
-                    if mat.base_color != want {
-                        mat.base_color = want;
+                    if (mat.base_color != want || mh.is_added())
+                        && let Some(mut edit) = materials.get_mut(&mh.0)
+                    {
+                        edit.base_color = want;
                     }
                 }
             }
