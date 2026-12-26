@@ -64,6 +64,7 @@ pub struct CharAnimState {
     pub one_shot_timer: f32,
     pub loop_clip: bool,
     pub pace: f32,
+    gait_speed: f32,
     pub greeting_at: Option<Vec2>,
     greeted: bool,
 }
@@ -77,9 +78,15 @@ impl CharAnimState {
             one_shot_timer: 0.0,
             loop_clip: true,
             pace: 1.,
+            gait_speed: 0.,
             greeting_at: None,
             greeted: false,
         }
+    }
+
+    pub fn stride_filtered(&mut self, speed: f32, dt: f32) {
+        self.gait_speed += (speed - self.gait_speed) * (1. - (-18. * dt).exp());
+        self.stride(self.gait_speed);
     }
 
     pub fn stride(&mut self, speed: f32) {
@@ -92,11 +99,25 @@ impl CharAnimState {
         } else {
             1.045
         };
-        let (clip, normal) = if speed < 0.12 {
+        let threshold = match self.desired {
+            AnimClip::Idle => 0.23,
+            _ => 0.09,
+        };
+        let jog = if self.desired == AnimClip::Jog {
+            2.13
+        } else {
+            2.42
+        };
+        let sprint = if self.desired == AnimClip::Sprint {
+            4.35
+        } else {
+            4.72
+        };
+        let (clip, normal) = if speed < threshold {
             (AnimClip::Idle, 1.)
-        } else if speed < 2.35 {
+        } else if speed < jog {
             (AnimClip::Walk, walk_rate)
-        } else if speed < 4.6 {
+        } else if speed < sprint {
             (AnimClip::Jog, 3.5)
         } else {
             (AnimClip::Sprint, 5.9)

@@ -428,34 +428,35 @@ pub fn setup_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
                         ));
                     });
 
-                    // Pill tujuan aktif 1 baris (kertas krem hangat)
+                    // Keep the next action visible alongside the current job.
                     col.spawn((
                         Node {
-                            padding: UiRect::axes(Val::Px(13.0), Val::Px(6.0)),
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(8.0),
-                            border: UiRect::all(Val::Px(1.5)),
-                            border_radius: BorderRadius::all(Val::Px(99.0)),
+                            width: Val::Px(308.),
+                            max_width: Val::Vw(45.),
+                            padding: UiRect::axes(Val::Px(14.), Val::Px(11.)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(4.),
+                            border: UiRect::left(Val::Px(4.)),
+                            border_radius: BorderRadius::all(Val::Px(9.)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb(1.0, 0.95, 0.82)),
-                        BorderColor::all(Color::srgb(0.14, 0.33, 0.26)),
+                        BackgroundColor(Color::srgba(0.065, 0.145, 0.125, 0.95)),
+                        BorderColor::all(C_GOLD),
                     ))
                     .with_children(|obj| {
                         obj.spawn((
-                            Text::new("Cari kerja di papan loker"),
-                            tf(&fonts.bold, 12.0),
-                            TextColor(Color::srgb(0.12, 0.18, 0.16)),
+                            Text::new("Shift hari ini"),
+                            tf(&fonts.bold, 14.0),
+                            TextColor(C_GOLD),
                             HudObjectiveTitle,
                         ));
                         obj.spawn((
                             Text::new(""),
-                            tf(&fonts.body, 10.5),
-                            TextColor(Color::srgb(0.28, 0.36, 0.32)),
+                            tf(&fonts.body, 12.5),
+                            TextColor(Color::srgb(0.98, 0.98, 0.91)),
                             HudObjectiveHint,
                             Node {
-                                display: Display::None,
+                                width: Val::Percent(100.),
                                 ..default()
                             },
                         ));
@@ -601,6 +602,21 @@ fn populate_map_canvas(
         },
     ));
 
+    for i in 0..48 {
+        let size = if is_mini { 3.5 } else { 6. };
+        map.spawn((
+            RouteDot(i, is_mini),
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Px(size),
+                height: Val::Px(size),
+                border_radius: BorderRadius::all(Val::Px(99.)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(C_GOLD),
+        ));
+    }
     let (mx, my) = world_to_map(0.0, 0.0, size_px);
     if is_mini {
         map.spawn((
@@ -1215,6 +1231,46 @@ type BigTargetFilter = (
     Without<BigMapPlayerDot>,
 );
 
+#[derive(Component)]
+pub struct RouteDot(usize, bool);
+
+pub fn route_dots(
+    route: Res<crate::navigation::Route>,
+    session: Res<GameSession>,
+    mut dots: Query<(&RouteDot, &mut Node)>,
+) {
+    let path = &route.path;
+    for (dot, mut node) in &mut dots {
+        if (dot.1 && session.phase != GamePhase::Playing)
+            || (!dot.1 && session.phase != GamePhase::Map)
+        {
+            continue;
+        }
+        let stride = path.len().div_ceil(49).max(if dot.1 { 3 } else { 2 });
+        let k = (dot.0 + 1) * stride;
+        if k + 1 >= path.len() {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            continue;
+        }
+        let p = path[path.len() - k - 1];
+        let (x, y) = if dot.1 {
+            mini_position(p, 5.)
+        } else {
+            world_to_map(p.x, p.y, BIGMAP_PX)
+        };
+        let r = if dot.1 { 1.75 } else { 3. };
+        if node.display != Display::Flex
+            || node.left != Val::Px(x - r)
+            || node.top != Val::Px(y - r)
+        {
+            node.display = Display::Flex;
+            node.left = Val::Px(x - r);
+            node.top = Val::Px(y - r);
+        }
+    }
+}
 pub fn update_minimap_dots(
     session: Res<GameSession>,
     mut mini_dot_q: Query<&mut Node, MiniDotFilter>,
@@ -1366,11 +1422,14 @@ pub fn update_park_bubbles(
                 let tag = if m.state == ParkState::WaitingToExit {
                     "Keluar"
                 } else if m.is_car {
-                    "Mobil"
+                    "Mobil masuk"
                 } else {
-                    "Motor"
+                    "Motor masuk"
                 };
-                **ctxt = format!("{tag} {:.0}s", m.countdown.ceil().max(0.0));
+                ctxt.set_if_neq(Text::new(format!(
+                    "{tag} {:.0}s",
+                    m.countdown.ceil().max(0.)
+                )));
                 *ccol = TextColor(col);
             }
         }
@@ -1421,23 +1480,23 @@ pub fn update_hud(
 
     let obj = session.current_objective();
     if let Ok(mut t) = obj_title_q.single_mut() {
-        **t = obj.title;
+        t.set_if_neq(Text(obj.title));
     }
     if let Ok(mut t) = obj_hint_q.single_mut() {
-        **t = obj.hint;
+        t.set_if_neq(Text(obj.hint));
     }
     if let Ok(mut t) = clock_q.single_mut() {
-        **t = format!(
+        t.set_if_neq(Text(format!(
             "Hari {}   {}",
             session.run.day + 1,
             session.clock_text().replace(':', ".")
-        );
+        )));
     }
     if let Ok(mut t) = money_q.single_mut() {
-        **t = format!("Rp{}", fmt_rp(session.run.uang));
+        t.set_if_neq(Text(format!("Rp{}", fmt_rp(session.run.uang))));
     }
     if let Ok(mut t) = job_q.single_mut() {
-        **t = if session.driving_ambulans {
+        t.set_if_neq(Text(if session.driving_ambulans {
             format!(
                 "Ambulans · Sirene {}",
                 if session.amb_siren { "ON" } else { "OFF" }
@@ -1449,7 +1508,7 @@ pub fn update_hud(
             )
         } else {
             format!("{} (T{})", session.job_name(), session.job_tier())
-        };
+        }));
     }
     if let Ok(mut t) = fps_q.single_mut() {
         if std::env::var_os("INFO_LOKER_SHOW_FPS").is_some() {
@@ -1457,28 +1516,37 @@ pub fn update_hud(
                 .get(&FrameTimeDiagnosticsPlugin::FPS)
                 .and_then(|d| d.smoothed())
                 .unwrap_or(0.0);
-            **t = format!("[M] Peta · {fps:.0} FPS");
+            t.set_if_neq(Text(format!("[M] Peta · {fps:.0} FPS")));
         } else {
-            **t = "[M] Peta · [Tab] HP".into();
+            t.set_if_neq(Text("[M] Peta · [Tab] HP".into()));
         }
     }
     let nearby = nearby_q.single().ok().and_then(|n| n.0.clone());
     if let (Ok(mut pvis), Ok(mut ptxt)) = (prompt_vis_q.single_mut(), prompt_text_q.single_mut()) {
         if let Some((kind, lbl, _)) = nearby {
             *pvis = Visibility::Visible;
-            **ptxt = match kind {
-                Interact::Board => "[E] Baca lowongan".into(),
-                Interact::Home => "[E] Masuk Kos Putra".into(),
+            ptxt.set_if_neq(Text(match kind {
+                Interact::Board => "[E] Cari pekerjaan lain (opsional)".into(),
+                Interact::Home if session.shift_work_fraction() >= 1. => {
+                    "[E] Tidur dan terima upah".into()
+                }
+                Interact::Home if session.shift_work_fraction() > 0. => {
+                    "[E] Akhiri lebih awal · upah sebagian".into()
+                }
+                Interact::Home if session.clock_h < 18. => {
+                    "Kos Putra · Kerja dulu sebelum tidur".into()
+                }
+                Interact::Home => "[E] Tidur di kos".into(),
                 Interact::EnterAngkot => "[F] Naik angkot".into(),
                 Interact::EnterAmbulans => "[F] Naik ambulans".into(),
                 _ => format!("[E] {lbl}"),
-            };
+            }));
         } else {
             *pvis = Visibility::Hidden;
         }
     }
     if let Ok(mut t) = toast_q.single_mut() {
-        **t = session.toast.clone();
+        t.set_if_neq(Text(session.toast.clone()));
     }
 }
 
@@ -1876,7 +1944,7 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
             BackgroundColor(Color::srgba(0.98, 0.80, 0.22, 0.18)),
             BorderColor::all(C_GOLD),
             children![(
-                Text::new("KOTA GEMAH RIPAH"),
+                Text::new("KOTA GEMAH RIPAH  ·  TELUK AMBO, MALUKA"),
                 tf(&fonts.bold, 11.0),
                 TextColor(C_GOLD)
             )],
@@ -2023,30 +2091,30 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
 fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     spawn_card(root, 720.0, C_GOLD, |c| {
         c.spawn((
-            Text::new("PANDUAN BERMAIN: KOTA GEMAH RIPAH"),
+            Text::new("SHIFT PERTAMA  /  KOPDUS"),
             tf(&fonts.bold, 19.0),
             TextColor(C_GOLD),
         ));
         for (col, title, desc) in [
             (
                 C_GOLD,
-                "1. Baca Papan Info Loker [E]",
-                "Jalan di trotoar dari Kos Putra ke papan kayu hijau. Kamera akan mendekat untuk memeriksa brosur, chat perekrut [C], cek lokasi [I], dan lapor loker palsu [Q].",
+                "1   Berangkat dari Kos Putra",
+                "Kamu sudah bekerja sebagai juru parkir. Gerakkan mouse untuk melihat sekitar, jalan dengan WASD, tahan Shift untuk lari. Ikuti panah kuning ke Kopdus. Tekan M untuk melihat rute.",
             ),
             (
                 C_ORANGE,
-                "2. Kerja Nyata: Tukang Parkir KOPDUS [E]",
-                "Ke parkiran KOPDUS (Koperasi Dusun Merah Burgundi, seberang tenggara). Motor & mobil datang acak dengan countdown 60 detik di atas kendaraan. Tekan [E] untuk aba-aba peluit (motor Rp 2rb/1rb, mobil Rp 5rb/2rb). Jika dicuekin lewat 60 detik, pelanggan marah dan pergi tanpa bayar!",
-            ),
-            (
-                C_WORK,
-                "3. Kerja Nyata: Supir Angkot [F]",
-                "Hampiri angkot biru di Pangkalan Angkot Timur, tekan [F] untuk masuk & menyetir langsung dengan WASD. [Spasi] rem, [J] klakson, [N] lampu. Berhenti di halte hijau untuk mengangkut penumpang (+Rp 5.000).",
+                "2   Pandu tiga kendaraan masuk",
+                "Dekati kendaraan bertanda kuning lalu tekan E sebelum 60 detik habis. Motor memberi Rp2.000, mobil Rp5.000. Bantu kendaraan keluar untuk tip. Hanya kendaraan masuk yang menambah target.",
             ),
             (
                 C_HOME,
-                "4. Pulang ke Kos Putra [E]",
-                "Tidur di gerbang Kos Putra untuk mencairkan upah shift (proporsional kerja), membayar setoran/hidup, dan memicu kejadian kota.",
+                "3   Pulang untuk gajian",
+                "Saat hitungan mencapai 3/3, ikuti rute pulang. Tekan E di Kos Putra untuk tidur. Upah, setoran Rp20.000 dan biaya hidup dihitung saat berganti hari.",
+            ),
+            (
+                C_WORK,
+                "Setelah itu, pilih kariermu",
+                "Buka HP dengan Tab untuk melihat status dan membeli perlengkapan. Ingin ganti kerja? Tekan E di papan loker, cek perekrut [C] dan alamat [I] sebelum melamar [Enter]. Buka lagi panduan dengan H.",
             ),
         ] {
             c.spawn((
@@ -2070,7 +2138,7 @@ fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
         spawn_action_button(
             c,
             fonts,
-            "MENGERTI, MULAI! [Enter]",
+            "LANJUT BERMAIN  [Enter]",
             C_ORANGE,
             Color::WHITE,
             UiAction::SetPhase(GamePhase::Playing),
@@ -2469,7 +2537,7 @@ fn build_big_map_card(
     .with_children(|c| {
         c.spawn((
             Text::new(format!(
-                "PETA KOTA GEMAH RIPAH · ({:.0}, {:.0})",
+                "GEMAH RIPAH  ·  TELUK AMBO, MALUKA  ·  ({:.0}, {:.0})",
                 session.player_pos.x, session.player_pos.y
             )),
             tf(&fonts.bold, 17.5),
@@ -2510,7 +2578,7 @@ fn build_big_map_card(
                 ));
                 for (lbl, col) in [
                     ("Kamu (Posisi Live)", Color::WHITE),
-                    ("Target Misi Aktif", C_GOLD),
+                    ("Rute dan tujuan shift", C_GOLD),
                     ("Kos Putra (Tidur & Gajian)", C_HOME),
                     ("Papan Info Loker", Color::srgb(0.94, 0.74, 0.18)),
                     ("Warung Bu Sari", Color::srgb(0.18, 0.62, 0.58)),

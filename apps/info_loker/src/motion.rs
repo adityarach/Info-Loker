@@ -88,6 +88,35 @@ impl Body {
     }
 }
 
+pub fn camera_limit(focus: Vec3, offset: Vec3, radius: f32, boxes: &[ColliderBox]) -> f32 {
+    let mut limit = 1_f32;
+    for b in boxes {
+        let mut enter = 0_f32;
+        let mut leave = limit;
+        for (origin, delta, lo, hi) in [
+            (focus.x, offset.x, b.min_x - radius, b.max_x + radius),
+            (focus.z, offset.z, b.min_z - radius, b.max_z + radius),
+            (focus.y, offset.y, -1., b.max_y + 0.30),
+        ] {
+            if delta.abs() < 1e-5 {
+                if origin < lo || origin > hi {
+                    leave = -1.;
+                    break;
+                }
+            } else {
+                let a = (lo - origin) / delta;
+                let c = (hi - origin) / delta;
+                enter = enter.max(a.min(c));
+                leave = leave.min(a.max(c));
+            }
+        }
+        if enter <= leave && enter > 0. {
+            limit = enter;
+        }
+    }
+    limit.max(0.22 / offset.length().max(0.22))
+}
+
 impl Contacts {
     pub fn remove(&mut self, id: Entity) {
         self.discs.retain(|d| d.owner != id);

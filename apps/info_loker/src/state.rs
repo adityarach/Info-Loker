@@ -8,8 +8,7 @@
 //! - **Papan Info Loker 3D**: kamera zoom mendekat ke papan kayu nyata, baca peluang/syarat/risiko.
 
 use crate::district::{
-    ANGKOT_BAY_POS, BOARD_POS, HOME_INTERACT_POS, KLINIK_POS, PARKING_DUTY_POS, PLAYER_SPAWN_POS,
-    TAMBANG_POS,
+    ANGKOT_BAY_POS, HOME_INTERACT_POS, KLINIK_POS, PARKING_DUTY_POS, PLAYER_SPAWN_POS, TAMBANG_POS,
 };
 use bevy::prelude::*;
 use il_content::load_vertical_slice;
@@ -72,7 +71,6 @@ pub enum Interact {
     EnterAmbulans,
     ParkVehicle,
     HelpExitVehicle,
-    StartParkingDuty,
     WarungMeal,
     RefuelStation,
     KlinikCheckIn,
@@ -117,6 +115,9 @@ pub struct GameSession {
     pub angkot_quote: String,
     pub reset_parking: bool,
     pub parked_today: u32,
+    /// Waiting bay and vehicle type, refreshed from the live queue each frame.
+    pub parking_target: Option<(Vec2, bool)>,
+    pub parking_started: bool,
     pub park_complaints: i64,
     pub park_tips: i64,
     pub shift_cash_earned: i64,
@@ -195,6 +196,8 @@ impl GameSession {
             angkot_quote: String::new(),
             reset_parking: true,
             parked_today: 0,
+            parking_target: None,
+            parking_started: false,
             park_complaints: 0,
             park_tips: 0,
             shift_cash_earned: 0,
@@ -278,6 +281,13 @@ impl GameSession {
                 self.toast = "Warga Kota Gemah Ripah (peci, hijab, helm, wajah berbeda).".into();
                 self.phase = GamePhase::Playing;
             }
+            "panduan" => self.phase = GamePhase::Help,
+            "pulang" => {
+                self.parked_today = 3;
+                self.shift_cash_earned = 9000;
+                self.player_pos = Vec2::new(12., 8.);
+                self.phase = GamePhase::Playing;
+            }
             "parkir" | "parkir_malam" | "parkir_angry" | "kedatangan" | "pelanggan" | "pintu" => {
                 if mode == "parkir_malam" {
                     self.clock_h = 19.5;
@@ -335,6 +345,15 @@ impl GameSession {
 
     pub fn current_objective(&self) -> ObjectiveInfo {
         let dist = |p: Vec2| format!(" ({:.0} m)", p.distance(self.player_pos));
+        let done = self.shift_work_fraction() >= 1.;
+        if done && (self.driving_angkot || self.driving_ambulans) {
+            return ObjectiveInfo {
+                title: format!("Shift selesai  ·  Kos Putra{}", dist(HOME_INTERACT_POS)),
+                hint: "Menepi di dekat kos. [Spasi] rem, lalu [F] turun untuk mengambil upah."
+                    .into(),
+                target_pos: Some(HOME_INTERACT_POS),
+            };
+        }
         if self.driving_ambulans {
             let target = if self.amb_has_patient {
                 KLINIK_POS + Vec2::new(0.0, 6.0)
@@ -348,36 +367,47 @@ impl GameSession {
             };
             return ObjectiveInfo {
                 title: format!("{label}{}", dist(target)),
-                hint: "[G] Sirene · [J] Klakson · [N] Lampu · [F] turun.".into(),
+                hint: "Dekati titik kuning. [G] sirene, [Spasi] rem, [F] turun.".into(),
                 target_pos: Some(target),
             };
         }
         if self.driving_angkot {
             let (stop_pos, stop_name) = crate::district::ANGKOT_STOPS[self.angkot_target_stop];
             return ObjectiveInfo {
-                title: format!("Antar penumpang · {stop_name}{}", dist(stop_pos)),
+                title: format!(
+                    "Halte {}/3  ·  {stop_name}{}",
+                    self.angkot_stops_today.min(3),
+                    dist(stop_pos)
+                ),
                 hint: format!(
-                    "Penumpang: {} orang · BBM {:.0}% · [J] Klakson · [N] Lampu · [F] turun.",
+                    "Rem [Spasi] di halte hijau. {} penumpang · BBM {:.0}% · [F] turun.",
                     self.angkot_passengers, self.angkot_fuel
                 ),
                 target_pos: Some(stop_pos),
             };
         }
-        if !self.board_seen && self.run.day == 0 {
-            ObjectiveInfo {
-                title: "Cari kerja di papan loker".into(),
-                hint: format!("Papan Info Loker{}", dist(BOARD_POS)),
-                target_pos: Some(BOARD_POS),
-            }
-        } else if self.is_parking_job() && self.parked_today < 3 {
+        if self.is_parking_job() && !done {
+            let (target, car) = self.parking_target.unwrap_or((PARKING_DUTY_POS, false));
+            let near = self.player_pos.distance(target) <= 5.;
+            let kind = if car { "mobil" } else { "motor" };
+            let hint = if !self.parking_started && self.player_pos.distance(PARKING_DUTY_POS) > 13.
+            {
+                "Ikuti rute kuning ke Kopdus. [WASD] jalan, [Shift] lari, [M] peta.".into()
+            } else if self.parking_target.is_none() {
+                "Tunggu kendaraan masuk. Bantu yang keluar untuk tip tambahan.".into()
+            } else if near {
+                format!("Tekan [E] untuk memandu {kind} masuk. Bantu keluar hanya menambah tip.")
+            } else {
+                format!("Dekati {kind} bertanda kuning, lalu tekan [E] sebelum waktunya habis.")
+            };
             ObjectiveInfo {
                 title: format!(
-                    "Parkir kendaraan {}/3{}",
+                    "Parkir masuk  {}/3  ·  Kopdus{}",
                     self.parked_today,
-                    dist(PARKING_DUTY_POS)
+                    dist(target)
                 ),
-                hint: "Hampiri motor atau mobil yang menunggu di Kopdus lalu tekan [E].".into(),
-                target_pos: Some(PARKING_DUTY_POS),
+                hint,
+                target_pos: Some(target),
             }
         } else if self.is_angkot_job() && self.angkot_stops_today < 3 {
             ObjectiveInfo {
@@ -404,8 +434,19 @@ impl GameSession {
             }
         } else {
             ObjectiveInfo {
-                title: format!("Pulang ke Kos{}", dist(HOME_INTERACT_POS)),
-                hint: "Tekan [E] di gerbang Kos Putra untuk tidur & cairkan upah shift.".into(),
+                title: format!(
+                    "{}  ·  Kos Putra{}",
+                    if done { "Shift selesai" } else { "Pulang" },
+                    dist(HOME_INTERACT_POS)
+                ),
+                hint: if done {
+                    format!(
+                        "Tunai Rp{}. Tekan [E] di kos untuk tidur dan menerima upah.",
+                        fmt_rp(self.shift_cash_earned)
+                    )
+                } else {
+                    "Pulang ke kos. Tekan [E] untuk beristirahat.".into()
+                },
                 target_pos: Some(HOME_INTERACT_POS),
             }
         }
@@ -744,9 +785,9 @@ impl GameSession {
         };
         self.help_seen = true;
         self.toast = format!(
-            "Hari 1: {} ({}). Dekati Papan Info Loker [E], Lahan Parkir, atau naik Angkot [F]!",
-            self.job_name(),
-            bg.nama
+            "{} · Kamu sudah bekerja sebagai {}. Papan loker untuk ganti kerja.",
+            bg.nama,
+            self.job_name()
         );
         self.persist_save();
     }
@@ -1023,6 +1064,7 @@ impl GameSession {
         self.run.uang = self.run.uang.saturating_add(paid);
         self.shift_cash_earned += paid;
         if self.is_parking_job() && action == Interact::ParkVehicle {
+            self.parking_started = true;
             self.parked_today += 1;
             if self.parked_today >= 3 {
                 self.worked_today = true;
@@ -1035,7 +1077,17 @@ impl GameSession {
         } else {
             "keluar aman"
         };
-        self.toast = format!("{kind} {label} +Rp {}! \"{quote}\"", fmt_rp(paid));
+        self.toast = if self.is_parking_job()
+            && action == Interact::ParkVehicle
+            && self.parked_today == 3
+        {
+            format!(
+                "Target tercapai! +Rp {}. Pulang ke Kos Putra untuk gajian atau lanjut cari tip.",
+                fmt_rp(paid)
+            )
+        } else {
+            format!("{kind} {label} +Rp {}! “{quote}”", fmt_rp(paid))
+        };
         self.persist_save();
         quote
     }
@@ -1207,6 +1259,8 @@ impl GameSession {
         self.worked_today = false;
         self.reset_parking = true;
         self.parked_today = 0;
+        self.parking_target = None;
+        self.parking_started = false;
         self.park_complaints = 0;
         self.park_tips = 0;
         self.angkot_stops_today = 0;
@@ -1502,6 +1556,7 @@ mod tests {
                 Transform::from_xyz(x, 0.12, z),
                 CharAnimState::new("man_worker", AnimClip::Walk),
                 crate::world_view::SidewalkNpc {
+                    detour: default(),
                     z_walk: z,
                     velocity: Vec2::X * dir * 1.4,
                     blocked_time: 0.,

@@ -4,10 +4,12 @@ mod anims;
 mod district;
 mod effects;
 mod motion;
+mod navigation;
 mod neighbourhood;
 mod parking;
 mod sfx;
 mod state;
+mod steering;
 mod textures;
 mod ui;
 mod world_view;
@@ -128,9 +130,15 @@ fn main() {
     })
     .insert_resource(session)
     .init_resource::<motion::Contacts>()
+    .init_resource::<navigation::Route>()
     .add_systems(
         Startup,
-        (world_view::setup_world, ui::setup_ui, sfx::setup_sfx),
+        (
+            world_view::setup_world,
+            navigation::setup,
+            ui::setup_ui,
+            sfx::setup_sfx,
+        ),
     )
     .add_systems(
         Update,
@@ -147,7 +155,7 @@ fn main() {
             effects::update,
             anims::update_char_animations,
             world_view::update_daylight,
-            ui::update_minimap_dots,
+            (navigation::update, ui::update_minimap_dots, ui::route_dots).chain(),
             ui::update_park_bubbles,
             ui::update_hud,
             ui::rebuild_modal_ui,

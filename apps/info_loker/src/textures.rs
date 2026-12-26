@@ -10,18 +10,20 @@ pub struct ProceduralTextures {
     pub asphalt_normal: Handle<Image>,
     pub ground_albedo: Handle<Image>,
     pub conblock_albedo: Handle<Image>,
+    pub conblock_normal: Handle<Image>,
 }
 
 pub fn build_textures(images: &mut Assets<Image>) -> ProceduralTextures {
-    let (asph_col, asph_nrm) = gen_asphalt(256);
+    let (asph_col, asph_nrm) = gen_asphalt(512);
     let ground_col = gen_tropical_ground(256);
-    let conblock_col = gen_conblock(256);
+    let (conblock_col, conblock_nrm) = gen_conblock(512);
 
     ProceduralTextures {
-        asphalt_albedo: images.add(make_image(256, asph_col, true)),
-        asphalt_normal: images.add(make_image(256, asph_nrm, false)),
+        asphalt_albedo: images.add(make_image(512, asph_col, true)),
+        asphalt_normal: images.add(make_image(512, asph_nrm, false)),
         ground_albedo: images.add(make_image(256, ground_col, true)),
-        conblock_albedo: images.add(make_image(256, conblock_col, true)),
+        conblock_albedo: images.add(make_image(512, conblock_col, true)),
+        conblock_normal: images.add(make_image(512, conblock_nrm, false)),
     }
 }
 
@@ -41,7 +43,40 @@ fn make_image(size: u32, rgba: Vec<u8>, srgb: bool) -> Image {
         },
         RenderAssetUsages::RENDER_WORLD,
     );
+    // Bevy expects every level packed consecutively for a single-layer image.
+    // Downsample colours in linear space and re-normalize surface normals.
+    let bytes = img.data.as_mut().unwrap();
+    let mut width = size as usize;
+    let mut start = 0;
+    while width > 1 {
+        for y in (0..width).step_by(2) {
+            for x in (0..width).step_by(2) {
+                let mut sum = Vec3::ZERO;
+                for k in [0, 1, width, width + 1] {
+                    let i = start + (y * width + x + k) * 4;
+                    let rgb =
+                        Vec3::new(bytes[i] as f32, bytes[i + 1] as f32, bytes[i + 2] as f32) / 255.;
+                    sum += if srgb {
+                        rgb * rgb
+                    } else {
+                        rgb * 2. - Vec3::ONE
+                    };
+                }
+                let out = if srgb {
+                    (sum * 0.25).map(f32::sqrt)
+                } else {
+                    sum.normalize_or_zero() * 0.5 + Vec3::splat(0.5)
+                };
+                bytes.extend((out * 255.).round().to_array().map(|c| c as u8));
+                bytes.push(255);
+            }
+        }
+        start += width * width * 4;
+        width /= 2;
+        img.texture_descriptor.mip_level_count += 1;
+    }
     let mut desc = ImageSamplerDescriptor::linear();
+    desc.anisotropy_clamp = 8;
     desc.address_mode_u = ImageAddressMode::Repeat;
     desc.address_mode_v = ImageAddressMode::Repeat;
     desc.mipmap_filter = ImageFilterMode::Linear;
@@ -123,7 +158,7 @@ fn gen_asphalt(size: usize) -> (Vec<u8>, Vec<u8>) {
             let grain = hash2(x as i32, y as i32, 11);
             let macro_wear = fbm(u, v, 6, 42);
             let damp = smooth_noise(u, v, 3, 77);
-            let darken = if damp > 0.68 { 0.80 } else { 1.0 };
+            let darken = 1. - 0.17 * ((damp - 0.48) / 0.42).clamp(0., 1.);
             let base = (44.0 + macro_wear * 18.0 + (grain - 0.5) * 18.0) * darken;
             let r = base.clamp(22.0, 95.0) as u8;
             let g = (base + 2.0).clamp(22.0, 97.0) as u8;
@@ -132,7 +167,7 @@ fn gen_asphalt(size: usize) -> (Vec<u8>, Vec<u8>) {
             heights.push(grain * 0.65 + macro_wear * 0.35);
         }
     }
-    (rgba, height_to_normal(&heights, size, 2.2))
+    (rgba, height_to_normal(&heights, size, 0.48))
 }
 
 fn gen_tropical_ground(size: usize) -> Vec<u8> {
@@ -153,21 +188,39 @@ fn gen_tropical_ground(size: usize) -> Vec<u8> {
     rgba
 }
 
-fn gen_conblock(size: usize) -> Vec<u8> {
+fn gen_conblock(size: usize) -> (Vec<u8>, Vec<u8>) {
     let mut rgba = Vec::with_capacity(size * size * 4);
+    let mut height = Vec::with_capacity(size * size);
     for y in 0..size {
         for x in 0..size {
             let u = x as f32 / size as f32;
             let v = y as f32 / size as f32;
-            let row = (v * 16.0).floor() as i32;
-            let off = if row % 2 == 0 { 0.0 } else { 0.5 };
-            let bu = (u * 8.0 + off) % 1.0;
-            let bv = (v * 16.0) % 1.0;
-            let mortar = bu < 0.032 || bv < 0.062;
-            let n = hash2(x as i32, y as i32, 701) * 18.0;
-            let vcol = if mortar { 122.0 } else { 155.0 + n };
-            rgba.extend_from_slice(&[vcol as u8, (vcol - 5.0) as u8, (vcol - 15.0) as u8, 255]);
+            let row = (v * 16.).floor() as i32;
+            let block = u * 8. + if row % 2 == 0 { 0. } else { 0.5 };
+            let bu = block.fract();
+            let bv = (v * 16.).fract();
+            let sand = hash2(x as i32, y as i32, 701) - 0.5;
+            let wear = hash2(block as i32 % 8, row, 20) - 0.5;
+            let edge = bu.min(1. - bu).min(0.5 * bv.min(1. - bv));
+            let bevel = ((edge - 0.009 + sand * 0.007) * 27.).clamp(0., 1.);
+            let col =
+                108. + bevel * (52. + wear * 22.) + sand * 15. + (fbm(u, v, 4, 33) - 0.5) * 16.;
+            rgba.extend_from_slice(&[col as u8, (col - 5.) as u8, (col - 15.) as u8, 255]);
+            height.push(bevel * 0.32 + sand * 0.082);
         }
     }
-    rgba
+    (rgba, height_to_normal(&height, size, 0.87))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn full_mip_chain_preserves_flat_normals() {
+        let image = make_image(8, [128, 128, 255, 255].repeat(64), false);
+        assert_eq!(image.texture_descriptor.mip_level_count, 4);
+        let bytes = image.data.unwrap();
+        assert_eq!(bytes.len(), 4 * (64 + 16 + 4 + 1));
+        assert_eq!(&bytes[bytes.len() - 4..], &[128, 128, 255, 255]);
+    }
 }

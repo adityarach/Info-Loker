@@ -75,6 +75,7 @@ fn departure(bay: Vec2, s: f32) -> (Vec2, f32) {
 
 #[derive(Component, Default)]
 pub struct Customer {
+    detour: crate::steering::Detour,
     pub on_foot: bool,
     pub doorstep: Option<Vec2>,
     velocity: Vec2,
@@ -137,6 +138,10 @@ impl Trip {
 }
 
 fn wait(m: &mut ParkableMotor, game: &mut GameSession, dt: f32) {
+    // Give a new attendant time to learn the route. Start the queue clock on arrival.
+    if game.is_parking_job() && !game.parking_started && game.parked_today == 0 {
+        return;
+    }
     let entering = m.state == ParkState::WaitingToPark;
     if m.skipped_attendant {
         m.timer += dt;
@@ -169,7 +174,7 @@ fn wait(m: &mut ParkableMotor, game: &mut GameSession, dt: f32) {
         }
     } else {
         m.state = ParkState::Leaving;
-        if !m.skipped_attendant && game.is_parking_job() {
+        if !m.skipped_attendant && game.is_parking_job() && game.parked_today < 3 {
             game.record_parking_complaint_quote(q, m.is_car);
         }
     }
@@ -352,18 +357,7 @@ fn visit(
         let dist = p.distance(goal);
         let last = trip.waypoint + 1 == path.len();
         let speed = 1.21 + (m.bay_idx % 4) as f32 * 0.085;
-        let desired = (goal - p).normalize_or_zero();
-        let mut heading = desired;
-        // Prefer a small sidestep before stopping behind another customer.
-        if dist > 0.65 && !contacts.clear(id, Body::Person, p + desired * 0.6, 0., boxes) {
-            for a in [0.68, -0.68, 1.23, -1.23, 1.56, -1.56] {
-                let d = Vec2::from_angle(a).rotate(desired);
-                if contacts.clear(id, Body::Person, p + d * 0.55, 0., boxes) {
-                    heading = d;
-                    break;
-                }
-            }
-        }
+        let heading = c.detour.heading(id, p, goal, dt, false, contacts, boxes);
         let pace = if last {
             speed.min(0.16 + dist * 3.)
         } else {
@@ -377,7 +371,7 @@ fn visit(
                 .slerp(Quat::from_rotation_y(angle(q - p)), 1. - (-9. * dt).exp());
         }
         driver.translation = Vec3::new(q.x, ground_height(q.x, q.y), q.y);
-        anim.stride(q.distance(p) / dt.max(0.0001));
+        anim.stride_filtered(q.distance(p) / dt.max(0.0001), dt);
         c.on_foot = true;
         contacts.place(id, Body::Person, q, 0.);
         if q.distance(goal) < if last { 0.055 } else { 0.25 } {

@@ -56,6 +56,7 @@ pub struct AmbientTraffic {
 
 #[derive(Component)]
 pub struct SidewalkNpc {
+    pub detour: crate::steering::Detour,
     pub z_walk: f32,
     pub velocity: Vec2,
     pub blocked_time: f32,
@@ -131,6 +132,8 @@ pub struct FollowCamera {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
+    arm: f32,
+    focus_y: Option<f32>,
 }
 
 #[derive(Component)]
@@ -553,6 +556,8 @@ pub fn setup_world(
                 -0.89
             },
             pitch: 0.20,
+            arm: 0.,
+            focus_y: None,
             distance: if session.player_pos.y > 9. { 7.1 } else { 5.5 },
         },
         Transform::from_xyz(sp.x - 5.4, py + 2.3, sp.y + 1.4)
@@ -583,6 +588,8 @@ fn tile_cuboid_uv(sx: f32, sy: f32, sz: f32, tile_m: f32) -> Mesh {
             })
             .collect();
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+        mesh.generate_tangents()
+            .expect("non-degenerate tiled cuboid UVs");
     }
     mesh
 }
@@ -620,6 +627,7 @@ fn spawn_roads_and_ground(
     });
     let sidewalk_mat = materials.add(StandardMaterial {
         base_color_texture: Some(tex.conblock_albedo.clone()),
+        normal_map_texture: Some(tex.conblock_normal.clone()),
         perceptual_roughness: 0.92,
         ..default()
     });
@@ -686,6 +694,17 @@ fn spawn_roads_and_ground(
         ));
     }
 
+    // Complete both north/south pedestrian crossings on the main street.
+    let cross = meshes.add(Cuboid::new(2.54, 0.01, 0.60));
+    for x in [-6.43, 6.43] {
+        for j in -3..=3 {
+            commands.spawn((
+                Mesh3d(cross.clone()),
+                MeshMaterial3d(curb_white.clone()),
+                Transform::from_xyz(x, ROAD_Y + 0.006, j as f32 * 1.27),
+            ));
+        }
+    }
     // Trotoar paving di keempat sisi jalan + kanstin hitam-putih
     let sw_w = SIDEWALK_OUTER - ROAD_HALF_W;
     for &(cx, cz, sx, sz) in [
@@ -1447,6 +1466,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
                 Body::Person,
                 CharAnimState::new(key, AnimClip::Walk),
                 SidewalkNpc {
+                    detour: default(),
                     z_walk: z,
                     velocity: Vec2::X * dir * spd,
                     blocked_time: 0.,
@@ -1922,7 +1942,7 @@ pub fn move_player_angkot_and_camera(
             let old = session.player_pos;
             let p = contacts.walk(player_id, old, *velocity * dt, &colliders.boxes);
             let actual = (p - old) / dt.max(0.0001);
-            anim.stride(actual.length());
+            anim.stride_filtered(actual.length(), dt);
             if actual.length_squared() > 0.02 {
                 session.player_yaw = follow(session.player_yaw, angle(actual), 14., dt);
             }
@@ -1946,7 +1966,7 @@ pub fn move_player_angkot_and_camera(
         let board_normal = Vec3::new(BOARD_YAW.sin(), 0.0, BOARD_YAW.cos());
         let board_center = Vec3::new(BOARD_POS.x, SIDEWALK_Y + 1.80, BOARD_POS.y);
         let board_cam = board_center + board_normal * 4.2 + Vec3::new(0.0, 0.1, 0.0);
-        cam_tf.translation = cam_tf.translation.lerp(board_cam, (dt * 6.0).min(1.0));
+        cam_tf.translation = cam_tf.translation.lerp(board_cam, 1. - (-6. * dt).exp());
         cam_tf.look_at(board_center, Vec3::Y);
     } else if session.phase == GamePhase::Menu {
         let sway = (time.elapsed_secs() * 0.16).sin() * 0.9;
@@ -1971,7 +1991,7 @@ pub fn move_player_angkot_and_camera(
         cam_tf.translation = Vec3::new(21.5, 5.8, -0.8);
         cam_tf.look_at(Vec3::new(21.5, 1.8, 17.2), Vec3::Y);
     } else {
-        let focus_pos = if session.driving_ambulans {
+        let mut focus_pos = if session.driving_ambulans {
             amb_tf.translation + Vec3::new(0.0, 1.9, 0.0)
         } else if session.driving_angkot {
             angkot_tf.translation + Vec3::new(0.0, 1.8, 0.0)
@@ -1988,20 +2008,18 @@ pub fn move_player_angkot_and_camera(
             cam.pitch.sin() * dist + 0.45,
             cam.yaw.cos() * cam.pitch.cos() * dist,
         );
-        let mut frac = 1.0_f32;
-        let steps = (dist / 0.15).ceil();
-        for step in 1..=steps as u32 {
-            let f = step as f32 / steps;
-            let sample = focus_pos + offset * f;
-            let hit = colliders.boxes.iter().any(|b| {
-                sample.y < b.max_y + 0.3 && b.contains_point_xz(sample.x, sample.z, CAM_RADIUS)
-            });
-            if hit {
-                frac = ((step - 1) as f32 / steps).max(0.22 / dist);
-                break;
-            }
+        // Continuous slab intersection prevents 15 cm camera steps at walls.
+        let limit = crate::motion::camera_limit(focus_pos, offset, CAM_RADIUS, &colliders.boxes);
+        let requested = limit * offset.length();
+        if cam.arm <= 0. || requested < cam.arm {
+            cam.arm = requested;
+        } else {
+            cam.arm += (requested - cam.arm) * (1. - (-6. * dt).exp());
         }
-        let target_cam = focus_pos + offset * frac;
+        let previous = cam.focus_y.unwrap_or(focus_pos.y);
+        focus_pos.y = previous + (focus_pos.y - previous) * (1. - (-14. * dt).exp());
+        cam.focus_y = Some(focus_pos.y);
+        let target_cam = focus_pos + offset.normalize_or_zero() * cam.arm;
         cam_tf.translation = Vec3::new(target_cam.x, target_cam.y.max(0.75), target_cam.z);
         cam_tf.look_at(focus_pos, Vec3::Y);
     }
@@ -2016,6 +2034,31 @@ fn find_nearest_interact(
     }
     let p = session.player_pos;
     let mut best: Option<(Interact, String, Option<Entity>, f32)> = None;
+    let working = session.is_parking_job() && session.parked_today < 3;
+    // The same incoming vehicle is selected for the prompt, the map and the beacon.
+    if working
+        && let Some((id, _, m)) = motors
+            .iter()
+            .filter(|(_, tf, m)| {
+                m.state == ParkState::WaitingToPark && tf.translation.xz().distance(p) <= 5.
+            })
+            .min_by(|(_, a, _), (_, b, _)| {
+                a.translation
+                    .xz()
+                    .distance_squared(p)
+                    .total_cmp(&b.translation.xz().distance_squared(p))
+            })
+    {
+        let kind = if m.is_car { "mobil" } else { "motor" };
+        return Some((
+            Interact::ParkVehicle,
+            format!(
+                "Pandu {kind} masuk  +Rp{}",
+                crate::state::fmt_rp(session.parking_pay_vehicle(Interact::ParkVehicle, m.is_car))
+            ),
+            Some(id),
+        ));
+    }
     let mut consider =
         |kind: Interact, label: String, ent: Option<Entity>, pos: Vec2, radius: f32| {
             let d = pos.distance(p);
@@ -2119,16 +2162,6 @@ fn find_nearest_interact(
         session.angkot_pos,
         4.8,
     );
-    drop(consider);
-    if best.is_none() && p.distance(PARKING_DUTY_POS) < 5.0 {
-        best = Some((
-            Interact::StartParkingDuty,
-            "Lahan Parkir Pasar".into(),
-            None,
-            p.distance(PARKING_DUTY_POS),
-        ));
-    }
-
     best.map(|(k, l, e, _)| (k, l, e))
 }
 
@@ -2136,7 +2169,7 @@ fn find_nearest_interact(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_world_life(
     time: Res<Time>,
-    session: Res<GameSession>,
+    mut session: ResMut<GameSession>,
     mut contacts: ResMut<Contacts>,
     colliders: Res<WorldColliders>,
     parked: Query<
@@ -2168,11 +2201,36 @@ pub fn update_world_life(
         };
     }
 
+    if session.phase == GamePhase::Playing {
+        let p = session.player_pos;
+        if session.is_parking_job()
+            && !session.driving_angkot
+            && !session.driving_ambulans
+            && p.distance(PARKING_DUTY_POS) < 13.
+            && p.y >= 5.
+        {
+            session.parking_started = true;
+        }
+        session.parking_target = parked
+            .iter()
+            .filter(|(m, _)| m.state == ParkState::WaitingToPark)
+            .min_by(|(_, a), (_, b)| {
+                a.translation
+                    .xz()
+                    .distance_squared(p)
+                    .total_cmp(&b.translation.xz().distance_squared(p))
+            })
+            .map(|(m, tf)| (tf.translation.xz(), m.is_car));
+    }
     if let Ok(mut btf) = beacon_q.single_mut() {
         if session.phase == GamePhase::Playing
             && let Some(pos) = session.current_objective().target_pos
         {
-            let by = if pos == PARKING_DUTY_POS { 2.95 } else { 3.55 };
+            let by = if session.parking_target.is_some_and(|(p, _)| pos == p) {
+                3.25
+            } else {
+                2.95
+            };
             btf.translation = Vec3::new(pos.x, by + (t * 2.8).sin() * 0.22, pos.y);
             btf.rotation =
                 Quat::from_rotation_x(std::f32::consts::PI) * Quat::from_rotation_y(t * 2.0);
@@ -2244,24 +2302,9 @@ pub fn update_world_life(
         n.pause = (n.pause - dt).max(0.);
         let pace = n.speed * (1. + 0.046 * (t * 1.37 + n.min_x + n.speed * 19.).sin());
         let step = pace * dt;
-        let desired = Vec2::new(n.dir, (n.z_walk - p.y).clamp(-0.55, 0.55)).normalize();
-        let mut heading = desired;
-        // Look ahead and go around occupied parts of the pavement, staying out of traffic.
-        let mut score = f32::NEG_INFINITY;
-        for side in [0., 0.58, -0.58, 1.13, -1.13, 1.57, -1.57] {
-            let d = Vec2::from_angle(side).rotate(desired);
-            let ahead = p + d * 0.68;
-            if ahead.y.abs() < 5.46 || ahead.y.abs() > 7.6 {
-                continue;
-            }
-            let open = contacts.clear(id, Body::Person, ahead, 0., boxes);
-            let cost =
-                d.dot(desired) - 0.2 * (ahead.y - n.z_walk).abs() + if open { 2. } else { 0. };
-            if cost > score {
-                score = cost;
-                heading = d
-            }
-        }
+        let lane = n.z_walk.signum() * 6.55 - n.dir * 0.49;
+        let goal = Vec2::new(p.x + n.dir * 3.7, lane);
+        let heading = n.detour.heading(id, p, goal, dt, true, &contacts, boxes);
         let speed = if n.pause > 0. { 0. } else { pace };
         n.velocity = n.velocity.lerp(heading * speed, 1. - (-5.8 * dt).exp());
         let q = contacts.walk(id, p, n.velocity * dt, boxes);
@@ -2274,18 +2317,17 @@ pub fn update_world_life(
             n.blocked_time = 0.;
         } else if dist < step * 0.08 {
             n.blocked_time += dt;
-            if n.blocked_time > 0.64 {
+            if n.blocked_time > 2.4 {
                 n.dir = -n.dir;
                 n.blocked_time = 0.;
             }
         } else if dist > 0.00001 {
             n.blocked_time = 0.;
-            tf.rotation = tf.rotation.slerp(
-                Quat::from_rotation_y(angle(heading)),
-                1. - (-6.5 * dt).exp(),
-            );
+            tf.rotation = tf
+                .rotation
+                .slerp(Quat::from_rotation_y(angle(q - p)), 1. - (-6.5 * dt).exp());
         }
-        anim.stride(dist / dt.max(0.0001));
+        anim.stride_filtered(dist / dt.max(0.0001), dt);
         tf.translation = Vec3::new(q.x, ground_height(q.x, q.y), q.y);
         contacts.place(id, Body::Person, q, 0.);
     }
