@@ -1628,7 +1628,7 @@ fn apply_action(
                 sfx.0.push(SfxKind::Click);
             } else {
                 session.confirm_overwrite = false;
-                // Buka Kustom Karakter (Studio Dukcapil) dulu sebelum memutar Roda Takdir!
+                // Buka Ruang Gaya dulu sebelum memutar Roda Takdir!
                 cstate.open(crate::creator::CreatorReturn::StartRoulette, session);
                 sfx.0.push(SfxKind::Whistle);
             }
@@ -2750,7 +2750,7 @@ fn build_pause_card(root: &mut ChildSpawnerCommands, session: &GameSession, font
             ),
             ("Pengaturan [O]", C_BG_SOFT, C_TEXT, UiAction::OpenSettings),
             (
-                "Kustom Karakter [U]",
+                "Ruang Gaya [U]",
                 Color::srgba(0.24, 0.34, 0.48, 0.96),
                 C_GOLD,
                 UiAction::OpenCreator(crate::creator::CreatorReturn::Playing),
@@ -3487,7 +3487,7 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                 spawn_menu_btn(
                     mid,
                     fonts,
-                    "Kustom Karakter  [U]",
+                    "Ruang Gaya  [U]",
                     Color::srgba(0.20, 0.30, 0.44, 0.94),
                     C_GOLD,
                     Color::srgba(0.98, 0.80, 0.22, 0.45),
@@ -3667,7 +3667,7 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                 } else if session.settings.muted {
                     "Audio dibisukan · Buka Pengaturan [O] untuk menyalakan."
                 } else {
-                    "Musik latar aktif · v0.30 Kota Gemah Ripah"
+                    "Musik latar aktif · v0.31 Kota Gemah Ripah"
                 };
                 bot.spawn((Text::new(note), tf(&fonts.body, 10.5), TextColor(C_GOLD)));
             });
@@ -5890,7 +5890,7 @@ fn build_credits_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             TextColor(C_GOLD),
         ));
         c.spawn((
-            Text::new("INFO LOKER v0.30\nEngine: Rust + Bevy 0.20.1 (Vulkan)\n\nKarakter MPFB2 / MakeHuman CC0, animasi dan rambu\nQuaternius (modular_men, modular_women, UAL1, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nBangunan, kendaraan, pengendara, vegetasi dan properti:\nSculta (wrong-nebula/sculta) + Blender 5 (bpy)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nTapak bangunan dan ruas jalan di sekitar distrik:\n© OpenStreetMap contributors (ODbL 1.0)\nhttps://www.openstreetmap.org/copyright\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh 100% fiktif."),
+            Text::new("INFO LOKER v0.31\nEngine: Rust + Bevy 0.20.1 (Vulkan)\n\nKarakter MPFB2 / MakeHuman CC0, animasi dan rambu\nQuaternius (modular_men, modular_women, UAL1, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nBangunan, kendaraan, pengendara, vegetasi dan properti:\nSculta (wrong-nebula/sculta) + Blender 5 (bpy)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nTapak bangunan dan ruas jalan di sekitar distrik:\n© OpenStreetMap contributors (ODbL 1.0)\nhttps://www.openstreetmap.org/copyright\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh 100% fiktif."),
             tf(&fonts.body, 12.0),
             TextColor(C_TEXT),
         ));

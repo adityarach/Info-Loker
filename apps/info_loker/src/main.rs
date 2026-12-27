@@ -78,12 +78,14 @@ fn save_on_close(
 fn capture_debug_frame(
     mut commands: Commands,
     mut frame: Local<u32>,
+    session: Res<GameSession>,
     mut exit: MessageWriter<AppExit>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
     *frame += 1;
     // Beri waktu untuk pemuatan glTF dan kompilasi shader karakter.
-    if *frame == 240 {
+    let target = if session.phase == state::GamePhase::CharCreator { 440 } else { 240 };
+    if *frame == target {
         let path = std::env::var_os("INFO_LOKER_CAPTURE").expect("lokasi screenshot");
         commands
             .spawn(Screenshot::primary_window())
@@ -93,7 +95,7 @@ fn capture_debug_frame(
                     exit.write(AppExit::Success);
                 },
             );
-    } else if *frame > 480 {
+    } else if *frame > target + 240 {
         exit.write(AppExit::error());
     }
 }
@@ -137,6 +139,7 @@ fn main() {
             }),
         MaterialPlugin::<world_view::Sky>::default(),
         FrameTimeDiagnosticsPlugin::default(),
+        creator::studio_plugin,
     ))
     .insert_resource(ClearColor(Color::srgb(0.68, 0.82, 0.94)))
     .insert_resource(GlobalAmbientLight {

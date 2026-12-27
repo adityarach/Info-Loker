@@ -2,7 +2,7 @@
 
 > *Game simulasi karier 3rd-person bernuansa Indonesia: dari tukang parkir sampai bos tambang... atau bangkrut, terlilit pinjol, kena tipu "loker abal-abal".*
 
-**Vertical Slice v0.30** · 26 Desember 2026 · Windows
+**Vertical Slice v0.31** · 26 Desember 2026 · Windows
 
 [Karakter](screenshots/12_faces.png) · [Pasar](screenshots/29_bonus_pasar.png) · [Simpang](screenshots/30_bonus_simpang.png) · [Gang](screenshots/31_bonus_gang.png) · [Arteri](screenshots/32_bonus_arteri.png)
 
@@ -13,6 +13,17 @@ Proyek Windows memakai Bevy untuk permainan dan Blender untuk pembuatan model. D
 Peta dan minimap mengikuti geometri distrik. Rute angkot dan ambulans memakai lajur kiri dengan dua titik putar balik. [Lihat contoh rute halte seberang](screenshots/28_map_angkot.png).
 
 (Prototipe peta OSM v0.6 tersimpan aman di branch `archive/v0.6-osm-prototype`. Screenshot terbaru selalu menggantikan versi lama di folder **`screenshots/`**.)
+
+## Ruang Gaya
+
+Tekan `U` di menu utama, saat jeda, atau di dekat kos. Nomor slot ada di atas panel kiri. Saat memulai karier, pilih profil dan barang gratis dulu. Setelah karier dimulai, uang belanja diambil dari saldo slot aktif.
+
+- Atur model, kulit, mata, empat proporsi tubuh, empat bentuk awal wajah, 14 detail wajah, rambut, alis dan kumis. Putar dengan `Q` dan `E` atau seret karakter. Gunakan `1` sampai `4` untuk kamera wajah, dada, seluruh tubuh dan kaki.
+- Coba pakaian, sepatu dan aksesori. Lihat harga tiap barang, total dan sisa saldo di kanan. Pilih **Tinjau pembelian** lalu **Bayar & pakai**, atau tekan `Enter` untuk tiap tahap. Pilihan yang sudah dimiliki bisa langsung disimpan.
+- Saldo kurang akan membatalkan pembayaran. **Milikku** melepas barang yang belum dibeli. `Esc` membatalkan konfirmasi, lalu `Esc` lagi mengembalikan tampilan awal.
+- Hak pakai mengikuti model barang di karier itu, termasuk saat mengganti warna atau model tubuh. Paket SakuOS membuka komponennya di Ruang Gaya. Membeli potongan terpisah tidak memberi bonus reputasi paket. Karier baru mulai dengan inventaris baru.
+
+Versi sebelum Ruang Gaya tersimpan di [archive/v0.30-sakuos](https://github.com/adityarach/Info-Loker/tree/archive/v0.30-sakuos).
 
 ## Cara Main Sekarang (Windows)
 

@@ -753,6 +753,8 @@ pub struct GameSession {
     pub housing_tier: u8,
     pub vehicle_tier: u8,
     pub outfit_mask: u8,
+    pub wardrobe: il_platform::Wardrobe,
+    pub reload_look: bool,
     pub active_outfit: usize,
     pub pending_outfit: Option<usize>,
     pub achievements: Vec<String>,
@@ -861,6 +863,8 @@ impl GameSession {
             housing_tier: 0,
             vehicle_tier: 0,
             outfit_mask: 1,
+            wardrobe: il_platform::Wardrobe::default(),
+            reload_look: false,
             active_outfit: 0,
             pending_outfit: None,
             achievements: Vec::new(),
@@ -1218,7 +1222,10 @@ impl GameSession {
                 };
                 self.phase = GamePhase::Playing;
             }
-            "creator_male" | "creator_alt" | "creator_full" | "creator_female" | "creator_sweater" | "creator_shorts" => {
+            "creator_male" | "creator_ibot" | "creator_alt" | "creator_full" | "creator_female" | "creator_sweater" | "creator_shorts" | "studio" | "studio_poor" | "studio_body" | "studio_style" | "studio_face" | "studio_shoes" => {
+                if mode.starts_with("studio") {
+                    self.run.uang = if mode == "studio_poor" { 10_000 } else { 650_000 };
+                }
                 self.board_seen = true;
                 self.phase = GamePhase::CharCreator;
             }
@@ -1821,7 +1828,7 @@ impl GameSession {
                 }
             }
             "new_outfit" => {
-                if self.outfit_mask > 1 {
+                if self.outfit_mask > 1 || !self.wardrobe.owned.is_empty() {
                     1.0
                 } else {
                     0.0
@@ -1873,7 +1880,7 @@ impl GameSession {
                 "first_upgrade" => {
                     self.has_shoes || self.has_fan || self.has_vest || self.has_laptop
                 }
-                "new_outfit" => self.outfit_mask > 1,
+                "new_outfit" => self.outfit_mask > 1 || !self.wardrobe.owned.is_empty(),
                 "cash_1m" => self.run.uang >= 1_000_000,
                 "upgrade_home" => self.housing_tier >= 1,
                 "first_vehicle" => self.vehicle_tier >= 1,
@@ -2030,6 +2037,8 @@ impl GameSession {
         let Some(info) = OUTFIT_ITEMS.get(idx).copied() else {
             return false;
         };
+        let previous = (self.run.clone(), self.wardrobe.clone(), self.outfit_mask,
+            self.active_outfit, self.achievements.clone(), self.achievement_toast.clone());
         let bit = 1u8 << (idx.min(7));
         let owned = (self.outfit_mask & bit) != 0;
         if !owned {
@@ -2051,9 +2060,19 @@ impl GameSession {
             self.toast = format!("Memakai {}.", info.name);
         }
         self.active_outfit = idx;
+        self.wardrobe.active_set = Some(idx);
+        let mut look = crate::creator::HeroAppearance::from_session(self);
+        look.apply_set(&info);
+        self.wardrobe.appearance = look.serialize();
         self.pending_outfit = Some(idx);
         self.check_achievements();
         self.persist_save();
+        if self.save_failed {
+            (self.run, self.wardrobe, self.outfit_mask, self.active_outfit,
+                self.achievements, self.achievement_toast) = previous;
+            self.pending_outfit = None;
+            return false;
+        }
         true
     }
 
@@ -2135,6 +2154,13 @@ impl GameSession {
             &self.content.backgrounds()[self.selected_bg_idx % self.content.backgrounds().len()];
         let sim = Sim::new(&self.content, seed);
         self.run = sim.start_run(&bg.id);
+        let mut start = crate::creator::HeroAppearance::load(&self.storage, self.save_slot);
+        start.clear_paid();
+        self.wardrobe.active_set = (start.top_idx == 0 && start.top_color_idx == 1 &&
+            start.bottom_idx == 0 && start.bottom_color_idx == 0).then_some(0);
+        self.active_outfit = self.wardrobe.active_set.unwrap_or(usize::MAX);
+        self.wardrobe.appearance = start.serialize();
+        self.reload_look = true;
         self.rng = Rng::new(seed.wrapping_add(17));
         self.phase = if self.help_seen {
             GamePhase::Playing
@@ -2155,6 +2181,7 @@ impl GameSession {
             Ok(Some((loaded, snapshot))) => {
                 self.reset_session();
                 self.run = loaded;
+                self.reload_look = true;
                 if let Some(snap) = snapshot {
                     self.player_pos = Vec2::new(snap.player_x, snap.player_z);
                     self.player_yaw = snap.player_yaw;
@@ -2191,6 +2218,8 @@ impl GameSession {
                         self.housing_tier = p.housing_tier.min((HOUSING_TIERS.len() - 1) as u8);
                         self.vehicle_tier = p.vehicle_tier.min((VEHICLE_TIERS.len() - 1) as u8);
                         self.outfit_mask = p.outfit_mask | 1;
+                        self.wardrobe = p.wardrobe;
+                        self.active_outfit = self.wardrobe.active_set.unwrap_or(usize::MAX);
                         self.achievements = p.achievements;
                         self.claimed_achievements = p.claimed_achievements;
                         self.total_parked_all = p.total_parked_all;
@@ -2229,6 +2258,12 @@ impl GameSession {
                 } else {
                     self.refresh_listings();
                     self.board_seen = true;
+                }
+                if self.wardrobe.appearance.is_empty() {
+                    // Keep the worn pieces from a v0.30 career exactly once.
+                    let prior=crate::creator::HeroAppearance::from_session(self);
+                    self.wardrobe.appearance=prior.serialize();
+                    self.wardrobe.owned=prior.legacy_items();
                 }
                 self.phase = if self.run.is_finished() {
                     GamePhase::Ending
@@ -3041,6 +3076,7 @@ impl GameSession {
                 housing_tier: self.housing_tier,
                 vehicle_tier: self.vehicle_tier,
                 outfit_mask: self.outfit_mask,
+                wardrobe: self.wardrobe.clone(),
                 achievements: self.achievements.clone(),
                 claimed_achievements: self.claimed_achievements.clone(),
                 total_parked_all: self.total_parked_all,

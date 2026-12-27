@@ -202,6 +202,8 @@ pub struct SessionProgress {
     #[serde(default)]
     pub outfit_mask: u8,
     #[serde(default)]
+    pub wardrobe: Wardrobe,
+    #[serde(default)]
     pub achievements: Vec<String>,
     #[serde(default)]
     pub claimed_achievements: Vec<String>,
@@ -209,6 +211,14 @@ pub struct SessionProgress {
     pub total_parked_all: u32,
     #[serde(default)]
     pub total_angkot_stops_all: u32,
+}
+
+/// Stored with the same atomic write as the career balance.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Wardrobe {
+    pub appearance: String,
+    pub owned: Vec<String>,
+    pub active_set: Option<usize>,
 }
 
 /// Satu penulisan untuk saldo, inventaris, dan dunia. Format lama tetap dapat dibaca.

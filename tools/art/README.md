@@ -2,6 +2,17 @@
 
 Game membaca GLB dari `apps/info_loker/assets/models/kota/` serta papan loker dan tiang dari kit Sculta di `models/kit/`. Jalankan perintah berikut dari direktori utama proyek. Blender dipakai melalui modul Python `bpy` 5.0.1.
 
+## Ruang Gaya v0.31
+
+Untuk membuat ulang model editor dan pemain, siapkan kedua `hero_creator_*.glb` yang sudah melewati tahap `fit_cast.py` di bawah. Gunakan NumPy, SciPy dan Pillow. Untuk mempertahankan tekstur hasil penyuntingan saat ini cukup jalankan perintah verifikasi saja. Pembuatan ulang memakai tekstur, rambut dan bahan dari ekspor sumber yang tersedia saat dijalankan.
+
+```powershell
+python tools/art/wardrobe.py
+python tools/art/wardrobe.py --verify
+```
+
+Sumber alternatif dapat diberikan dengan `--source DIREKTORI`. Hasil `hero_studio_male.glb` dan `hero_studio_female.glb` terpisah dari ekspor awal. Kedua model menggunakan 11 klip sumber. Target kedipan harus terakhir pada HeroBody. Target bahu dan pinggang juga dipasang pada pakaian. Hair_6 khusus untuk penutup kepala. Saat menambah barang, samakan nama bagian dengan logika visibilitas di `creator.rs` dan pertahankan ID barang lama di `creator/shop.rs` untuk kompatibilitas inventaris.
+
 ## Karakter MPFB2 v0.30
 
 Game memuat delapan model `npc_*.glb` dan dua model `hero_creator_*.glb`. Model dasar diekspor lewat `build_mpfb_hero.py` dan `build_mpfb_npcs.py` dari Blender dengan MPFB2. Untuk mengulangi tahap akhir, salin ekspor awal dari commit `e7c7cbd` ke `target/mpfb-v029` atau gunakan ekspor Blender baru dengan rig dan nama bagian yang sama. Jalankan dari akar proyek dengan NumPy dan SciPy terpasang.
