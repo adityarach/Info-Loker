@@ -691,19 +691,19 @@ pub fn setup_creator_studio(
         (
             Vec3::new(1.45, 2.15, 1.45),
             Color::srgb(1.0, 0.94, 0.87),
-            78_000.0,
+            91_000.0,
             9.0,
         ),
         (
             Vec3::new(-1.75, 1.65, 1.40),
             Color::srgb(0.82, 0.90, 1.0),
-            30_000.0,
+            42_000.0,
             9.0,
         ),
         (
-            Vec3::new(-0.45, 1.95, -0.95),
+            Vec3::new(-0.75, 2.20, -0.68),
             Color::srgb(0.95, 0.97, 1.0),
-            58_000.0,
+            46_000.0,
             8.0,
         ),
         (
@@ -1052,7 +1052,9 @@ pub fn sync_hero_appearance(
     }
 
     // Lazy-spawn model preview studio saat pertama kali membuka Ruang Gaya
-    if session.phase == GamePhase::CharCreator && creator_slot_q.is_empty() {
+    if session.phase == GamePhase::CharCreator && creator_slot_q.is_empty()
+        && cstate.last_gender == Some(appearance.female)
+    {
         let key = appearance.model_key();
         let path = appearance.model_path();
         if let (Some(bank), Some(g)) = (
@@ -1132,8 +1134,17 @@ pub fn sync_hero_appearance(
     // The GLB material assets may finish loading after the scene entities.
     // Always retry unresolved bindings and only write actual changes.
     // Terapkan visibilitas part, MorphWeights wajah, dan warna PBR setiap frame saat scene baru masuk / berubah
-    let roots: Vec<Entity> = creator_slot_q.iter().chain(player_slot_q.iter()).collect();
-    for root in roots {
+    let studio = session.phase == GamePhase::CharCreator;
+    for (root, preview) in creator_slot_q.iter().map(|e| (e, true))
+        .chain(player_slot_q.iter().map(|e| (e, false)))
+    {
+        // NoFrustumCulling keeps skinned sleeves visible, so explicitly hide the
+        // unused rig. Re-apply its preview choices when it becomes visible.
+        if let Ok(mut vis) = vis_q.get_mut(root) {
+            let visible = if studio == preview { Visibility::Inherited } else { Visibility::Hidden };
+            if *vis != visible { *vis = visible; }
+            if visible == Visibility::Hidden { continue; }
+        }
         for entity in children_q.iter_descendants(root) {
             // 1. Toggle modular meshes by exact Blender node name
             if let Ok(name) = names_q.get(entity) {
@@ -1335,6 +1346,7 @@ pub fn sync_hero_appearance(
 }
 
 pub fn update_creator_camera(
+    time: Res<Time>,
     session: Res<GameSession>,
     appearance: Res<HeroAppearance>,
     cstate: Res<CreatorState>,
@@ -1356,8 +1368,15 @@ pub fn update_creator_camera(
     };
     let look_at = STUDIO + Vec3::new(-0.063 * z, y, 0.);
     let cam_pos = look_at + Vec3::new(0., rise, z);
-    ctf.translation = cam_pos;
-    ctf.look_at(look_at, Vec3::Y);
+    // Jump only on entry from the street, never interpolate through the floor.
+    let target = Transform::from_translation(cam_pos).looking_at(look_at,Vec3::Y);
+    if (ctf.translation.y - STUDIO.y).abs() > 4. {
+        *ctf = target;
+    } else {
+        let amount = 1.-(-13.*time.delta_secs()).exp();
+        ctf.translation = ctf.translation.lerp(target.translation,amount);
+        ctf.rotation = ctf.rotation.slerp(target.rotation,amount);
+    }
 }
 
 pub fn rebuild_creator_ui(

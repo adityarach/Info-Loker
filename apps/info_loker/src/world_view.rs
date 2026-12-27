@@ -533,6 +533,7 @@ pub struct FollowCamera {
     pub pitch: f32,
     pub distance: f32,
     arm: f32,
+    zoom: f32,
     focus_y: Option<f32>,
     focus_xz: Option<Vec2>,
 }
@@ -1146,7 +1147,7 @@ pub fn setup_world(
             ));
         });
 
-    // Matahari tropis + 4-cascade shadow mapping 4096px + Contact Shadows tajam!
+    // Detail penuh saat mulai. F8 mengurangi jangkauan bayangan.
     commands.spawn((
         SunLight,
         DirectionalLight {
@@ -1158,14 +1159,7 @@ pub fn setup_world(
             color: Color::srgb(1.0, 0.92, 0.78),
             ..default()
         },
-        CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            minimum_distance: 0.4,
-            first_cascade_far_bound: 10.0,
-            maximum_distance: 95.0,
-            overlap_proportion: 0.25,
-        }
-        .build(),
+        sun_cascades(true),
         Transform::from_xyz(34.0, 48.0, 38.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
@@ -1209,16 +1203,7 @@ pub fn setup_world(
                 sharpening_strength: 0.28,
                 denoise: true,
             },
-            ScreenSpaceAmbientOcclusion {
-                quality_level: ScreenSpaceAmbientOcclusionQualityLevel::Medium,
-                radius: 0.65,
-                constant_object_thickness: 0.25,
-            },
-            ContactShadows {
-                linear_steps: 12,
-                thickness: 0.08,
-                length: 0.28,
-            },
+            detail_passes(),
             ShadowFilteringMethod::Gaussian,
             EnvironmentMapLight {
                 diffuse_map: env_set.day.diffuse.clone(),
@@ -1254,14 +1239,56 @@ pub fn setup_world(
                 },
                 pitch: 0.128,
                 arm: 0.,
+                zoom: 0.,
                 focus_y: None,
                 focus_xz: None,
-                distance: if session.player_pos.y > 9. { 7.1 } else { 5.5 },
+                distance: if session.player_pos.y > 9. { 6.6 } else { 4.55 },
             },
             Transform::from_xyz(sp.x - 5.4, py + 2.3, sp.y + 1.4)
                 .looking_at(Vec3::new(sp.x + 4.8, py + 1.55, sp.y - 1.5), Vec3::Y),
         ),
     ));
+}
+
+fn sun_cascades(full:bool) -> bevy::light::CascadeShadowConfig {
+    CascadeShadowConfigBuilder {
+        num_cascades: if full {4} else {2},
+        minimum_distance: 0.4,
+        first_cascade_far_bound: if full {10.} else {14.},
+        maximum_distance: if full {95.} else {45.},
+        overlap_proportion: 0.25,
+    }.build()
+}
+
+fn detail_passes() -> impl Bundle {
+    (
+        ScreenSpaceAmbientOcclusion {
+            quality_level: ScreenSpaceAmbientOcclusionQualityLevel::Medium,
+            radius: 0.65,
+            constant_object_thickness: 0.25,
+        },
+        ContactShadows { linear_steps: 12, thickness: 0.08, length: 0.28 },
+    )
+}
+
+/// Keep nearby shadows, daylight and antialiasing on slower GPUs.
+pub fn toggle_detail(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut commands: Commands,
+    mut session: ResMut<GameSession>,
+    camera: Query<(Entity, Has<ContactShadows>), With<FollowCamera>>,
+    sun: Query<Entity, With<SunLight>>,
+) {
+    if !keys.just_pressed(KeyCode::F8) { return; }
+    let Ok((id, high)) = camera.single() else { return; };
+    for entity in &sun { commands.entity(entity).insert(sun_cascades(!high)); }
+    if high {
+        commands.entity(id).remove::<(ScreenSpaceAmbientOcclusion, ContactShadows)>();
+        session.toast = "Grafis ringan aktif. [F8] untuk detail penuh.".into();
+    } else {
+        commands.entity(id).insert(detail_passes());
+        session.toast = "Detail penuh aktif. [F8] untuk grafis ringan.".into();
+    }
 }
 
 pub(crate) fn tile_cuboid_uv(sx: f32, sy: f32, sz: f32, tile_m: f32) -> Mesh {
@@ -3267,7 +3294,7 @@ pub struct DriveSensors<'w, 's> {
     boot: Option<Res<'w, crate::creator::VisualBootState>>,
     sfx: ResMut<'w, SfxQueue>,
     signal: Option<Res<'w, TrafficSignal>>,
-    velocity: Local<'s, Vec2>,
+    footwork: Local<'s, crate::locomotion::Footwork>,
     red_light_cd: Local<'s, f32>,
 }
 
@@ -3315,6 +3342,9 @@ pub fn move_player_angkot_and_camera(
         session.phase,
         GamePhase::Jakarta | GamePhase::Sleeping | GamePhase::CharCreator
     ) {
+        sensors.footwork.reset();
+        mouse_motion.clear();
+        mouse_wheel.clear();
         return;
     }
     session.tick_clock(time.delta_secs());
@@ -3340,7 +3370,7 @@ pub fn move_player_angkot_and_camera(
     // Posisi sesi juga berlaku saat kendaraan ditinggal, setelah tidur, atau saat memuat save.
     let driving = session.driving_angkot || session.driving_ambulans;
     if driving || session.phase != GamePhase::Playing {
-        *sensors.velocity = Vec2::ZERO;
+        sensors.footwork.reset();
     }
     *player_vis = Visibility::Visible;
     if !driving && player_tf.translation.xz() != session.player_pos {
@@ -3594,7 +3624,7 @@ pub fn move_player_angkot_and_camera(
             let face = angle(WARUNG_POS - session.player_pos);
             session.player_yaw = follow(session.player_yaw, face, 8.0, dt);
             player_tf.rotation = Quat::from_rotation_y(session.player_yaw);
-            *sensors.velocity = Vec2::ZERO;
+            sensors.footwork.reset();
         } else {
             // Jalan kaki normal dengan bonus sepatu kerja!
             let forward = Vec3::new(-cam.yaw.sin(), 0.0, -cam.yaw.cos());
@@ -3617,26 +3647,13 @@ pub fn move_player_angkot_and_camera(
                 * if session.has_shoes { 1.15 } else { 1. }
                 * session.vehicle_info().speed_mult;
             let intent = dir.xz().normalize_or_zero();
-            let heading = crate::motion::direction(session.player_yaw);
-            let facing = heading.dot(intent).max(0.);
-            // Responsif saat berbelok kiri/kanan (A/D) tanpa anjlok kecepatan atau perang yaw!
-            let target = intent * speed * (0.78 + 0.22 * facing);
-            if intent != Vec2::ZERO {
-                session.player_yaw = follow(session.player_yaw, angle(intent), 12.5, dt);
-            }
-            *sensors.velocity = sensors.velocity.lerp(
-                target,
-                1. - (-dt * if target == Vec2::ZERO { 16. } else { 12. }).exp(),
-            );
-            if sensors.velocity.length() < 0.035 {
-                *sensors.velocity = Vec2::ZERO;
-            }
+            let requested = sensors.footwork.advance(&mut session.player_yaw, intent, speed, dt);
             let old = session.player_pos;
             session.wrong_way = false;
-            let p = contacts.walk(player_id, old, *sensors.velocity * dt, &colliders.boxes);
-            let actual = (p - old) / dt.max(0.0001);
-            anim.stride_filtered(actual.length(), dt);
-            player_tf.rotation = Quat::from_rotation_y(session.player_yaw);
+            let p = contacts.walk(player_id, old, requested, &colliders.boxes);
+            let moved = p - old;
+            anim.stride_filtered(moved.length() / dt.max(0.0001), dt);
+            player_tf.rotation = sensors.footwork.resolve(requested, moved, session.player_yaw);
             let y = if crate::local::stop(session.active_district).paved(p)
                 && ground_height(p.x, p.y) < 0.025
             {
@@ -3753,26 +3770,22 @@ pub fn move_player_angkot_and_camera(
         } else if session.driving_angkot {
             angkot_tf.translation + Vec3::new(0.0, 1.8, 0.0)
         } else {
-            player_tf.translation + Vec3::new(0.0, 1.38, 0.0)
+            player_tf.translation + Vec3::new(0.0, 1.29*player_tf.scale.y, 0.0)
         };
         let dist = if session.driving_angkot || session.driving_ambulans {
             cam.distance.max(9.2)
         } else {
             cam.distance
         };
+        cam.zoom = if cam.zoom <= 0. { dist } else {
+            cam.zoom + (dist-cam.zoom)*(1.-(-12.*dt).exp())
+        };
+        let dist=cam.zoom;
         let offset = Vec3::new(
             cam.yaw.sin() * cam.pitch.cos() * dist,
             cam.pitch.sin() * dist + 0.45,
             cam.yaw.cos() * cam.pitch.cos() * dist,
         );
-        // Continuous slab intersection prevents 15 cm camera steps at walls.
-        let limit = crate::motion::camera_limit(focus_pos, offset, CAM_RADIUS, &colliders.boxes);
-        let requested = limit * offset.length();
-        if cam.arm <= 0. || requested < cam.arm {
-            cam.arm = requested;
-        } else {
-            cam.arm += (requested - cam.arm) * (1. - (-6. * dt).exp());
-        }
         let prev_xz = cam.focus_xz.unwrap_or(focus_pos.xz());
         let smooth_xz = if prev_xz.distance_squared(focus_pos.xz()) > 16.0 {
             focus_pos.xz()
@@ -3785,6 +3798,14 @@ pub fn move_player_angkot_and_camera(
         let previous = cam.focus_y.unwrap_or(focus_pos.y);
         focus_pos.y = previous + (focus_pos.y - previous) * (1. - (-14. * dt).exp());
         cam.focus_y = Some(focus_pos.y);
+        // Test the actual, damped camera path. An unsmoothed ray misses corners.
+        let limit = crate::motion::camera_limit(focus_pos, offset, CAM_RADIUS, &colliders.boxes);
+        let requested = limit * offset.length();
+        if cam.arm <= 0. || requested < cam.arm {
+            cam.arm = requested;
+        } else {
+            cam.arm += (requested - cam.arm) * (1. - (-6. * dt).exp());
+        }
         let target_cam = focus_pos + offset.normalize_or_zero() * cam.arm;
         cam_tf.translation = Vec3::new(target_cam.x, target_cam.y.max(0.75), target_cam.z);
         // Keep the camera above the paving without losing upward pitch.

@@ -43,8 +43,8 @@ impl AnimClip {
     pub fn cycle(self) -> Option<(f32, f32)> {
         match self {
             Self::Walk => Some((32. / 24., 0.0)),
-            Self::Jog => Some((22. / 24., 0.0)),
-            Self::Sprint => Some((16. / 24., 0.0)),
+            Self::Jog => Some((22. / 24., 3. / 22.)),
+            Self::Sprint => Some((16. / 24., 2. / 16.)),
             _ => None,
         }
     }
@@ -52,7 +52,9 @@ impl AnimClip {
     fn match_stride(self, next: Self, seconds: f32) -> Option<f32> {
         let (period, offset) = self.cycle()?;
         let (next_period, next_offset) = next.cycle()?;
-        Some((seconds / period - offset + next_offset).rem_euclid(1.) * next_period)
+        let phase = (seconds / period - offset).rem_euclid(1.);
+        let phase = if phase > 0.99999 { 0. } else { phase };
+        Some((phase + next_offset).rem_euclid(1.) * next_period)
     }
 
     pub fn index(self) -> usize {
@@ -146,7 +148,7 @@ impl CharAnimState {
             return;
         }
         // Grounded shoe travel measured over the Walk contact interval.
-        let walk_rate = 1.15;
+        let walk_rate = 1.19;
         let threshold = match self.desired {
             AnimClip::Idle => 0.20,
             _ => 0.08,
@@ -166,15 +168,15 @@ impl CharAnimState {
         } else if speed < jog {
             (AnimClip::Walk, walk_rate)
         } else if speed < sprint {
-            (AnimClip::Jog, 3.9)
+            (AnimClip::Jog, 2.85)
         } else {
-            (AnimClip::Sprint, 6.2)
+            (AnimClip::Sprint, 4.8)
         };
         self.set_locomotion(clip);
         self.pace = if clip == AnimClip::Idle {
             1.
         } else {
-            (speed / normal).clamp(0.66, 1.38)
+            (speed / normal).clamp(0.36, 1.56)
         };
     }
 
@@ -187,6 +189,10 @@ impl CharAnimState {
 
     pub fn set_locomotion(&mut self, clip: AnimClip) {
         if self.one_shot_timer <= 0.0 {
+            if clip.cycle().is_none() {
+                self.pace = 1.;
+                if !matches!(clip, AnimClip::Idle) { self.gait_speed=0.; }
+            }
             self.desired = clip;
             self.loop_clip = true;
         }
@@ -326,6 +332,7 @@ pub fn update_char_animations(
             st.one_shot_timer = (st.one_shot_timer - dt).max(0.0);
         }
     }
+    if let Some(sync) = hero_sync.as_deref_mut() { sync.active = false; }
     for (link, mut player, mut transitions) in &mut players {
         let Ok(mut st) = states.get_mut(link.rig_root) else {
             continue;
@@ -343,11 +350,11 @@ pub fn update_char_animations(
             if player_q.contains(link.rig_root)
                 && let Some(sync) = hero_sync.as_deref_mut()
             {
-                if let (Some((period, _)), Some(active)) =
+                if let (Some((period, offset)), Some(active)) =
                     (st.desired.cycle(), player.animation(node))
                 {
                     sync.clip = Some(st.desired);
-                    sync.phase = (active.seek_time() / period).rem_euclid(1.0);
+                    sync.phase = (active.seek_time() / period - offset).rem_euclid(1.0);
                     sync.speed = st.pace;
                     sync.active = true;
                 } else {
@@ -372,6 +379,13 @@ pub fn update_char_animations(
             } else {
                 140
             });
+        // Keep both feet in phase for the entire crossfade, not just its first pose.
+        if let Some(old) = st.current
+            && let (Some((a,_)),Some((b,_))) = (old.cycle(),st.desired.cycle())
+            && let Some(outgoing) = player.animation_mut(set.nodes[old.index()])
+        {
+            outgoing.set_speed(st.pace*a/b);
+        }
         let active = transitions.play(&mut player, node, blend);
         if let Some(t) = seek {
             active.set_seek_time(t);
@@ -449,6 +463,18 @@ mod tests {
         assert_eq!(face[..10],[0.4;10]);
         assert!(face[10] > 0.99);
         assert_eq!(face[10],app.world().get::<MorphWeights>(lashes).unwrap().weights()[0]);
+    }
+
+    #[test]
+    fn gait_cadence_tracks_travel_and_recovers_after_stopping() {
+        let mut st=super::CharAnimState::new("test",Idle);
+        for (v,clip,rate) in [(1.62,Walk,1.19),(3.,Jog,2.85),(5.65,Sprint,4.8)]{
+            st.stride(v);
+            assert_eq!(st.desired,clip);
+            assert!((st.pace*rate-v).abs()<0.001);
+        }
+        st.set_locomotion(Idle);
+        assert_eq!(st.pace,1.);
     }
 
     #[test]

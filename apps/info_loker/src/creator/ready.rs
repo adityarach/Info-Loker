@@ -73,7 +73,7 @@ fn check(cache: Res<PipelineCache>, ready: Res<Prepared>, mut n: Local<u32>) {
 
 fn setup(mut commands: Commands, assets: Res<AssetServer>, boot: Res<VisualBootState>) {
     let bold: Handle<Font> = assets.load("fonts/Poppins-Bold.ttf");
-    let body: Handle<Font> = assets.load("fonts/PlusJakartaSans-Medium.ttf");
+    let body: Handle<Font> = assets.load("fonts/Poppins-Regular.ttf");
     // Tirai loading awal pada Frame 1: mencegah layar hitam kosong dan menahan audio.
     commands
         .spawn((

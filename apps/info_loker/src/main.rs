@@ -10,6 +10,7 @@ mod district_theme;
 mod effects;
 mod jakarta;
 mod local;
+mod locomotion;
 mod motion;
 mod navigation;
 mod neighbourhood;
@@ -115,6 +116,35 @@ fn capture_debug_frame(
     }
 }
 
+/// Deterministic local playtest through the real input, contacts and animation systems.
+fn stride_capture(
+    mut frame: Local<u32>,
+    mut samples: Local<Vec<f32>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut camera: Query<&mut world_view::FollowCamera>,
+    real: Res<Time<Real>>,
+    session: Res<GameSession>,
+    player: Query<&anims::CharAnimState, With<world_view::Player>>,
+) {
+    *frame += 1;
+    match *frame {
+        1 => {
+            if std::env::var("INFO_LOKER_DEBUG").as_deref()==Ok("stride_lite") { keys.press(KeyCode::F8); }
+            if let Ok(mut cam)=camera.single_mut(){cam.yaw=-std::f32::consts::FRAC_PI_4;}
+        }
+        213 => {keys.press(KeyCode::KeyW); keys.press(KeyCode::KeyD);}
+        244 => keys.press(KeyCode::ShiftLeft),
+        280 => {
+            samples.sort_by(f32::total_cmp);
+            if let Ok(st)=player.single(){
+                println!("Playtest p50={:.1} ms p95={:.1} ms, {:?}, pos {:?}",samples[44],samples[84],st.desired,session.player_pos);
+            }
+        }
+        _=>{}
+    }
+    if (190..280).contains(&*frame){ samples.push(real.delta_secs()*1000.); }
+}
+
 fn main() {
     let mut session = GameSession::init();
     session.apply_debug_env();
@@ -123,6 +153,10 @@ fn main() {
     if std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
         // Deterministic trip checkpoints, independent of shader compilation time.
         let seconds = match std::env::var("INFO_LOKER_DEBUG").as_deref() {
+            Ok("stride" | "stride_lite") => {
+                app.add_systems(Update, stride_capture.before(world_view::toggle_detail).before(ui::handle_game_input));
+                Some(239./60.)
+            }
             Ok("pelanggan") => Some(3.90),
             Ok("pintu") => Some(13.24),
             Ok("kedatangan") => Some(5.93),
@@ -199,7 +233,7 @@ fn main() {
             anims::link_char_anim_players,
             ui::handle_game_input,
             (district_theme::sync_district_themes, motion::collect_contacts).chain(),
-            world_view::sync_cursor_grab,
+            (world_view::toggle_detail, world_view::sync_cursor_grab).chain(),
             world_view::move_player_angkot_and_camera,
             world_view::update_traffic_signals,
             world_view::update_world_life,

@@ -3826,7 +3826,7 @@ fn build_help_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts, session: &G
                     ("Tab", "Buka HP SakuWarga (Status/Chat/Toko)"),
                     ("M", "Peta kota & koridor Simpang Kemakmuran"),
                     ("O", "Pengaturan audio, sensitivitas, layar"),
-                    ("F5", "Simpan progres manual"),
+                    ("F5 / F8", "Simpan progres / ganti detail grafis"),
                     ("Esc", "Menu Jeda / kembali"),
                 ] {
                     spawn_key_chip(right, fonts, k, d);
