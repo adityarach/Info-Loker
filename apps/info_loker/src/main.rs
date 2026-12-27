@@ -15,6 +15,7 @@ mod motion;
 mod navigation;
 mod neighbourhood;
 mod osm_skyline;
+mod overworld;
 mod parking;
 mod procedural;
 mod sfx;
@@ -231,6 +232,7 @@ fn main() {
         MaterialPlugin::<procedural::ShaftMat>::default(),
         FrameTimeDiagnosticsPlugin::default(),
         creator::studio_plugin,
+        overworld::plugin,
     ))
     .insert_resource(ClearColor(Color::srgb(0.68, 0.82, 0.94)))
     .insert_resource(GlobalAmbientLight {
@@ -322,11 +324,11 @@ fn main() {
                 ui::animate_board_flyers,
                 sfx::sync_audio_and_window,
                 sfx::flush_sfx,
-                save_on_close,
             )
                 .chain(),
         )
-            .chain(),
+            .chain()
+            .run_if(overworld::city),
     )
     .add_systems(
         PostUpdate,
@@ -334,5 +336,6 @@ fn main() {
             .after(bevy::app::AnimationSystems)
             .before(bevy::transform::TransformSystems::Propagate),
     )
+    .add_systems(Update, save_on_close)
     .run();
 }

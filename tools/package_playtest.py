@@ -14,6 +14,11 @@ Ikuti penanda kuning ke tempat kerja. Tekan E untuk berinteraksi.
 H membuka panduan. M membuka peta. F5 menyimpan permainan.
 U membuka Ruang Gaya dari menu, saat jeda atau di dekat kos.
 F8 beralih antara detail penuh dan grafis ringan.
+F10 membuka Jelajah Indonesia. Pilih titik lalu Enter untuk turun ke 3D.
+G memasukkan lintang, bujur. M ke atlas, F10 kembali ke permainan.
+Jelajah memuat data publik dari OpenFreeMap dan Mapzen per wilayah.
+Set INFO_LOKER_OFFLINE=1 untuk memakai hanya data lokal.
+Baca PETA-INDONESIA.md untuk sumber data dan lisensi.
 
 Kredit lengkap tersedia di menu game.
 Karakter MPFB2 / MakeHuman dan animasi Quaternius (CC0).
@@ -33,15 +38,17 @@ def package(profile):
     temp = dest.with_suffix(".tmp")
     with ZipFile(temp, "w", ZIP_DEFLATED, compresslevel=5) as archive:
         archive.write(exe, "info_loker.exe")
+        archive.write(ROOT / "docs/Overworld-Indonesia.md", "PETA-INDONESIA.md")
         archive.writestr("BACA-DULU.txt", NOTES.encode("utf-8-sig"))
         for asset in sorted((APP / "assets").rglob("*")):
-            if asset.is_file() and asset.suffix.lower() in {".glb",".ttf",".wesl",".png"}:
+            if asset.is_file() and asset.suffix.lower() in {".glb",".ttf",".wesl",".png",".mvt",".tsv"}:
                 archive.write(asset, asset.relative_to(APP))
     with ZipFile(temp) as archive:
         bad = archive.testzip()
         if bad:
             raise ValueError(f"CRC gagal untuk {bad}")
-        for file in ["info_loker.exe","assets/fonts/Poppins-Regular.ttf",
+        for file in ["info_loker.exe","assets/indonesia/atlas.png","assets/indonesia/relief.png",
+                     "assets/indonesia/14-13053-8473.mvt","assets/fonts/Poppins-Regular.ttf",
                      "assets/models/kota/hero_studio_male.glb",
                      "assets/models/kota/hero_studio_female.glb"]:
             archive.getinfo(file)

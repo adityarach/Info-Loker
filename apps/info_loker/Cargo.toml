@@ -10,6 +10,9 @@ license = "UNLICENSED"
 publish = false
 
 [dependencies]
+earcutr = "0.5.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
 bevy = { version = "0.20.1", features = ["wav", "jpeg", "png"] }
 il_core = { path = "../../crates/il_core" }
 il_content = { path = "../../crates/il_content" }

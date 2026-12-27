@@ -3272,11 +3272,14 @@ name = "info_loker"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "earcutr",
  "il_content",
  "il_core",
  "il_platform",
  "il_world",
+ "image",
  "osm-baker",
+ "serde_json",
 ]
 
 [[package]]

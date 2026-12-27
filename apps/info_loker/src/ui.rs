@@ -3775,7 +3775,7 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                 } else if session.settings.muted {
                     "Audio dibisukan · Buka Pengaturan [O] untuk menyalakan."
                 } else {
-                    "Musik latar aktif · v0.33 Kota Gemah Ripah"
+                    "[F10] Jelajah Indonesia  ·  Peta OSM dan medan 3D"
                 };
                 bot.spawn((Text::new(note), tf(&fonts.body, 10.5), TextColor(C_GOLD)));
             });
@@ -4358,7 +4358,7 @@ fn build_big_map_card(
             TextColor(C_GOLD),
         ));
         c.spawn((
-            Text::new("Distrik utama: tata kota fiktif bergaya ruko-gang Indonesia · Koridor latihan: Jl. TB Simatupang, Jakarta Selatan © OpenStreetMap contributors (ODbL 1.0)"),
+            Text::new("[F10] Jelajah Indonesia  ·  Distrik lokal fiktif  ·  Koridor TB Simatupang & atlas © OpenStreetMap contributors (ODbL 1.0)"),
             tf(&fonts.body, 10.5),
             TextColor(Color::srgb(0.70, 0.78, 0.76)),
         ));
