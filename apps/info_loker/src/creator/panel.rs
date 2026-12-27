@@ -43,6 +43,7 @@ impl Fonts {
                 ..default()
             },
             TextColor(c),
+            bevy::picking::Pickable::IGNORE,
         ));
     }
 
@@ -52,15 +53,23 @@ impl Fonts {
         let h = if primary { 43. } else { 33. };
         let node = Node {
             height: Px(h),
+            width: if small { Px(32.) } else { Val::Auto },
             min_width: Px(if small { 32. } else { 0. }),
-            flex_basis: Px(0.),
+            flex_shrink: if small { 0. } else { 1. },
+            flex_basis: if small { Px(32.) } else { Px(0.) },
             flex_grow: if small { 0. } else { 1. },
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
-            border_radius: BorderRadius::all(Px(6.)),
+            border: UiRect {
+                top: Px(1.),
+                left: Px(1.),
+                right: Px(1.),
+                bottom: Px(3.5),
+            },
+            border_radius: BorderRadius::all(Px(7.)),
             ..default()
         };
-        p.spawn((Button, node, BackgroundColor(bg), handler(cmd)))
+        p.spawn((Button, node, crate::ui::button_fx(bg, 3.5), handler(cmd)))
             .with_children(|b| {
                 self.label(
                     b,
@@ -81,8 +90,26 @@ impl Fonts {
     }
     fn cycle(&self, p: &mut Parent, title: &str, value: &str, f: Field) {
         row(p, |r| {
-            self.label(r, title, 12., MUTED);
-            self.label(r, value, 13., WHITE);
+            self.label(r, title, 11.5, MUTED);
+            r.spawn((
+                Node {
+                    flex_grow: 1.,
+                    flex_shrink: 1.,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                bevy::picking::Pickable::IGNORE,
+                children![(
+                    Text::new(value),
+                    TextFont {
+                        font: self.bold.clone().into(),
+                        font_size: FontSize::Px(12.2),
+                        ..default()
+                    },
+                    TextColor(WHITE),
+                    bevy::picking::Pickable::IGNORE,
+                )],
+            ));
             self.button(r, "<", Cmd::Cycle(f, -1), SOFT);
             self.button(r, ">", Cmd::Cycle(f, 1), SOFT);
         });
@@ -90,18 +117,30 @@ impl Fonts {
     fn colors(&self, p: &mut Parent, f: Field, idx: usize, colors: &[(&str, [f32; 3])]) {
         row(p, |r| {
             for (i, (_, rgb)) in colors.iter().enumerate() {
-                let [red, g, b] = rgb.map(|v| {
-                    (v / if matches!(f, Field::HairColor) {
-                        2.6
-                    } else {
-                        1.
-                    })
-                    .clamp(0., 1.)
-                });
-                let color = if matches!(f, Field::HatColor) {
-                    Color::linear_rgb(red, g, b)
+                let color = if matches!(f, Field::HairColor) {
+                    const HAIR_SW: [Color; 7] = [
+                        Color::srgb(0.10, 0.10, 0.11),
+                        Color::srgb(0.28, 0.18, 0.12),
+                        Color::srgb(0.48, 0.28, 0.14),
+                        Color::srgb(0.56, 0.20, 0.12),
+                        Color::srgb(0.84, 0.68, 0.34),
+                        Color::srgb(0.68, 0.70, 0.74),
+                        Color::srgb(0.95, 0.96, 0.98),
+                    ];
+                    HAIR_SW[i.min(6)]
+                } else if matches!(f, Field::Eye) {
+                    const EYE_SW: [Color; 5] = [
+                        Color::srgb(0.32, 0.19, 0.10),
+                        Color::srgb(0.62, 0.42, 0.18),
+                        Color::srgb(0.11, 0.10, 0.11),
+                        Color::srgb(0.48, 0.54, 0.60),
+                        Color::srgb(0.36, 0.54, 0.34),
+                    ];
+                    EYE_SW[i.min(4)]
+                } else if matches!(f, Field::HatColor) {
+                    Color::linear_rgb(rgb[0], rgb[1], rgb[2])
                 } else {
-                    Color::srgb(red, g, b)
+                    Color::srgb(rgb[0].clamp(0., 1.), rgb[1].clamp(0., 1.), rgb[2].clamp(0., 1.))
                 };
                 r.spawn((
                     Button,
@@ -109,7 +148,7 @@ impl Fonts {
                         height: Px(28.),
                         flex_grow: 1.,
                         border_radius: BorderRadius::all(Px(6.)),
-                        border: UiRect::all(Px(2.5)),
+                        border: UiRect::all(Px(if i == idx { 3. } else { 1.5 })),
                         ..default()
                     },
                     BackgroundColor(color),
@@ -224,7 +263,7 @@ pub(super) fn draw(
                     }
                 });
             }
-            controls(&ui, p, ap, cs.tab, &bill);
+            controls(&ui, p, ap, cs.tab, cs.preset_idx, &bill);
             row(p, |r| {
                 ui.button(r, "Acak", Cmd::Randomize, SOFT);
                 ui.button(r, "Atur ulang", Cmd::Reset, SOFT);
@@ -390,7 +429,14 @@ pub(super) fn draw(
     });
 }
 
-fn controls(ui: &Fonts, p: &mut Parent, a: &HeroAppearance, tab: CreatorTab, bill: &shop::Quote) {
+fn controls(
+    ui: &Fonts,
+    p: &mut Parent,
+    a: &HeroAppearance,
+    tab: CreatorTab,
+    preset_idx: Option<usize>,
+    bill: &shop::Quote,
+) {
     use CreatorTab::*;
     match tab {
         Identitas => {
@@ -402,7 +448,7 @@ fn controls(ui: &Fonts, p: &mut Parent, a: &HeroAppearance, tab: CreatorTab, bil
             ui.label(p, "BENTUK DASAR WAJAH", 11., MINT);
             row(p, |r| {
                 for (i, t) in ["Asli", "Tegas", "Lembut", "Oval"].iter().enumerate() {
-                    ui.button(r, t, Cmd::Preset(i), SOFT);
+                    ui.choice(r, t, Cmd::Preset(i), preset_idx == Some(i));
                 }
             });
             ui.label(p, "WARNA KULIT", 11., MINT);

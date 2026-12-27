@@ -244,6 +244,248 @@ def bone_frame(direction, hint):
     return Matrix((x, y, z)).transposed()
 
 
+def _eval_periodic(knots, u):
+    """Smooth periodic Catmull-Rom spline over normalized phase u in [0, 1)."""
+    u = u % 1.0
+    n = len(knots)
+    # Find enclosing segment
+    idx = 0
+    for i in range(n):
+        t0 = knots[i][0]
+        t1 = knots[(i + 1) % n][0] + (1.0 if i == n - 1 else 0.0)
+        uu = u + (1.0 if u < knots[0][0] else 0.0)
+        if t0 <= uu <= t1:
+            idx = i
+            local_t = (uu - t0) / max(t1 - t0, 1e-6)
+            break
+    else:
+        local_t = 0.0
+    p0 = knots[(idx - 1) % n][1]
+    p1 = knots[idx][1]
+    p2 = knots[(idx + 1) % n][1]
+    p3 = knots[(idx + 2) % n][1]
+    t = local_t
+    t2 = t * t
+    t3 = t2 * t
+    return 0.5 * (
+        (2.0 * p1)
+        + (-p0 + p2) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+    )
+
+
+def _set_world_bone_rot(dst_rig, db_name, target_world_rot, dst_mw_rot, dst_mw_rot_inv, frame):
+    db_p = dst_rig.pose.bones.get(db_name)
+    if db_p is None:
+        return
+    parent = db_p.parent
+    if parent is None:
+        rest_local = db_p.bone.matrix_local.to_3x3().to_quaternion().to_matrix()
+        basis = rest_local.transposed() @ (dst_mw_rot_inv @ target_world_rot)
+    else:
+        rest_rel = (
+            parent.bone.matrix_local.to_3x3().to_quaternion().to_matrix().transposed()
+            @ db_p.bone.matrix_local.to_3x3().to_quaternion().to_matrix()
+        )
+        par_cur = (dst_mw_rot @ parent.matrix.to_3x3()).to_quaternion().to_matrix()
+        basis = (par_cur @ rest_rel).transposed() @ target_world_rot
+    db_p.rotation_mode = "QUATERNION"
+    db_p.rotation_quaternion = basis.to_quaternion().normalized()
+    db_p.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+    bpy.context.view_layer.update()
+
+
+def _relax_fingers(dst_rig, frame, curl_scale=1.0):
+    """Apply natural relaxed finger curvature so walking/idle hands never look like splayed robot claws."""
+    specs = [
+        ("index", (16.0, 22.0, 14.0)),
+        ("middle", (20.0, 26.0, 16.0)),
+        ("ring", (25.0, 30.0, 18.0)),
+        ("pinky", (30.0, 34.0, 20.0)),
+    ]
+    for side in ("l", "r"):
+        for fname, degs in specs:
+            for seg_i, deg in enumerate(degs, 1):
+                pb = dst_rig.pose.bones.get(f"{fname}_0{seg_i}_{side}")
+                if pb is None:
+                    continue
+                pb.rotation_mode = "QUATERNION"
+                pb.rotation_quaternion = Quaternion((0.0, 0.0, 1.0), math.radians(deg * curl_scale))
+                pb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+        tb = dst_rig.pose.bones.get(f"thumb_02_{side}")
+        if tb is not None:
+            tb.rotation_mode = "QUATERNION"
+            tb.rotation_quaternion = Quaternion((0.0, 0.0, 1.0), math.radians(14.0 * curl_scale))
+            tb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+
+
+def _synthesize_locomotion_clip(dst_rig, name, n_frames, dst_mw_rot, dst_mw_rot_inv, dst_mw_inv):
+    """Synthesize biomechanically grounded, silky-smooth human Walk / Jog / Sprint directly
+    on MPFB2 game_engine rig. Phase 0.00 = Left heel strike, Phase 0.50 = Right heel strike."""
+    # Precompute orthonormal rest world rotation for every target bone + aligned straight hanging arm bases
+    rest_w = {}
+    for b in dst_rig.data.bones:
+        rest_w[b.name] = (dst_mw_rot @ b.matrix_local.to_3x3()).to_quaternion().to_matrix()
+
+    # Align hanging arms straight downward along -Z with palms inward (removes MPFB2 A-pose & 43° elbow rest!)
+    arm_base = {}
+    for side, sgn in (("l", 1.0), ("r", -1.0)):
+        ub = dst_rig.data.bones[f"upperarm_{side}"]
+        lb = dst_rig.data.bones[f"lowerarm_{side}"]
+        hb = dst_rig.data.bones[f"hand_{side}"]
+        u_dir = (dst_mw_rot @ (ub.tail_local - ub.head_local)).normalized()
+        l_dir = (dst_mw_rot @ (lb.tail_local - lb.head_local)).normalized()
+        h_dir = (dst_mw_rot @ (hb.tail_local - hb.head_local)).normalized()
+        hang_dir = Vector((sgn * 0.12, 0.02, -0.99)).normalized()
+        q_u = u_dir.rotation_difference(hang_dir).to_matrix()
+        q_l = l_dir.rotation_difference(hang_dir).to_matrix()
+        q_h = h_dir.rotation_difference(hang_dir).to_matrix()
+        # Gently pronate forearm/hand slightly so palms naturally face the thighs
+        pron = Matrix.Rotation(math.radians(sgn * -16.0), 3, "Z")
+        arm_base[f"upperarm_{side}"] = q_u @ rest_w[f"upperarm_{side}"]
+        arm_base[f"lowerarm_{side}"] = pron @ q_l @ rest_w[f"lowerarm_{side}"]
+        arm_base[f"hand_{side}"] = pron @ q_h @ rest_w[f"hand_{side}"]
+
+    # Biomechanical gait parameters per locomotion mode (Left heel strike = 0.00, Right = 0.50)
+    if name == "Walk":
+        # Clinical casual human gait: subtle hip bounce, weight-absorption knee cushion, soft arm follow-through
+        thigh_k = [(0.00, -21.0), (0.12, -13.0), (0.28, 2.0), (0.46, 16.0), (0.60, 7.0), (0.76, -15.0), (0.91, -23.0)]
+        knee_k = [(0.00, 5.0), (0.13, 15.0), (0.34, 6.0), (0.50, 28.0), (0.68, 52.0), (0.85, 22.0), (0.95, 6.0)]
+        ankle_k = [(0.00, -8.0), (0.09, 1.0), (0.32, -4.0), (0.48, 17.0), (0.62, 10.0), (0.76, -4.0), (0.92, -7.0)]
+        ball_k = [(0.00, 0.0), (0.36, 0.0), (0.48, -24.0), (0.58, -12.0), (0.70, 0.0)]
+        arm_k = [(0.00, 14.0), (0.25, 0.0), (0.50, -16.0), (0.75, -1.0)]
+        elbow_k = [(0.00, 12.0), (0.25, 18.0), (0.52, 28.0), (0.78, 17.0)]
+        bob_amp, bob_base, lat_amp = 0.020, -0.014, 0.022
+        pelv_yaw, pelv_roll, lean = 5.5, 3.6, -2.5
+        arm_abduct = 0.0
+    elif name == "Jog":
+        thigh_k = [(0.00, -31.0), (0.14, -15.0), (0.30, 10.0), (0.46, 28.0), (0.62, 8.0), (0.78, -24.0), (0.92, -33.0)]
+        knee_k = [(0.00, 16.0), (0.15, 34.0), (0.34, 18.0), (0.52, 50.0), (0.69, 82.0), (0.86, 36.0), (0.95, 16.0)]
+        ankle_k = [(0.00, -9.0), (0.12, 4.0), (0.35, 10.0), (0.49, 24.0), (0.68, 10.0), (0.85, -5.0)]
+        ball_k = [(0.00, 0.0), (0.35, 0.0), (0.48, -32.0), (0.60, -10.0), (0.74, 0.0)]
+        arm_k = [(0.00, 28.0), (0.25, 2.0), (0.50, -28.0), (0.75, 2.0)]
+        elbow_k = [(0.00, 68.0), (0.25, 76.0), (0.50, 88.0), (0.75, 74.0)]
+        bob_amp, bob_base, lat_amp = 0.036, -0.032, 0.016
+        pelv_yaw, pelv_roll, lean = 7.5, 4.4, -7.0
+        arm_abduct = 4.0
+    else:  # Sprint
+        thigh_k = [(0.00, -44.0), (0.15, -18.0), (0.30, 16.0), (0.47, 38.0), (0.63, 12.0), (0.78, -34.0), (0.92, -46.0)]
+        knee_k = [(0.00, 18.0), (0.14, 38.0), (0.34, 16.0), (0.52, 62.0), (0.69, 104.0), (0.86, 44.0), (0.95, 18.0)]
+        ankle_k = [(0.00, -6.0), (0.12, 6.0), (0.34, 14.0), (0.49, 28.0), (0.68, 12.0), (0.86, -4.0)]
+        ball_k = [(0.00, 0.0), (0.34, 0.0), (0.48, -36.0), (0.60, -10.0), (0.75, 0.0)]
+        arm_k = [(0.00, 42.0), (0.25, 4.0), (0.50, -44.0), (0.75, 2.0)]
+        elbow_k = [(0.00, 78.0), (0.25, 86.0), (0.50, 98.0), (0.75, 82.0)]
+        bob_amp, bob_base, lat_amp = 0.044, -0.046, 0.012
+        pelv_yaw, pelv_roll, lean = 9.5, 5.0, -12.0
+        arm_abduct = 6.0
+
+    act = bpy.data.actions.new(name=name)
+    act.use_fake_user = True
+    dst_rig.animation_data.action = act
+    if hasattr(act, "slots") and len(act.slots) > 0:
+        dst_rig.animation_data.action_slot = act.slots[0]
+
+    d_pelvis = dst_rig.pose.bones["pelvis"]
+    d_rest_w = dst_rig.matrix_world @ d_pelvis.bone.head_local
+
+    for fi in range(n_frames + 1):
+        frame = fi + 1
+        p = fi / float(n_frames)
+        ang = p * 2.0 * math.pi
+
+        # 1. Pelvis translation (vertical bob + natural lateral shift over stance foot!)
+        dz = bob_base - bob_amp * math.cos(2.0 * ang - 0.30)
+        dx = lat_amp * math.sin(ang)
+        target_arm = dst_mw_inv @ (d_rest_w + Vector((dx, 0.0, dz)))
+        d_pelvis.location = d_pelvis.bone.matrix_local.inverted() @ target_arm
+        d_pelvis.keyframe_insert(data_path="location", frame=frame)
+
+        # 2. Pelvis -> Spine -> Neck -> Head chain (fluid counter-rotation & stabilization)
+        pyaw = -pelv_yaw * math.cos(ang)
+        proll = pelv_roll * math.sin(ang)
+        ppitch = lean * 0.45 + 1.4 * math.cos(2.0 * ang)
+        q_pelv = (
+            Matrix.Rotation(math.radians(pyaw), 3, "Z")
+            @ Matrix.Rotation(math.radians(proll), 3, "Y")
+            @ Matrix.Rotation(math.radians(ppitch), 3, "X")
+        )
+        _set_world_bone_rot(dst_rig, "pelvis", q_pelv @ rest_w["pelvis"], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # Spine counter-rotates smoothly back past zero so shoulders oppose hips naturally!
+        for bname, yaw_frac, roll_frac, pitch_frac in [
+            ("spine_01", -0.35, -0.35, 0.20),
+            ("spine_02", -0.85, -0.65, 0.35),
+            ("spine_03", -1.35, -0.85, 0.55),
+            ("neck_01", -0.45, -0.30, 0.15),
+            ("head", -0.10, -0.08, 0.05),
+        ]:
+            if bname not in rest_w:
+                continue
+            q_s = (
+                Matrix.Rotation(math.radians(pyaw * yaw_frac), 3, "Z")
+                @ Matrix.Rotation(math.radians(proll * roll_frac), 3, "Y")
+                @ Matrix.Rotation(math.radians(lean * pitch_frac + (0.8 * math.sin(2.0 * ang) if bname == "head" else 0.0)), 3, "X")
+            )
+            _set_world_bone_rot(dst_rig, bname, q_s @ rest_w[bname], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # 3. Clavicles + Arms (opposite phase to legs, relaxed close hang + soft elbow follow-through)
+        for side, sgn, off in (("l", 1.0, 0.0), ("r", -1.0, 0.5)):
+            u = (p + off) % 1.0
+            a_pitch = _eval_periodic(arm_k, u)
+            e_bend = _eval_periodic(elbow_k, u)
+            # Clavicle shoulder protraction/drop follows arm swing gently
+            cname = f"clavicle_{side}"
+            if cname in rest_w:
+                q_cl = (
+                    Matrix.Rotation(math.radians(sgn * a_pitch * 0.22 - pyaw * 1.1), 3, "Z")
+                    @ Matrix.Rotation(math.radians(sgn * (-1.5 - 0.08 * a_pitch)), 3, "Y")
+                )
+                _set_world_bone_rot(dst_rig, cname, q_cl @ rest_w[cname], dst_mw_rot, dst_mw_rot_inv, frame)
+
+            # Upper arm swings forward (-X) / back (+X) cleanly close to torso
+            q_ua = (
+                Matrix.Rotation(math.radians(-pyaw * 0.9), 3, "Z")
+                @ Matrix.Rotation(math.radians(a_pitch), 3, "X")
+                @ Matrix.Rotation(math.radians(sgn * -arm_abduct), 3, "Y")
+            )
+            _set_world_bone_rot(dst_rig, f"upperarm_{side}", q_ua @ arm_base[f"upperarm_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            # Forearm adds smooth forward elbow bend (-X)
+            q_la = q_ua @ Matrix.Rotation(math.radians(-e_bend), 3, "X")
+            _set_world_bone_rot(dst_rig, f"lowerarm_{side}", q_la @ arm_base[f"lowerarm_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            # Wrist trails softly downward with relaxed human lag
+            w_lag = -4.0 * math.sin(u * 2.0 * math.pi) + 4.0
+            q_ha = q_la @ Matrix.Rotation(math.radians(w_lag), 3, "X")
+            _set_world_bone_rot(dst_rig, f"hand_{side}", q_ha @ arm_base[f"hand_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # 4. Legs + Feet + Toe-Off Roll (phase 0.00 = Left heel strike, 0.50 = Right heel strike)
+        for side, off in (("l", 0.0), ("r", 0.5)):
+            u = (p + off) % 1.0
+            th = _eval_periodic(thigh_k, u)
+            kn = _eval_periodic(knee_k, u)
+            ak = _eval_periodic(ankle_k, u)
+            bl = _eval_periodic(ball_k, u)
+            q_th = Matrix.Rotation(math.radians(th), 3, "X")
+            q_ca = Matrix.Rotation(math.radians(th + kn), 3, "X")
+            q_ft = Matrix.Rotation(math.radians(th + kn + ak), 3, "X")
+            q_bl = Matrix.Rotation(math.radians(th + kn + ak + bl), 3, "X")
+            _set_world_bone_rot(dst_rig, f"thigh_{side}", q_th @ rest_w[f"thigh_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            _set_world_bone_rot(dst_rig, f"calf_{side}", q_ca @ rest_w[f"calf_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            _set_world_bone_rot(dst_rig, f"foot_{side}", q_ft @ rest_w[f"foot_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            if f"ball_{side}" in rest_w:
+                _set_world_bone_rot(dst_rig, f"ball_{side}", q_bl @ rest_w[f"ball_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # 5. Relaxed natural semi-curled fingers!
+        _relax_fingers(dst_rig, frame, curl_scale=1.0 if name == "Walk" else 1.45)
+
+    track = dst_rig.animation_data.nla_tracks.new()
+    track.name = name
+    strip = track.strips.new(name, 1, act)
+    strip.name = name
+    print(f"  Synthesized natural {name}: frames 1..{n_frames + 1}")
+    return act
+
+
 def retarget_animations(dst_rig, src_glb):
     """Import man_casual_anim.glb, retarget all 11 clips onto MPFB2 `game_engine` rig
     in world-space rotation delta, and leave clean named Actions linked to dst_rig."""
@@ -333,6 +575,11 @@ def retarget_animations(dst_rig, src_glb):
     dst_mw_rot_inv = dst_mw_rot.transposed()
 
     for name in ANIM_NAMES:
+        if name in ("Walk", "Jog", "Sprint"):
+            n_frames = {"Walk": 32, "Jog": 22, "Sprint": 16}[name]
+            _synthesize_locomotion_clip(dst_rig, name, n_frames, dst_mw_rot, dst_mw_rot_inv, dst_mw_inv)
+            retargeted.append(name)
+            continue
         src_act = src_actions.get(name)
         if src_act is None:
             src_act = next((a for k, a in src_actions.items() if k.split("|")[-1].startswith(name) or k.endswith(name)), None)
@@ -420,6 +667,8 @@ def retarget_animations(dst_rig, src_glb):
                 db_p.rotation_quaternion = basis.to_quaternion().normalized()
                 db_p.keyframe_insert(data_path="rotation_quaternion", frame=frame)
                 bpy.context.view_layer.update()
+            if name in ("Idle", "IdleTalk"):
+                _relax_fingers(dst_rig, frame, curl_scale=0.85)
 
         # Push onto NLA track so glTF exporter exports ALL 11 animations reliably!
         track = dst_rig.animation_data.nla_tracks.new()
@@ -594,16 +843,105 @@ def build_hero(gender="male"):
                 else:
                     bc.default_value = (*base_factor, 1.0)
 
-    # Apply realistic CC0 skin (MAKESKIN = clean Principled BSDF image maps for glTF!)
+    # Apply realistic CC0 skin + synthesized 2048px dermal PBR maps (Diffuse + Micro-Pore Normal + T-Zone Roughness!)
     skin_rel = (
         "skins/young_asian_male/young_asian_male.mhmat"
         if is_male
         else "skins/young_asian_female/young_asian_female.mhmat"
     )
     HS.set_character_skin(ensure_asset(skin_rel), basemesh, skin_type="MAKESKIN", material_instances=False)
-    normalize_principled(basemesh, roughness=0.58, max_tex=1024)
-    # Warm Indonesian sawo-matang/olive default (live-customizable inside Bevy Creator!)
-    tune_mat(basemesh, roughness=0.56, base_factor=(0.86, 0.74, 0.62))
+    normalize_principled(basemesh, roughness=None, max_tex=2048)
+
+    pbr_dir = ROOT / "target/mpfb/pbr"
+    def wire_pbr_maps(obj, diff_path=None, nrm_path=None, orm_path=None, nrm_strength=1.0, *, max_tex=1024, alpha_mask=False, alpha_cutoff=0.22, double_sided=False, roughness=None, specular=None):
+        for slot in obj.material_slots:
+            mat = slot.material
+            if not mat or not mat.use_nodes:
+                continue
+            nt = mat.node_tree
+            bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if not bsdf:
+                continue
+            if double_sided:
+                mat.use_backface_culling = False
+            if diff_path and Path(diff_path).exists():
+                im = bpy.data.images.load(str(diff_path), check_existing=False)
+                if max(im.size[0], im.size[1]) > max_tex:
+                    sc = max_tex / max(im.size[0], im.size[1])
+                    im.scale(max(4, int(round(im.size[0] * sc))), max(4, int(round(im.size[1] * sc))))
+                im.colorspace_settings.name = "sRGB"
+                im.pack()
+                tex = nt.nodes.new("ShaderNodeTexImage")
+                tex.image = im
+                for lk in list(bsdf.inputs["Base Color"].links):
+                    nt.links.remove(lk)
+                nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+                if alpha_mask:
+                    for lk in list(bsdf.inputs["Alpha"].links):
+                        nt.links.remove(lk)
+                    gt = nt.nodes.new("ShaderNodeMath")
+                    gt.operation = "GREATER_THAN"
+                    gt.inputs[1].default_value = alpha_cutoff
+                    nt.links.new(tex.outputs["Alpha"], gt.inputs[0])
+                    nt.links.new(gt.outputs["Value"], bsdf.inputs["Alpha"])
+                    mat.use_backface_culling = False
+                    if hasattr(mat, "surface_render_method"):
+                        mat.surface_render_method = "DITHERED"
+                else:
+                    for lk in list(bsdf.inputs["Alpha"].links):
+                        nt.links.remove(lk)
+                    bsdf.inputs["Alpha"].default_value = 1.0
+            if orm_path and Path(orm_path).exists():
+                im_r = bpy.data.images.load(str(orm_path), check_existing=False)
+                r_cap = min(max_tex, 1024)
+                if max(im_r.size[0], im_r.size[1]) > r_cap:
+                    sc = r_cap / max(im_r.size[0], im_r.size[1])
+                    im_r.scale(max(4, int(round(im_r.size[0] * sc))), max(4, int(round(im_r.size[1] * sc))))
+                im_r.colorspace_settings.name = "Non-Color"
+                im_r.pack()
+                tr = nt.nodes.new("ShaderNodeTexImage")
+                tr.image = im_r
+                sep = nt.nodes.new("ShaderNodeSeparateColor")
+                nt.links.new(tr.outputs["Color"], sep.inputs["Color"])
+                for lk in list(bsdf.inputs["Roughness"].links):
+                    nt.links.remove(lk)
+                nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+                for lk in list(bsdf.inputs["Metallic"].links):
+                    nt.links.remove(lk)
+                nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
+            elif roughness is not None:
+                for lk in list(bsdf.inputs["Roughness"].links):
+                    nt.links.remove(lk)
+                bsdf.inputs["Roughness"].default_value = roughness
+            if specular is not None and "Specular IOR Level" in bsdf.inputs:
+                bsdf.inputs["Specular IOR Level"].default_value = specular
+            if nrm_path and Path(nrm_path).exists():
+                im_n = bpy.data.images.load(str(nrm_path), check_existing=False)
+                n_cap = 512 if alpha_mask else min(max_tex, 1024)
+                if max(im_n.size[0], im_n.size[1]) > n_cap:
+                    sc = n_cap / max(im_n.size[0], im_n.size[1])
+                    im_n.scale(max(4, int(round(im_n.size[0] * sc))), max(4, int(round(im_n.size[1] * sc))))
+                im_n.colorspace_settings.name = "Non-Color"
+                im_n.pack()
+                tn = nt.nodes.new("ShaderNodeTexImage")
+                tn.image = im_n
+                nmap = nt.nodes.new("ShaderNodeNormalMap")
+                nmap.inputs["Strength"].default_value = nrm_strength
+                nt.links.new(tn.outputs["Color"], nmap.inputs["Color"])
+                for lk in list(bsdf.inputs["Normal"].links):
+                    nt.links.remove(lk)
+                nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+
+    wire_pbr_maps(
+        basemesh,
+        diff_path=pbr_dir / f"skin_{gender}_diff.png",
+        nrm_path=pbr_dir / f"skin_{gender}_nrm.png",
+        orm_path=pbr_dir / f"skin_{gender}_rough.png",
+        nrm_strength=0.24 if is_male else 0.18,
+        max_tex=1280,
+        alpha_mask=False,
+        specular=0.38,
+    )
 
     # Build real facial Morph Targets on HeroBody!
     morph_defs = [
@@ -649,26 +987,12 @@ def build_hero(gender="male"):
         obj.hide_render = not visible
         return obj
 
-    # Core facial parts (always visible) — low-poly opaque eyes (NO separate cornea shell to block iris!)
-    eyes_obj = attach("Eyes_Main", "eyes/low-poly/low-poly.mhclo", "Eyes", roughness=0.08, max_tex=512)
-    brown_eye_tex = MPFB_DATA / "eyes/materials/brown_eye.png"
-    if brown_eye_tex.exists() and eyes_obj.material_slots:
-        mat = eyes_obj.material_slots[0].material
-        if mat and mat.use_nodes:
-            bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
-            if bsdf:
-                if "Specular IOR Level" in bsdf.inputs:
-                    bsdf.inputs["Specular IOR Level"].default_value = 0.45
-                if "Coat Weight" in bsdf.inputs:
-                    bsdf.inputs["Coat Weight"].default_value = 0.0
-                for lk in list(bsdf.inputs["Roughness"].links):
-                    mat.node_tree.links.remove(lk)
-                bsdf.inputs["Roughness"].default_value = 0.08
-                if bsdf.inputs["Base Color"].is_linked:
-                    tn = bsdf.inputs["Base Color"].links[0].from_node
-                    if tn.type == "TEX_IMAGE":
-                        tn.image = bpy.data.images.load(str(brown_eye_tex), check_existing=True)
-                        tn.image.scale(512, 512)
+    # Core facial parts (always visible) — crisp wet glossy eyes (no cloudy cornea shell!)
+    eyes_obj = attach("Eyes_Main", "eyes/low-poly/low-poly.mhclo", "Eyes", roughness=0.06, max_tex=1024)
+    crisp_eye_tex = pbr_dir / "brown_eye_crisp.png"
+    brown_eye_tex = crisp_eye_tex if crisp_eye_tex.exists() else (MPFB_DATA / "eyes/materials/brown_eye.png")
+    if brown_eye_tex.exists():
+        wire_pbr_maps(eyes_obj, diff_path=brown_eye_tex, max_tex=1024, alpha_mask=False, roughness=0.06, specular=0.72)
     attach("Teeth_Main", "teeth/teeth_base/teeth_base.mhclo", "Teeth", roughness=0.25, max_tex=512)
     lashes = attach("Lashes_Main", "eyelashes/mindfront_eyelashes_02/mindfront_eyelashes_02.mhclo", "Eyelashes", alpha_mask=True, alpha_cutoff=0.14, roughness=0.98, max_tex=512)
     tune_mat(lashes, roughness=0.98, base_factor=(0.03, 0.025, 0.025))
@@ -678,11 +1002,14 @@ def build_hero(gender="male"):
             if bsdf and "Specular IOR Level" in bsdf.inputs:
                 bsdf.inputs["Specular IOR Level"].default_value = 0.0
 
-    # Eyebrows (2 crisp fuller CC0 styles — low alpha cutoff so individual hairs stay visible!)
-    b0 = attach("Brow_0", "eyebrows/eyebrow002/eyebrow002.mhclo", "Eyebrows", alpha_mask=True, alpha_cutoff=0.10, roughness=0.62, max_tex=512, visible=True)
-    b1 = attach("Brow_1", "eyebrows/eyebrow009/eyebrow009.mhclo", "Eyebrows", alpha_mask=True, alpha_cutoff=0.10, roughness=0.62, max_tex=512, visible=False)
-    tune_mat(b0, base_factor=(0.06, 0.05, 0.04))
-    tune_mat(b1, base_factor=(0.06, 0.05, 0.04))
+    # Photorealistic hair-strand Mindfront eyebrows (1024px crisp individual hairs!)
+    if is_male:
+        b0 = attach("Brow_0", "eyebrows/mindfront_eyebrows_06/mindfront_eyebrows_06.mhclo", "Eyebrows", alpha_mask=True, alpha_cutoff=0.14, roughness=0.58, max_tex=1024, visible=True, double_sided=True)
+        b1 = attach("Brow_1", "eyebrows/mindfront_eyebrows_07/mindfront_eyebrows_07.mhclo", "Eyebrows", alpha_mask=True, alpha_cutoff=0.14, roughness=0.58, max_tex=1024, visible=False, double_sided=True)
+    else:
+        b0 = attach("Brow_0", "eyebrows/mindfront_eyebrows_09/mindfront_eyebrows_09.mhclo", "Eyebrows", alpha_mask=True, alpha_cutoff=0.14, roughness=0.58, max_tex=1024, visible=True, double_sided=True)
+        b1 = attach("Brow_1", "eyebrows/mindfront_eyebrows_11/mindfront_eyebrows_11.mhclo", "Eyebrows", alpha_mask=True, alpha_cutoff=0.14, roughness=0.58, max_tex=1024, visible=False, double_sided=True)
+    _ = (b0, b1)
 
     def normalize_fabric_albedo(obj, target_luma=0.78, desaturate=True):
         """Lift/neutralize dark or strongly-colored CC0 fabric textures in-memory so Bevy
@@ -759,27 +1086,38 @@ def build_hero(gender="male"):
                 except Exception as exc:
                     print(f"WARN normalize_fabric_albedo({im.name}): {exc}")
 
-    # Curated CC0 alpha-card hairstyles (default visible = index 0! Clean eye-framing styles first)
+    # Curated GTA5/FiveM & Ibot13 CC0 hair-card hairstyles (zero face-blocking bangs!)
     hair_catalog = (
         [
-            ("Hair_0", "hair/short04/short04.mhclo", True),                                 # Klimis Pendek
-            ("Hair_1", "hair/o4saken_long01/o4saken_long01.mhclo", False),                  # Gondrong Wolf
-            ("Hair_2", "hair/short02/short02.mhclo", False),                                # Pendek Rapi
-            ("Hair_3", "hair/culturalibre_hair_02/culturalibre_hair_02.mhclo", False),      # Modern Layer
-            ("Hair_4", "hair/littleright_bobcut_hair/littleright_bobcut_hair.mhclo", False), # Bob Sedang
+            ("Hair_0", "hair/short02/short02.mhclo", "short02", True),                                      # Pendek Tekstur (clean default!)
+            ("Hair_1", "hair/sonntag78_junglebook_hair/sonntag78_junglebook_hair.mhclo", "junglebook", False), # Gondrong Ibot13
+            ("Hair_2", "hair/culturalibre_hair_05/culturalibre_hair_05.mhclo", "cult05", False),             # Modern Samping
+            ("Hair_3", "hair/culturalibre_hair_02/culturalibre_hair_02.mhclo", "cult02", False),             # Layer Rapi
+            ("Hair_4", "hair/short04/short04.mhclo", "short04", False),                                      # Klimis Rapi
         ]
         if is_male
         else [
-            ("Hair_0", "hair/long01/long01.mhclo", True),
-            ("Hair_1", "hair/littleright_bobcut_hair/littleright_bobcut_hair.mhclo", False),
-            ("Hair_2", "hair/ponytail01/ponytail01.mhclo", False),
-            ("Hair_3", "hair/toigo_blunt_bob_with_bangs/toigo_blunt_bob_with_bangs.mhclo", False),
-            ("Hair_4", "hair/short04/short04.mhclo", False),
+            ("Hair_0", "hair/culturalibre_hair_01/culturalibre_hair_01.mhclo", "cult01", True),              # Panjang Berlapis
+            ("Hair_1", "hair/toigo_curled_under_bob_with_bangs/toigo_curled_under_bob_with_bangs.mhclo", "toigo_bob", False), # Bob Poni Halus
+            ("Hair_2", "hair/ponytail01/ponytail01.mhclo", "ponytail01", False),                             # Kuncir Kuda
+            ("Hair_3", "hair/bob01/bob01.mhclo", "bob01", False),                                            # Bob Belah
+            ("Hair_4", "hair/toigo_blunt_bob_with_bangs/toigo_blunt_bob_with_bangs.mhclo", "blunt_bob", False), # Bob Tegas
         ]
     )
-    for hname, hrel, vis in hair_catalog:
-        ho = attach(hname, hrel, "Hair", alpha_mask=True, roughness=0.58, max_tex=512, visible=vis)
-        tune_mat(ho, roughness=0.62, base_factor=(0.16, 0.13, 0.11))
+    for hname, hrel, hid, vis in hair_catalog:
+        ho = attach(hname, hrel, "Hair", alpha_mask=True, alpha_cutoff=0.22, roughness=0.64, max_tex=1024, visible=vis, double_sided=True)
+        wire_pbr_maps(
+            ho,
+            diff_path=pbr_dir / f"hair_{hid}_diff.png",
+            nrm_path=pbr_dir / f"hair_{hid}_nrm.png",
+            nrm_strength=0.62,
+            max_tex=1024,
+            alpha_mask=True,
+            alpha_cutoff=0.22,
+            double_sided=True,
+            roughness=0.64,
+            specular=0.14,
+        )
 
     # Facial hair (male only — clean mustache option; omitted chunky feather beard!)
     if is_male:

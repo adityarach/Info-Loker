@@ -78,14 +78,29 @@ fn save_on_close(
 fn capture_debug_frame(
     mut commands: Commands,
     mut frame: Local<u32>,
+    mut stable: Local<u32>,
     session: Res<GameSession>,
+    prepared: Option<Res<creator::Prepared>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
     *frame += 1;
-    // Beri waktu untuk pemuatan glTF dan kompilasi shader karakter.
-    let target = if session.phase == state::GamePhase::CharCreator { 440 } else { 240 };
-    if *frame == target {
+    let ready = prepared
+        .as_ref()
+        .is_some_and(|p| p.ready.load(std::sync::atomic::Ordering::Acquire));
+    if *frame >= 180 && ready {
+        *stable += 1;
+    } else {
+        *stable = 0;
+    }
+    // Tunggu sampai semua pipeline shader selesai dikompilasi (atau fallback frame 1800).
+    let min_frames = if session.phase == state::GamePhase::CharCreator {
+        440
+    } else {
+        280
+    };
+    let fire = (*frame >= min_frames && *stable >= 12) || *frame == 1800;
+    if fire {
         let path = std::env::var_os("INFO_LOKER_CAPTURE").expect("lokasi screenshot");
         commands
             .spawn(Screenshot::primary_window())
@@ -95,7 +110,7 @@ fn capture_debug_frame(
                     exit.write(AppExit::Success);
                 },
             );
-    } else if *frame > target + 240 {
+    } else if *frame > 2100 {
         exit.write(AppExit::error());
     }
 }
@@ -138,13 +153,14 @@ fn main() {
                 ..default()
             }),
         MaterialPlugin::<world_view::Sky>::default(),
+        MaterialPlugin::<procedural::ShaftMat>::default(),
         FrameTimeDiagnosticsPlugin::default(),
         creator::studio_plugin,
     ))
     .insert_resource(ClearColor(Color::srgb(0.68, 0.82, 0.94)))
     .insert_resource(GlobalAmbientLight {
-        color: Color::srgb(1.0, 0.96, 0.88),
-        brightness: 760.0,
+        color: Color::srgb(0.84, 0.90, 1.0),
+        brightness: 215.0,
         ..default()
     })
     .insert_resource(session)
@@ -153,6 +169,9 @@ fn main() {
     .init_resource::<navigation::Route>()
     .init_resource::<jakarta::Lesson>()
     .init_resource::<sleep::SleepSeq>()
+    .init_resource::<world_view::EatingSeq>()
+    .init_resource::<world_view::TrafficSignal>()
+    .init_resource::<anims::HeroStepSync>()
     .init_resource::<creator::HeroAppearance>()
     .init_resource::<creator::CreatorState>()
     .init_resource::<weather_fx::WeatherTimers>()
@@ -182,7 +201,9 @@ fn main() {
             (district_theme::sync_district_themes, motion::collect_contacts).chain(),
             world_view::sync_cursor_grab,
             world_view::move_player_angkot_and_camera,
+            world_view::update_traffic_signals,
             world_view::update_world_life,
+            world_view::upgrade_realistic_materials,
             parking::update,
             parking::animate_doors,
             parking::link_helmets,
@@ -223,8 +244,11 @@ fn main() {
         )
             .chain(),
     )
-    .add_systems(PostUpdate, parking::helmets
-        .after(bevy::app::AnimationSystems)
-        .before(bevy::transform::TransformSystems::Propagate))
+    .add_systems(
+        PostUpdate,
+        parking::helmets
+            .after(bevy::app::AnimationSystems)
+            .before(bevy::transform::TransformSystems::Propagate),
+    )
     .run();
 }

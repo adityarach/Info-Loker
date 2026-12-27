@@ -2,7 +2,9 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{
+    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+};
 
 #[derive(Resource)]
 pub struct ProceduralTextures {
@@ -14,28 +16,206 @@ pub struct ProceduralTextures {
     pub ground_roughness: Handle<Image>,
     pub conblock_albedo: Handle<Image>,
     pub conblock_normal: Handle<Image>,
+    pub conblock_roughness: Handle<Image>,
     pub wall_albedo: Handle<Image>,
     pub wall_normal: Handle<Image>,
+    pub wall_roughness: Handle<Image>,
+}
+
+#[derive(Clone)]
+pub struct EnvPair {
+    pub diffuse: Handle<Image>,
+    pub specular: Handle<Image>,
+}
+
+#[derive(Resource, Clone)]
+pub struct EnvCubemapSet {
+    pub day: EnvPair,
+    pub dusk: EnvPair,
+    pub cool: EnvPair,
 }
 
 pub fn build_textures(images: &mut Assets<Image>) -> ProceduralTextures {
     let (asph_col, asph_nrm, asph_rough) = gen_asphalt(512);
-    let (ground_col, ground_nrm, ground_rough) = gen_tropical_ground_pbr(256);
-    let (conblock_col, conblock_nrm) = gen_conblock(512);
-    let (wall_col, wall_nrm) = gen_concrete_wall(512);
+    let (ground_col, ground_nrm, ground_rough) = gen_tropical_ground_pbr(512);
+    let (conblock_col, conblock_nrm, conblock_rough) = gen_conblock(512);
+    let (wall_col, wall_nrm, wall_rough) = gen_concrete_wall(512);
 
     ProceduralTextures {
         asphalt_albedo: images.add(make_image(512, asph_col, Layer::Albedo)),
         asphalt_normal: images.add(make_image(512, asph_nrm, Layer::Normal)),
         asphalt_roughness: images.add(make_image(512, asph_rough, Layer::Roughness)),
-        ground_albedo: images.add(make_image(256, ground_col, Layer::Albedo)),
-        ground_normal: images.add(make_image(256, ground_nrm, Layer::Normal)),
-        ground_roughness: images.add(make_image(256, ground_rough, Layer::Roughness)),
+        ground_albedo: images.add(make_image(512, ground_col, Layer::Albedo)),
+        ground_normal: images.add(make_image(512, ground_nrm, Layer::Normal)),
+        ground_roughness: images.add(make_image(512, ground_rough, Layer::Roughness)),
         conblock_albedo: images.add(make_image(512, conblock_col, Layer::Albedo)),
         conblock_normal: images.add(make_image(512, conblock_nrm, Layer::Normal)),
+        conblock_roughness: images.add(make_image(512, conblock_rough, Layer::Roughness)),
         wall_albedo: images.add(make_image(512, wall_col, Layer::Albedo)),
         wall_normal: images.add(make_image(512, wall_nrm, Layer::Normal)),
+        wall_roughness: images.add(make_image(512, wall_rough, Layer::Roughness)),
     }
+}
+
+pub fn build_env_cubemaps(images: &mut Assets<Image>) -> EnvCubemapSet {
+    let make_pair = |images: &mut Assets<Image>,
+                     zenith: Vec3,
+                     horizon: Vec3,
+                     ground: Vec3,
+                     sun_dir: Vec3,
+                     sun_col: Vec3,
+                     sun_peak: f32,
+                     cloud_tint: Vec3|
+     -> EnvPair {
+        let diff = build_cubemap_image(16, 1, zenith, horizon, ground, sun_dir, sun_col, 0.35, cloud_tint, true);
+        let spec = build_cubemap_image(64, 7, zenith, horizon, ground, sun_dir, sun_col, sun_peak, cloud_tint, false);
+        EnvPair {
+            diffuse: images.add(diff),
+            specular: images.add(spec),
+        }
+    };
+    EnvCubemapSet {
+        day: make_pair(
+            images,
+            Vec3::new(0.14, 0.42, 0.96),
+            Vec3::new(0.76, 0.86, 1.00),
+            Vec3::new(0.24, 0.21, 0.17),
+            Vec3::new(0.55, 0.68, 0.48).normalize(),
+            Vec3::new(1.0, 0.93, 0.78),
+            5.5,
+            Vec3::new(0.98, 0.98, 1.00),
+        ),
+        dusk: make_pair(
+            images,
+            Vec3::new(0.16, 0.20, 0.48),
+            Vec3::new(1.05, 0.56, 0.32),
+            Vec3::new(0.22, 0.14, 0.11),
+            Vec3::new(-0.76, 0.24, 0.60).normalize(),
+            Vec3::new(1.0, 0.58, 0.24),
+            5.0,
+            Vec3::new(1.05, 0.68, 0.44),
+        ),
+        cool: make_pair(
+            images,
+            Vec3::new(0.05, 0.08, 0.15),
+            Vec3::new(0.20, 0.27, 0.36),
+            Vec3::new(0.08, 0.09, 0.11),
+            Vec3::new(-0.45, 0.55, -0.70).normalize(),
+            Vec3::new(0.72, 0.82, 1.0),
+            1.6,
+            Vec3::new(0.28, 0.34, 0.44),
+        ),
+    }
+}
+
+fn f32_to_f16(v: f32) -> u16 {
+    let bits = v.clamp(0.0, 65500.0).to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xFF) as i32 - 127 + 15;
+    let mant = bits & 0x7F_FFFF;
+    if exp <= 0 {
+        sign
+    } else if exp >= 31 {
+        sign | 0x7BFF
+    } else {
+        sign | ((exp as u16) << 10) | ((mant >> 13) as u16)
+    }
+}
+
+fn cube_dir(face: usize, u: f32, v: f32) -> Vec3 {
+    // Standard wgpu/Vulkan cubemap basis: +X, -X, +Y, -Y, +Z, -Z (right-handed Y-up).
+    let d = match face {
+        0 => Vec3::new(1.0, -v, -u),
+        1 => Vec3::new(-1.0, -v, u),
+        2 => Vec3::new(u, 1.0, v),
+        3 => Vec3::new(u, -1.0, -v),
+        4 => Vec3::new(u, -v, 1.0),
+        _ => Vec3::new(-u, -v, -1.0),
+    };
+    d.normalize()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_cubemap_image(
+    size: u32,
+    mips: u32,
+    zenith: Vec3,
+    horizon: Vec3,
+    ground: Vec3,
+    sun_dir: Vec3,
+    sun_col: Vec3,
+    sun_peak: f32,
+    cloud_tint: Vec3,
+    diffuse_only: bool,
+) -> Image {
+    let mut data = Vec::new();
+    let avg_hemisphere = zenith * 0.42 + horizon * 0.40 + ground * 0.18;
+    for face in 0..6usize {
+        let mut s = size;
+        for mip in 0..mips {
+            let rough = if diffuse_only {
+                1.0
+            } else if mips <= 1 {
+                0.0
+            } else {
+                mip as f32 / (mips - 1) as f32
+            };
+            let sun_pow = (180.0 * (1.0 - rough * 0.96).powf(2.4)).max(2.0);
+            let sun_gain = sun_peak * (1.0 - rough * 0.88);
+            for y in 0..s {
+                let v = ((y as f32 + 0.5) / s as f32) * 2.0 - 1.0;
+                for x in 0..s {
+                    let u = ((x as f32 + 0.5) / s as f32) * 2.0 - 1.0;
+                    let dir = cube_dir(face, u, v);
+                    let up = dir.y;
+                    let base = if up >= 0.0 {
+                        let t = up.powf(0.68);
+                        let mut sky = horizon.lerp(zenith, t);
+                        // Subtle upper cloud sheen so glossy car paint & puddles pick up realistic horizon breakup!
+                        let cloud = ((dir.x * 3.1 + dir.z * 2.4).sin() * (dir.z * 4.7 - dir.x * 1.9).cos() * 0.5 + 0.5)
+                            * (1.0 - rough * 0.85)
+                            * (up * (1.0 - up * 0.5)).clamp(0.0, 0.5)
+                            * 0.55;
+                        sky = sky.lerp(cloud_tint, cloud.clamp(0.0, 0.42));
+                        let sd = dir.dot(sun_dir).max(0.0);
+                        sky += sun_col * sd.powf(sun_pow) * sun_gain;
+                        sky
+                    } else {
+                        let t = (-up).powf(0.62);
+                        horizon.lerp(ground, t)
+                    };
+                    let rgb = if diffuse_only {
+                        base.lerp(avg_hemisphere, 0.45)
+                    } else {
+                        base.lerp(avg_hemisphere, rough * rough * 0.72)
+                    };
+                    for c in [rgb.x, rgb.y, rgb.z, 1.0] {
+                        data.extend_from_slice(&f32_to_f16(c).to_le_bytes());
+                    }
+                }
+            }
+            s = (s / 2).max(1);
+        }
+    }
+    let mip0_bytes = (size * size * 6 * 8) as usize;
+    let mut img = Image::new(
+        Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 6,
+        },
+        TextureDimension::D2,
+        vec![0u8; mip0_bytes],
+        TextureFormat::Rgba16Float,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.data = Some(data);
+    img.texture_descriptor.mip_level_count = mips;
+    img.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::Cube),
+        ..default()
+    });
+    img
 }
 
 #[derive(Clone, Copy)]
@@ -230,8 +410,9 @@ fn gen_tropical_ground_pbr(size: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     (rgba, height_to_normal(&height, size, 1.35), rough)
 }
 
-fn gen_conblock(size: usize) -> (Vec<u8>, Vec<u8>) {
+fn gen_conblock(size: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut rgba = Vec::with_capacity(size * size * 4);
+    let mut rough = Vec::with_capacity(size * size * 4);
     let mut height = Vec::with_capacity(size * size);
     for y in 0..size {
         for x in 0..size {
@@ -244,23 +425,29 @@ fn gen_conblock(size: usize) -> (Vec<u8>, Vec<u8>) {
             let sand = hash2(x as i32, y as i32, 701) - 0.5;
             let wear = hash2(block as i32 % 8, row, 20) - 0.5;
             let grime = fbm(u, v, 4, 33);
+            let damp = ((fbm(u, v, 3, 211) - 0.52) / 0.24).clamp(0.0, 1.0);
             let edge = bu.min(1. - bu).min(0.5 * bv.min(1. - bv));
             let bevel = ((edge - 0.011 + sand * 0.007) * 28.).clamp(0., 1.);
-            let col = 78. + bevel * (54. + wear * 24.) + sand * 16. + (grime - 0.5) * 22.;
-            let moss = ((0.52 - grime) * 18.0).max(0.0) * (1.0 - bevel * 0.65);
-            let r = (col - moss * 0.6).clamp(32.0, 178.0) as u8;
-            let g = (col - 4. + moss * 0.5).clamp(34.0, 174.0) as u8;
-            let b = (col - 12. - moss * 0.5).clamp(28.0, 162.0) as u8;
+            let col = (78. + bevel * (54. + wear * 24.) + sand * 16. + (grime - 0.5) * 24.)
+                * (1.0 - damp * 0.14);
+            let moss = ((0.54 - grime) * 22.0).max(0.0) * (1.0 - bevel * 0.65);
+            let r = (col - moss * 0.6).clamp(28.0, 178.0) as u8;
+            let g = (col - 4. + moss * 0.5).clamp(30.0, 174.0) as u8;
+            let b = (col - 12. - moss * 0.5).clamp(26.0, 162.0) as u8;
             rgba.extend_from_slice(&[r, g, b, 255]);
+            // Green = roughness: worn slightly smoother paver centers, gritty matte mossy seams.
+            let rv = (0.94 - bevel * 0.18 - damp * 0.24 + sand * 0.08).clamp(0.42, 0.98);
+            rough.extend_from_slice(&[255, (rv * 255.0) as u8, 0, 255]);
             height.push(bevel * 0.36 + sand * 0.09);
         }
     }
-    (rgba, height_to_normal(&height, size, 1.05))
+    (rgba, height_to_normal(&height, size, 1.15), rough)
 }
 
 /// Tembok pagar beton kusam khas jalanan Indonesia: sambungan panel, lelehan hujan, & lumut dasar.
-fn gen_concrete_wall(size: usize) -> (Vec<u8>, Vec<u8>) {
+fn gen_concrete_wall(size: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut rgba = Vec::with_capacity(size * size * 4);
+    let mut rough = Vec::with_capacity(size * size * 4);
     let mut height = Vec::with_capacity(size * size);
     for y in 0..size {
         for x in 0..size {
@@ -279,10 +466,12 @@ fn gen_concrete_wall(size: usize) -> (Vec<u8>, Vec<u8>) {
             let g = (base + bot_moss * 6.0).clamp(26.0, 178.0) as u8;
             let b = (base - 6.0 - bot_moss * 12.0).clamp(22.0, 168.0) as u8;
             rgba.extend_from_slice(&[r, g, b, 255]);
+            let rv = (0.86 + bot_moss * 0.10 + top_drip * 0.06 + (macro_n - 0.5) * 0.10).clamp(0.68, 0.98);
+            rough.extend_from_slice(&[255, (rv * 255.0) as u8, 0, 255]);
             height.push((0.5 + grain * 0.22 + macro_n * 0.28) * joint);
         }
     }
-    (rgba, height_to_normal(&height, size, 0.90))
+    (rgba, height_to_normal(&height, size, 1.05), rough)
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! wardrobe is saved with the career that paid for the clothes.
 mod panel;
 mod ready;
-pub use ready::studio_plugin;
+pub use ready::{Prepared, VisualBootState, studio_plugin};
 mod shop;
 use crate::anims::{AnimClip, CharAnimState};
 use crate::sfx::{SfxKind, SfxQueue};
@@ -41,12 +41,12 @@ pub const EYE_COLORS: [(&str, [f32; 3]); 5] = [
 ];
 
 pub const HAIR_COLORS: [(&str, [f32; 3]); 7] = [
-    ("Hitam", [0.052, 0.048, 0.048]),
-    ("Cokelat Tua", [0.145, 0.082, 0.046]),
-    ("Cokelat Hangat", [0.29, 0.145, 0.062]),
-    ("Auburn", [0.35, 0.088, 0.042]),
-    ("Pirang", [0.76, 0.54, 0.22]),
-    ("Perak", [0.70, 0.72, 0.76]),
+    ("Hitam", [0.095, 0.088, 0.085]),
+    ("Cokelat Tua", [0.18, 0.105, 0.06]),
+    ("Cokelat Hangat", [0.32, 0.165, 0.072]),
+    ("Auburn", [0.38, 0.098, 0.048]),
+    ("Pirang", [0.78, 0.56, 0.24]),
+    ("Perak", [0.72, 0.74, 0.78]),
     ("Putih Salju", [1.05, 1.05, 1.12]),
 ];
 
@@ -92,7 +92,7 @@ pub const MORPH_LABELS: [&str; 10] = [
 
 pub const MALE_HAIRS: [&str; 6] = [
     "Pendek Tekstur",
-    "Gondrong Ibot",
+    "Gondrong Belah",
     "Modern Samping",
     "Layer Rapi",
     "Klimis Rapi",
@@ -385,6 +385,7 @@ pub struct CreatorState {
     pub dragging: bool,
     pub initialized_for_slot: Option<u8>,
     original: Option<HeroAppearance>,
+    preset_idx: Option<usize>,
     confirming: bool,
     message: String,
 }
@@ -404,6 +405,7 @@ impl CreatorState {
         self.return_to = ret;
         self.orbit_yaw = 0.0;
         self.cam_view = CreatorCamView::Wajah;
+        self.preset_idx = None;
         self.rev = self.rev.wrapping_add(1);
         session.phase = GamePhase::CharCreator;
     }
@@ -473,12 +475,20 @@ pub fn setup_creator_studio(
         *appearance = HeroAppearance::load(&session.storage, session.save_slot);
     }
     cstate.initialized_for_slot = Some(session.save_slot);
+    cstate.preset_idx = (0..4).find(|&i| {
+        let mut probe = appearance.clone();
+        probe.apply_preset(i);
+        probe.morphs == appearance.morphs
+            && probe.shape[4..] == appearance.shape[4..]
+            && probe.brow_idx == appearance.brow_idx
+    });
 
     // Override mode debug agar screenshot otomatis bisa memverifikasi Creator & morph.
     let dbg = std::env::var("INFO_LOKER_DEBUG").unwrap_or_default();
     match dbg.as_str() {
         "creator_male" => {
             *appearance = HeroAppearance::default();
+            cstate.preset_idx = Some(0);
             cstate.cam_view = CreatorCamView::Wajah;
             cstate.tab = CreatorTab::Identitas;
             cstate.orbit_yaw = 0.08;
@@ -525,28 +535,32 @@ pub fn setup_creator_studio(
             cstate.tab = CreatorTab::Wajah;
             cstate.orbit_yaw = 0.22;
         }
-        "creator_ibot" => {
-            *appearance = HeroAppearance {
-                female: false,
-                skin_idx: 0,
-                eye_idx: 0,
-                hair_idx: 1,
-                hair_color_idx: 0,
-                brow_idx: 0,
-                beard_idx: 0,
-                glasses_idx: 0,
-                top_idx: 1,
-                top_color_idx: 2,
-                bottom_idx: 1,
-                bottom_color_idx: 0,
-                shoes_idx: 0,
-                shoes_color_idx: 1,
-                morphs: [0.22, 0.18, 0.25, 0.28, 0.08, 0.15, 0.14, 0.18, 0.12, 0.20],
-                ..default()
-            };
+        "creator_preset_tegas" => {
+            let mut ap = HeroAppearance::default();
+            ap.apply_preset(1);
+            *appearance = ap;
+            cstate.preset_idx = Some(1);
             cstate.cam_view = CreatorCamView::Wajah;
-            cstate.tab = CreatorTab::Rambut;
-            cstate.orbit_yaw = -0.22;
+            cstate.tab = CreatorTab::Identitas;
+            cstate.orbit_yaw = 0.08;
+        }
+        "creator_preset_lembut" => {
+            let mut ap = HeroAppearance::default();
+            ap.apply_preset(2);
+            *appearance = ap;
+            cstate.preset_idx = Some(2);
+            cstate.cam_view = CreatorCamView::Wajah;
+            cstate.tab = CreatorTab::Identitas;
+            cstate.orbit_yaw = 0.08;
+        }
+        "creator_preset_oval" => {
+            let mut ap = HeroAppearance::default();
+            ap.apply_preset(3);
+            *appearance = ap;
+            cstate.preset_idx = Some(3);
+            cstate.cam_view = CreatorCamView::Wajah;
+            cstate.tab = CreatorTab::Identitas;
+            cstate.orbit_yaw = 0.08;
         }
         "creator_female" => {
             *appearance = HeroAppearance {
@@ -711,29 +725,35 @@ pub fn setup_creator_studio(
         ));
     }
 
-    // Spawn karakter preview di studio (menghadap +Z ke kamera!)
+    // Spawn karakter preview di studio (lazy: muat GLB 21MB hanya saat Ruang Gaya dibuka!)
     let model_key = appearance.model_key();
     let model_path = appearance.model_path();
-    commands
+    let eager_studio = session.phase == GamePhase::CharCreator;
+    let studio_ent = commands
         .spawn((
             CreatorHero,
             CharAnimState::new(model_key, AnimClip::Idle),
             Transform::from_translation(STUDIO + Vec3::new(0.0, 0.03, 0.0)),
             Visibility::Visible,
         ))
-        .with_children(|root| {
+        .id();
+    if eager_studio {
+        commands.entity(studio_ent).with_children(|root| {
             root.spawn((
                 CreatorModelSlot,
                 WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(model_path))),
                 Transform::IDENTITY,
             ));
         });
+    }
     cstate.last_gender = Some(appearance.female);
     cstate.rev = 1;
 
-    // Container UI layar Character Creator (dibangun ulang hanya saat state berubah)
+    // Container UI layar Character Creator (GlobalZIndex di atas ModalHost, di bawah Curtain!)
     commands.spawn((
         CreatorUiRoot,
+        GlobalZIndex(20),
+        bevy::picking::Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
             width: Val::Percent(100.0),
@@ -784,7 +804,7 @@ pub fn handle_creator_input(
     if mouse_btn.just_pressed(MouseButton::Left) {
         cstate.dragging = windows.iter().any(|w| {
             w.cursor_position().is_some_and(|pos| {
-                (0.31..0.77).contains(&(pos.x / w.width())) && pos.y < w.height() - 80.
+                (0.31..0.75).contains(&(pos.x / w.width())) && pos.y < w.height() - 98.
             })
         });
     }
@@ -856,7 +876,10 @@ fn apply_creator_cmd(
                 *v = (*v + d).clamp(-10, 10);
             }
         }
-        CreatorCmd::Preset(i) => appearance.apply_preset(i),
+        CreatorCmd::Preset(i) => {
+            appearance.apply_preset(i);
+            cstate.preset_idx = Some(i);
+        }
         CreatorCmd::Owned => appearance.keep_owned(cstate, session),
         CreatorCmd::Color(f, i) => match f {
             Field::Skin => appearance.skin_idx = i,
@@ -913,6 +936,7 @@ fn apply_creator_cmd(
         CreatorCmd::Morph(i, delta) => {
             if let Some(v) = appearance.morphs.get_mut(i) {
                 *v = (*v + delta).clamp(0.0, 1.0);
+                cstate.preset_idx = None;
             }
         }
         CreatorCmd::Randomize => {
@@ -926,6 +950,7 @@ fn apply_creator_cmd(
                 female: fem,
                 ..default()
             };
+            cstate.preset_idx = Some(0);
             cstate.orbit_yaw = 0.0;
         }
         CreatorCmd::SaveAndExit => {
@@ -967,12 +992,19 @@ fn apply_creator_cmd(
 
 type PlayerRigFilter = (With<Player>, Without<CreatorHero>);
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct HeroAnimAssets<'w> {
+    asset_server: Res<'w, AssetServer>,
+    graphs: Option<ResMut<'w, Assets<AnimationGraph>>>,
+    anim_bank: Option<ResMut<'w, crate::anims::CharAnimBank>>,
+}
+
 /// Sinkronkan pergantian gender (male <-> female GLB) dan terapkan morph/warna/visibilitas LIVE
 /// baik ke hero preview di Studio Dukcapil maupun ke `Player` di kota!
 #[allow(clippy::too_many_arguments)]
 pub fn sync_hero_appearance(
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
+    mut anim_assets: HeroAnimAssets,
     mut session: ResMut<GameSession>,
     mut appearance: ResMut<HeroAppearance>,
     mut cstate: ResMut<CreatorState>,
@@ -1019,24 +1051,63 @@ pub fn sync_hero_appearance(
         ctf.rotation = Quat::from_rotation_y(cstate.orbit_yaw);
     }
 
+    // Lazy-spawn model preview studio saat pertama kali membuka Ruang Gaya
+    if session.phase == GamePhase::CharCreator && creator_slot_q.is_empty() {
+        let key = appearance.model_key();
+        let path = appearance.model_path();
+        if let (Some(bank), Some(g)) = (
+            anim_assets.anim_bank.as_deref_mut(),
+            anim_assets.graphs.as_deref_mut(),
+        ) {
+            bank.ensure_anim_set(&anim_assets.asset_server, g, key, path);
+        }
+        if let Ok((ce, _, mut anim)) = creator_q.single_mut() {
+            anim.model_key = key;
+            anim.current = None;
+            commands.entity(ce).with_children(|root| {
+                root.spawn((
+                    CreatorModelSlot,
+                    WorldAssetRoot(
+                        anim_assets
+                            .asset_server
+                            .load(GltfAssetLabel::Scene(0).from_asset(path)),
+                    ),
+                    Transform::IDENTITY,
+                ));
+            });
+        }
+    }
+
     // Tukar model GLB bila gender berubah
     if cstate.last_gender != Some(appearance.female) {
         cstate.last_gender = Some(appearance.female);
         let key = appearance.model_key();
         let path = appearance.model_path();
+        if let (Some(bank), Some(g)) = (
+            anim_assets.anim_bank.as_deref_mut(),
+            anim_assets.graphs.as_deref_mut(),
+        ) {
+            bank.ensure_anim_set(&anim_assets.asset_server, g, key, path);
+        }
         if let Ok((ce, _, mut anim)) = creator_q.single_mut() {
             for e in &creator_slot_q {
                 commands.entity(e).despawn();
             }
             anim.model_key = key;
             anim.current = None;
-            commands.entity(ce).with_children(|root| {
-                root.spawn((
-                    CreatorModelSlot,
-                    WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(path))),
-                    Transform::IDENTITY,
-                ));
-            });
+            if session.phase == GamePhase::CharCreator {
+                commands.entity(ce).with_children(|root| {
+                    root.spawn((
+                        CreatorModelSlot,
+                        WorldAssetRoot(
+                            anim_assets
+                                .asset_server
+                                .load(GltfAssetLabel::Scene(0).from_asset(path)),
+                        ),
+                        Transform::IDENTITY,
+                    ));
+                });
+            }
         }
         if let Ok((pe, mut anim, _)) = player_q.single_mut() {
             for e in &player_slot_q {
@@ -1047,7 +1118,11 @@ pub fn sync_hero_appearance(
             commands.entity(pe).with_children(|root| {
                 root.spawn((
                     PlayerModelSlot,
-                    WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(path))),
+                    WorldAssetRoot(
+                        anim_assets
+                            .asset_server
+                            .load(GltfAssetLabel::Scene(0).from_asset(path)),
+                    ),
                     Transform::from_rotation(Quat::from_rotation_y(PI)),
                 ));
             });
@@ -1239,6 +1314,11 @@ pub fn sync_hero_appearance(
                         && let Some(mut edit) = materials.get_mut(&mh.0)
                     {
                         edit.base_color = want;
+                        if t.contains("low-poly") || t.contains("high-poly") || t.contains("eyes") {
+                            edit.clearcoat = 0.0;
+                            edit.reflectance = 0.32;
+                            edit.perceptual_roughness = 0.14;
+                        }
                         if let Some(r) = want_rough {
                             edit.perceptual_roughness = r;
                             edit.reflectance = if t.contains("eyebrow") { 0.08 } else { 0.14 };

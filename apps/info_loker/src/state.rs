@@ -1063,10 +1063,11 @@ impl GameSession {
             }
             "map" => self.phase = GamePhase::Map,
             "jakarta" | "jakarta_driver" => self.phase = GamePhase::Jakarta,
-            "sleep_bed" | "sleep_dark" | "sleep_wake" => {
+            "sleep_bed" | "sleep_day" | "sleep_dark" | "sleep_wake" => {
                 self.parked_today = 3;
                 self.shift_cash_earned = 14_000;
                 self.has_fan = true;
+                self.clock_h = if mode == "sleep_day" { 11.5 } else { 21.5 };
                 self.phase = GamePhase::Sleeping;
             }
             "help" | "howto" => {
@@ -1211,6 +1212,28 @@ impl GameSession {
                 self.weather = Weather::Clear;
                 self.phase = GamePhase::Playing;
             }
+            "simpang" => {
+                self.active_district = DistrictId::SimpangKemakmuran;
+                self.clock_h = 9.2;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.player_pos = Vec2::new(-10.5, -6.4);
+                self.toast =
+                    "Persimpangan APILL 4 arah: lampu merah/hijau aktif, zebra cross & lalu lintas 2 sumbu."
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
+            "bump" => {
+                self.active_district = DistrictId::PasarManggaMuda;
+                self.clock_h = 9.0;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.player_pos = Vec2::new(-22.8, -6.3);
+                self.toast =
+                    "Polisi tidur parabolis tunggal dengan fisik suspensi, spanduk & kabel PLN kanan-kiri."
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
             "faces" | "hero_ibot" | "hero_ibot_3q" => {
                 self.board_seen = true;
                 self.player_pos = Vec2::new(-14.9, -7.8);
@@ -1222,7 +1245,7 @@ impl GameSession {
                 };
                 self.phase = GamePhase::Playing;
             }
-            "creator_male" | "creator_ibot" | "creator_alt" | "creator_full" | "creator_female" | "creator_sweater" | "creator_shorts" | "studio" | "studio_poor" | "studio_body" | "studio_style" | "studio_face" | "studio_shoes" => {
+            "creator_male" | "creator_preset_tegas" | "creator_preset_lembut" | "creator_preset_oval" | "creator_alt" | "creator_full" | "creator_female" | "creator_sweater" | "creator_shorts" | "studio" | "studio_poor" | "studio_body" | "studio_style" | "studio_face" | "studio_shoes" => {
                 if mode.starts_with("studio") {
                     self.run.uang = if mode == "studio_poor" { 10_000 } else { 650_000 };
                 }
@@ -1399,13 +1422,39 @@ impl GameSession {
             };
         }
         if self.is_parking_job() && done && !self.overtime() {
+            let need_sleep = self.clock_h >= 18.5 || self.run.stats.get(StatKey::Energi) <= 15;
+            if need_sleep {
+                return ObjectiveInfo {
+                    title: format!("Kopdus · Waktunya istirahat{}", dist(HOME_INTERACT_POS)),
+                    hint: format!(
+                        "Tunai Rp{} · [E] Tidur malam di Kos Putra{}",
+                        fmt_rp(self.shift_cash_earned),
+                        if self.can_do_extra() {
+                            "\n[T] Bantu warga dulu"
+                        } else {
+                            ""
+                        }
+                    ),
+                    target_pos: Some(HOME_INTERACT_POS),
+                };
+            }
             return ObjectiveInfo {
-                title: format!("Kopdus selesai · Kos{}", dist(HOME_INTERACT_POS)),
-                hint: format!("Tunai Rp{} · [E] Tidur di kos{}{}",
+                title: "Target Kopdus tercapai · Eksplor kota".into(),
+                hint: format!(
+                    "Tunai Rp{} · Cek Papan Loker [E], makan di Warung{}{}",
                     fmt_rp(self.shift_cash_earned),
-                    if self.can_do_extra() { "\n[T] Bantu warga" } else { "" },
-                    if self.clock_h < 22. && !self.extra_paid { " · [Y] Lanjut jaga" } else { "" }),
-                target_pos: Some(HOME_INTERACT_POS),
+                    if self.can_do_extra() {
+                        ", [T] bantu warga"
+                    } else {
+                        ""
+                    },
+                    if self.clock_h < 22. && !self.extra_paid {
+                        ", atau [Y] lanjut jaga."
+                    } else {
+                        "."
+                    }
+                ),
+                target_pos: Some(crate::district::BOARD_POS + Vec2::Y * 1.2),
             };
         }
         if self.is_parking_job() && !self.extra_paid && self.clock_h < 22.0 {
@@ -1711,15 +1760,21 @@ impl GameSession {
         self.run.uang -= cost;
         self.run
             .stats
-            .add(StatKey::Kesehatan, if fancy { 14 } else { 8 });
+            .add(StatKey::Kesehatan, if fancy { 16 } else { 10 });
         self.run
             .stats
-            .add(StatKey::Waras, if fancy { 10 } else { 5 });
+            .add(StatKey::Waras, if fancy { 12 } else { 6 });
+        self.run
+            .stats
+            .add(StatKey::Energi, if fancy { 22 } else { 15 });
         self.run.stats.add(StatKey::Relasi, 2);
+        self.clock_h = (self.clock_h + 0.25).min(23.75);
         self.toast = if fancy {
-            "Makan paket komplit Warung Bu Sari (-Rp 20.000, +Sehat +Waras +Relasi).".into()
+            "Makan paket komplit Warung Bu Sari (+15 mnt, -Rp 20.000, +Energi +Sehat +Waras)."
+                .into()
         } else {
-            "Makan nasi bungkus Warung Bu Sari (-Rp 10.000, +Sehat +Waras).".into()
+            "Makan nasi bungkus Warung Bu Sari (+15 mnt, -Rp 10.000, +Energi +Sehat +Waras)."
+                .into()
         };
         self.persist_save();
         true
@@ -2796,6 +2851,18 @@ impl GameSession {
         self.shift_work_fraction() > 0.0 || self.clock_h >= 18.0
     }
 
+    pub fn daytime_nap(&mut self) {
+        self.clock_h = (self.clock_h + 2.5).min(23.5);
+        self.run.stats.add(StatKey::Energi, 20);
+        self.run.stats.add(StatKey::Kesehatan, 10);
+        self.run.stats.add(StatKey::Waras, 10);
+        self.toast = format!(
+            "Istirahat siang di Kos Putra (+2,5 jam -> {}, +20 Energi +10 Waras).",
+            self.clock_text()
+        );
+        self.persist_save();
+    }
+
     pub fn try_sleep(&mut self) {
         if !self.can_sleep_now() {
             self.toast =
@@ -3187,6 +3254,11 @@ mod tests {
         game.toggle_overtime();
         assert!(!game.overtime());
         game.parked_today = 3;
+        assert_eq!(
+            game.current_objective().target_pos,
+            Some(crate::district::BOARD_POS + Vec2::Y * 1.2)
+        );
+        game.clock_h = 19.0;
         assert_eq!(game.current_objective().target_pos, Some(HOME_INTERACT_POS));
         game.toggle_overtime();
         game.continue_saved_run();
@@ -3254,6 +3326,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(game)
             .init_resource::<crate::sleep::SleepSeq>()
+            .init_resource::<crate::world_view::EatingSeq>()
             .init_resource::<crate::creator::CreatorState>()
             .init_resource::<crate::ui::PendingUiActions>()
             .init_resource::<crate::sfx::SfxQueue>()
@@ -3530,6 +3603,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(game)
             .init_resource::<crate::sleep::SleepSeq>()
+            .init_resource::<crate::world_view::EatingSeq>()
             .init_resource::<crate::creator::CreatorState>()
             .init_resource::<PendingUiActions>()
             .init_resource::<SfxQueue>()
@@ -4172,7 +4246,8 @@ mod tests {
                 .init_resource::<crate::sfx::SfxQueue>()
                 .init_resource::<Contacts>()
             .init_resource::<crate::sfx::SpatialAudioState>()
-            .init_resource::<crate::sfx::SpatialSfxQueue>()
+                .init_resource::<crate::sfx::SpatialSfxQueue>()
+                .init_resource::<crate::world_view::EatingSeq>()
                 .init_resource::<WorldColliders>()
                 .add_systems(
                     Update,
@@ -4283,7 +4358,8 @@ mod tests {
                 .insert_resource(time)
                 .init_resource::<Contacts>()
             .init_resource::<crate::sfx::SpatialAudioState>()
-            .init_resource::<crate::sfx::SpatialSfxQueue>()
+                .init_resource::<crate::sfx::SpatialSfxQueue>()
+                .init_resource::<crate::world_view::EatingSeq>()
                 .init_resource::<WorldColliders>()
                 .add_systems(
                     Update,
@@ -4360,6 +4436,7 @@ mod tests {
         assert_eq!(game.clock_h, before.0 + 0.25);
         game.continue_saved_run();
         assert_eq!(game.run.uang, before.1 + 12_000);
+        game.clock_h = 19.0;
         assert_eq!(game.current_objective().target_pos, Some(HOME_INTERACT_POS));
         assert!(!game.finish_extra());
         game.travel_to_district(DistrictId::ArteriMedikaJaya, true);

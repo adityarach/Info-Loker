@@ -47,25 +47,25 @@ pub fn setup_weather_fx(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // 1. 160 partikel tetesan hujan (shared mesh + material)
-    let drop_mesh = meshes.add(Cuboid::new(0.018, 0.62, 0.018));
+    // 1. 360 partikel garis hujan tipis transparan (mirip rain streak kamera film, bukan balok tebal!)
+    let drop_mesh = meshes.add(Cuboid::new(0.0045, 1.15, 0.0045));
     let drop_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.76, 0.86, 0.98, 0.48),
-        emissive: LinearRgba::new(0.24, 0.30, 0.42, 1.0),
+        base_color: Color::srgba(0.76, 0.84, 0.94, 0.22),
+        emissive: LinearRgba::new(0.10, 0.14, 0.20, 1.0),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
         ..default()
     });
     let mut seed = 0x51A7_1234_u32;
-    for i in 0..160 {
+    for i in 0..360 {
         let mut next = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             (seed >> 16) as f32 / 65535.0
         };
-        let ox = (next() * 2.0 - 1.0) * 26.0;
-        let oy = next() * 18.0;
-        let oz = (next() * 2.0 - 1.0) * 26.0;
-        let spd = 16.0 + next() * 7.5;
+        let ox = (next() * 2.0 - 1.0) * 24.0;
+        let oy = next() * 19.0;
+        let oz = (next() * 2.0 - 1.0) * 24.0;
+        let spd = 20.0 + next() * 9.0;
         commands.spawn((
             RainDrop {
                 offset: Vec3::new(ox, oy, oz),
@@ -79,23 +79,23 @@ pub fn setup_weather_fx(
         let _ = i;
     }
 
-    // 2. 48 partikel percikan hujan tipis di permukaan aspal/genangan
-    let splash_mesh = meshes.add(Annulus::new(0.11, 0.132));
+    // 2. 72 riak percikan hujan tipis & lembut di aspal/genangan
+    let splash_mesh = meshes.add(Annulus::new(0.044, 0.056));
     let splash_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.84, 0.92, 1.0, 0.22),
+        base_color: Color::srgba(0.78, 0.86, 0.96, 0.11),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
         cull_mode: None,
         ..default()
     });
-    for _ in 0..48 {
+    for _ in 0..72 {
         let mut next = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             (seed >> 16) as f32 / 65535.0
         };
         let ox = (next() * 2.0 - 1.0) * 18.0;
         let oz = (next() * 2.0 - 1.0) * 16.0;
-        let life = 0.28 + next() * 0.22;
+        let life = 0.24 + next() * 0.20;
         commands.spawn((
             RainSplash {
                 offset: Vec2::new(ox, oz),
@@ -104,7 +104,7 @@ pub fn setup_weather_fx(
             },
             Mesh3d(splash_mesh.clone()),
             MeshMaterial3d(splash_mat.clone()),
-            Transform::from_xyz(ox, ROAD_Y + 0.014, oz)
+            Transform::from_xyz(ox, ROAD_Y + 0.012, oz)
                 .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
             Visibility::Hidden,
         ));
@@ -259,9 +259,9 @@ pub fn update_weather_fx(
             sp.age -= sp.life;
         }
         let u = (sp.age / sp.life).clamp(0.0, 1.0);
-        let sc = 0.4 + u * if storm { 2.4 } else { 1.7 };
-        tf.translation = Vec3::new(cam_pos.x + sp.offset.x, ROAD_Y + 0.014, cam_pos.z + sp.offset.y);
-        tf.scale = Vec3::splat(sc);
+        let sc = (0.35 + u * if storm { 1.9 } else { 1.4 }) * (1.0 - (u * u * 0.55));
+        tf.translation = Vec3::new(cam_pos.x + sp.offset.x, ROAD_Y + 0.012, cam_pos.z + sp.offset.y);
+        tf.scale = Vec3::splat(sc.max(0.05));
     }
 
     // 3. Daun/debu melayang terbawa angin

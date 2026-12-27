@@ -235,7 +235,7 @@ pub fn setup_district_themes(
         ));
     }
 
-    // === 3. GANG SEMPIT HARAPAN (Gapura RT/RW, polisi tidur hitam-kuning, jemuran & pos kamling) ===
+    // Gapura kampung merah-putih di pintu masuk jalan barat (polisi tidur parabolis aktif di district.rs/world_view.rs)
     let gapura_red = materials.add(StandardMaterial {
         base_color: Color::srgb(0.76, 0.16, 0.16),
         perceptual_roughness: 0.78,
@@ -244,16 +244,6 @@ pub fn setup_district_themes(
     let gapura_white = materials.add(StandardMaterial {
         base_color: Color::srgb(0.95, 0.94, 0.90),
         perceptual_roughness: 0.80,
-        ..default()
-    });
-    let bump_yellow = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.96, 0.76, 0.12),
-        perceptual_roughness: 0.78,
-        ..default()
-    });
-    let bump_black = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.14, 0.14, 0.16),
-        perceptual_roughness: 0.82,
         ..default()
     });
     // Gapura kampung merah-putih di pintu masuk jalan barat (bebas papan Info Loker!)
@@ -287,24 +277,6 @@ pub fn setup_district_themes(
                 Transform::from_xyz(0.0, 5.72, 0.0),
             ));
         });
-    // Polisi tidur (speed bump) kuning-hitam di sepanjang gang
-    let bump_seg = meshes.add(Cuboid::new(0.55, 0.09, 0.92));
-    for bx in [-22.0_f32, -34.0, -46.0] {
-        for j in -4..=4 {
-            let mat = if (j + 4) % 2 == 0 {
-                bump_yellow.clone()
-            } else {
-                bump_black.clone()
-            };
-            commands.spawn((
-                DistrictThemeProp(DistrictId::GangSempitHarapan),
-                Mesh3d(bump_seg.clone()),
-                MeshMaterial3d(mat),
-                Transform::from_xyz(bx, ROAD_Y + 0.035, j as f32 * 0.95),
-                Visibility::Hidden,
-            ));
-        }
-    }
     // Tali jemuran warna-warni melintang di depan kos/rumah
     let cloth_mats = [
         materials.add(Color::srgb(0.92, 0.36, 0.42)),

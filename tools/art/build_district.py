@@ -585,40 +585,59 @@ rider("157758","29303a","rider0")
 rider("315783","fae4bb","rider1")
 rider("74372f","eec053","rider2")
 
-# Rounded clumps with different leaf tones, secondary branches and a tapered trunk.
-def crown(x,y,z,r,seed):
-    for j in range(9):
-        a=j*2.40+seed
-        offset=r*.32*math.sqrt(j)
-        oval((x+cos(a)*offset,y+sin(a)*offset,z+r*(.52-.11*j)),
-             (r*.62,r*.59,r*.49),["689449","699944","54843c","497a3d","386b37"][j//2])
-tube((0,0,.009),(.12,0,2.37),.174,wood,18,.089)
-for i in range(5):
-    a=i*2.399
-    end=(cos(a)*1.24,sin(a)*1.24,2.52+.14*i)
-    tube((.084,0,1.23+.14*i),end,.083,wood,12,.035)
-    crown(*end,.89,i)
-crown(0,0,3.70,1.16,2)
+# Layered tropical foliage: multi-level irregular leaf clusters + hanging banyan aerial roots!
+def crown(x, y, z, r, seed):
+    tones = ["6c9844", "5f8c3d", "4d7b36", "3f6d31", "315b2c"]
+    for j in range(16):
+        a = j * 2.399 + seed
+        rad_xy = r * (0.28 + 0.56 * ((j % 5) / 4.0))
+        pz = z + r * (0.58 - 0.065 * j)
+        sx = r * (0.36 + 0.14 * ((j * 7) % 3))
+        sy = r * (0.34 + 0.12 * ((j * 5) % 3))
+        sz = r * (0.24 + 0.08 * (j % 3))
+        oval((x + cos(a) * rad_xy, y + sin(a) * rad_xy, pz), (sx, sy, sz), tones[j % len(tones)])
+    # Feathery outer leaf cards for airy broken silhouettes instead of solid round balls!
+    for j in range(18):
+        a = j * 1.97 + seed * 1.3
+        lift = 0.05 + 0.55 * ((j % 6) / 5.0)
+        cx = x + cos(a) * r * 0.92
+        cy = y + sin(a) * r * 0.92
+        cz = z + r * lift
+        box((cx, cy, cz), (r * 0.42, r * 0.06, r * 0.28), tones[j % 4], 0.012, (0.35 * sin(j), 0.25 * cos(j), a))
+
+tube((0, 0, .009), (.12, 0, 2.42), .185, wood, 18, .092)
+for i in range(6):
+    a = i * 2.399
+    end = (cos(a) * 1.32, sin(a) * 1.32, 2.55 + .16 * (i % 3))
+    tube((.084, 0, 1.25 + .14 * (i % 3)), end, .085, wood, 12, .036)
+    crown(*end, .94, i)
+    # Iconic Indonesian banyan hanging aerial roots (akar gantung)!
+    if i % 2 == 0:
+        rx, ry = cos(a) * 0.85, sin(a) * 0.85
+        tube((rx, ry, 2.50), (rx + 0.04, ry - 0.03, 0.35), 0.022, "5a4332", 6, 0.010)
+crown(0, 0, 3.78, 1.22, 2)
 bake("beringin")
-crown(0,0,.517,.61,3)
-tube((0,0,0),(0,0,.4),.042,wood)
+crown(0, 0, .517, .64, 3)
+tube((0, 0, 0), (0, 0, .4), .042, wood)
 bake("semak")
 for i in range(15):
-    tube((.27*(i/15)**2,0,.343*i),(.27*((i+1)/15)**2,0,.343*(i+1)),.152-i*.003,"836349",12,.138-i*.003)
-for i in range(13):
-    a=i*2.4
-    dx,dy=cos(a),sin(a)
-    span=2.15-i*.09
-    def leaf(t,k):
-        w=.25*math.sin(t*pi)**.63*k
-        return (.27+dx*t*span-dy*w,dy*t*span+dx*w,5.12+t*(1.45+i*.14)-t*t*2.37-abs(w)*.48)
-    pts=[leaf(j/15,k) for j in range(16) for k in (-1,0,1)]
-    faces=[(n,n+1,n+4,n+3) for n in range(45) if n%3!=2]
-    shape(pts,faces,["386831","52873a","79a645"][i//5],True)
+    tube((.27 * (i / 15) ** 2, 0, .343 * i), (.27 * ((i + 1) / 15) ** 2, 0, .343 * (i + 1)),
+         .155 - i * .003, "836349", 12, .140 - i * .003)
+for i in range(17):
+    a = i * 2.399
+    dx, dy = cos(a), sin(a)
+    span = 2.30 - (i % 5) * .11
+    def leaf(t, k):
+        w = .28 * math.sin(t * pi) ** .58 * k
+        return (.27 + dx * t * span - dy * w, dy * t * span + dx * w,
+                5.15 + t * (1.50 + (i % 4) * .16) - t * t * 2.48 - abs(w) * .52)
+    pts = [leaf(j / 15, k) for j in range(16) for k in (-1, 0, 1)]
+    faces = [(n, n + 1, n + 4, n + 3) for n in range(45) if n % 3 != 2]
+    shape(pts, faces, ["35642e", "4f8538", "73a341"][i % 3], True)
     for j in range(5):
-        tube(leaf(j/5,0),leaf((j+1)/5,0),.022,"7f9237",6)
-for s in (-1,1):
-    oval((.26+s*.125,.031,4.918),(.135,.131,.159),"829137")
+        tube(leaf(j / 5, 0), leaf((j + 1) / 5, 0), .022, "7a8f34", 6)
+for s in (-1, 1):
+    oval((.26 + s * .125, .031, 4.918), (.135, .131, .159), "829137")
 bake("kelapa")
 
 

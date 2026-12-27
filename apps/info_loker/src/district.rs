@@ -9,6 +9,25 @@ pub const SIDEWALK_Y: f32 = 0.12;
 pub const PARKING_Y: f32 = SIDEWALK_Y;
 pub const GROUND_Y: f32 = 0.0;
 
+/// Polisi tidur aspal parabolis tunggal di mulut kawasan Kos Putra / Gang Barat
+/// (Permenhub-style: lebar 0.86m, tinggi puncak 8.5cm, celah drainase tepi kanstin).
+pub const SPEED_BUMP_X: f32 = -26.0;
+pub const SPEED_BUMP_HALF_W: f32 = 0.43;
+pub const SPEED_BUMP_HEIGHT: f32 = 0.085;
+
+/// Ketinggian angkatan parabolis polisi tidur pada `(x, z)` dalam meter.
+pub fn speed_bump_lift(x: f32, z: f32) -> f32 {
+    if z.abs() > ROAD_HALF_W - 0.24 {
+        return 0.0;
+    }
+    let dx = (x - SPEED_BUMP_X).abs();
+    if dx >= SPEED_BUMP_HALF_W {
+        return 0.0;
+    }
+    let c = (dx / SPEED_BUMP_HALF_W * std::f32::consts::FRAC_PI_2).cos();
+    SPEED_BUMP_HEIGHT * c * c
+}
+
 pub const WORLD_MIN: f32 = -114.0;
 pub const WORLD_MAX: f32 = 114.0;
 
@@ -140,7 +159,7 @@ pub const ANGKOT_STOPS: [(Vec2, &str); 4] = [
 /// Dipakai oleh pemain, NPC, kendaraan, dan properti.
 pub fn ground_height(x: f32, z: f32) -> f32 {
     if z.abs() <= ROAD_HALF_W || x.abs() <= ROAD_HALF_W {
-        return ROAD_Y;
+        return ROAD_Y + speed_bump_lift(x, z);
     }
     if (18.7..=25.3).contains(&x) && (27.0..=29.45).contains(&z) {
         return 0.13;

@@ -39,12 +39,12 @@ impl AnimClip {
         AnimClip::Ride,
     ];
 
-    // Duration and phase of the leading left thigh, measured on both UAL rigs.
-    fn cycle(self) -> Option<(f32, f32)> {
+    // Duration and phase of the leading left heel strike (0.00 L, 0.50 R) in our biomechanical clips.
+    pub fn cycle(self) -> Option<(f32, f32)> {
         match self {
-            Self::Walk => Some((32. / 24., 0.84)),
-            Self::Jog => Some((22. / 24., 0.77)),
-            Self::Sprint => Some((16. / 24., 0.69)),
+            Self::Walk => Some((32. / 24., 0.0)),
+            Self::Jog => Some((22. / 24., 0.0)),
+            Self::Sprint => Some((16. / 24., 0.0)),
             _ => None,
         }
     }
@@ -69,6 +69,37 @@ pub struct CharAnimSet {
 #[derive(Resource, Default)]
 pub struct CharAnimBank {
     pub sets: HashMap<&'static str, CharAnimSet>,
+}
+
+impl CharAnimBank {
+    pub fn ensure_anim_set(
+        &mut self,
+        asset_server: &AssetServer,
+        graphs: &mut Assets<AnimationGraph>,
+        key: &'static str,
+        path: &'static str,
+    ) {
+        if self.sets.contains_key(key) {
+            return;
+        }
+        let clips: Vec<Handle<AnimationClip>> = AnimClip::ALL
+            .iter()
+            .map(|c| asset_server.load(GltfAssetLabel::Animation(c.index()).from_asset(path)))
+            .collect();
+        let (graph, nodes) = AnimationGraph::from_clips(clips);
+        let handle = graphs.add(graph);
+        let mut arr = [nodes[0]; 11];
+        for (i, n) in nodes.into_iter().enumerate().take(11) {
+            arr[i] = n;
+        }
+        self.sets.insert(
+            key,
+            CharAnimSet {
+                graph: handle,
+                nodes: arr,
+            },
+        );
+    }
 }
 
 /// Dipasang pada entity akar karakter (`Player` atau NPC).
@@ -115,35 +146,35 @@ impl CharAnimState {
             return;
         }
         // Grounded shoe travel measured over the Walk contact interval.
-        let walk_rate = 0.97;
+        let walk_rate = 1.15;
         let threshold = match self.desired {
-            AnimClip::Idle => 0.23,
-            _ => 0.09,
+            AnimClip::Idle => 0.20,
+            _ => 0.08,
         };
         let jog = if self.desired == AnimClip::Jog {
-            2.13
+            1.92
         } else {
-            2.42
+            2.20
         };
         let sprint = if self.desired == AnimClip::Sprint {
-            4.35
+            4.10
         } else {
-            4.72
+            4.55
         };
         let (clip, normal) = if speed < threshold {
             (AnimClip::Idle, 1.)
         } else if speed < jog {
             (AnimClip::Walk, walk_rate)
         } else if speed < sprint {
-            (AnimClip::Jog, 4.35)
+            (AnimClip::Jog, 3.9)
         } else {
-            (AnimClip::Sprint, 6.5)
+            (AnimClip::Sprint, 6.2)
         };
         self.set_locomotion(clip);
         self.pace = if clip == AnimClip::Idle {
             1.
         } else {
-            (speed / normal).clamp(0.45, 1.8)
+            (speed / normal).clamp(0.66, 1.38)
         };
     }
 
@@ -250,11 +281,23 @@ pub fn link_char_anim_players(
     }
 }
 
+/// Fase siklus jalan aktual pemain (0.00 = tumit kiri menyentuh tanah, 0.50 = tumit kanan)
+/// agar suara langkah kaki 100% sinkron dengan animasi visual!
+#[derive(Resource, Default, Debug, Clone, Copy)]
+pub struct HeroStepSync {
+    pub clip: Option<AnimClip>,
+    pub phase: f32,
+    pub speed: f32,
+    pub active: bool,
+}
+
 /// Crossfade mulus antar klip animasi asli (`Idle`, `Walk`, `Jog`, `Sprint`, `Wave`, `Give`, `Interact`, `Drive`, `Sit`).
 pub fn update_char_animations(
     time: Res<Time>,
     session: Res<crate::state::GameSession>,
     bank: Option<Res<CharAnimBank>>,
+    mut hero_sync: Option<ResMut<HeroStepSync>>,
+    player_q: Query<(), With<crate::world_view::Player>>,
     mut states: Query<&mut CharAnimState>,
     mut players: Query<(
         &LinkedAnimPlayer,
@@ -296,6 +339,21 @@ pub fn update_char_animations(
                 && let Some(active) = player.animation_mut(node)
             {
                 active.set_speed(st.pace);
+            }
+            if player_q.contains(link.rig_root)
+                && let Some(sync) = hero_sync.as_deref_mut()
+            {
+                if let (Some((period, _)), Some(active)) =
+                    (st.desired.cycle(), player.animation(node))
+                {
+                    sync.clip = Some(st.desired);
+                    sync.phase = (active.seek_time() / period).rem_euclid(1.0);
+                    sync.speed = st.pace;
+                    sync.active = true;
+                } else {
+                    sync.clip = None;
+                    sync.active = false;
+                }
             }
             continue;
         }

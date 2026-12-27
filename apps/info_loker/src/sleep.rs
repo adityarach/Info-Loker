@@ -26,15 +26,20 @@ pub struct SleepSeq {
     pub timer: f32,
     pub day_applied: bool,
     pub frozen: bool,
+    pub start_hour: f32,
+    pub is_nap: bool,
     start_pos: Vec2,
 }
 
 impl SleepSeq {
     pub fn begin(&mut self, session: &mut GameSession, from: Vec2) {
+        let h = session.clock_h.rem_euclid(24.0);
         self.active = true;
         self.timer = 0.0;
         self.day_applied = false;
         self.frozen = false;
+        self.start_hour = h;
+        self.is_nap = (6.0..18.0).contains(&h);
         self.start_pos = from;
         session.driving_angkot = false;
         session.driving_ambulans = false;
@@ -46,6 +51,8 @@ impl SleepSeq {
         self.timer = t;
         self.day_applied = t >= T_APPLY_DAY;
         self.frozen = true;
+        self.start_hour = session.clock_h.rem_euclid(24.0);
+        self.is_nap = false;
         self.start_pos = HOME_INTERACT_POS;
         session.phase = GamePhase::Sleeping;
         if self.day_applied {
@@ -90,9 +97,23 @@ pub fn setup_kos_bedroom(
     mut session: ResMut<GameSession>,
 ) {
     match std::env::var("INFO_LOKER_DEBUG").as_deref() {
-        Ok("sleep_bed") => seq.jump_for_debug(3.25, &mut session),
-        Ok("sleep_dark") => seq.jump_for_debug(4.65, &mut session),
-        Ok("sleep_wake") => seq.jump_for_debug(6.15, &mut session),
+        Ok("sleep_bed") => {
+            session.clock_h = 21.5;
+            seq.jump_for_debug(3.25, &mut session);
+        }
+        Ok("sleep_day") => {
+            session.clock_h = 11.5;
+            seq.jump_for_debug(3.25, &mut session);
+            seq.is_nap = true;
+        }
+        Ok("sleep_dark") => {
+            session.clock_h = 21.5;
+            seq.jump_for_debug(4.65, &mut session);
+        }
+        Ok("sleep_wake") => {
+            session.clock_h = 21.5;
+            seq.jump_for_debug(6.15, &mut session);
+        }
         _ => {}
     }
 
@@ -284,10 +305,14 @@ pub fn update_sleep_cutscene(
     }
     let t = seq.timer;
 
-    // Eksekusi pergantian hari tepat di puncak layar gelap!
+    // Eksekusi pergantian hari (malam) atau istirahat siang (+2,5 jam)!
     if t >= T_APPLY_DAY && !seq.day_applied {
         seq.day_applied = true;
-        session.sleep_at_home("Tidur di Kos Putra");
+        if seq.is_nap {
+            session.daytime_nap();
+        } else {
+            session.sleep_at_home("Tidur di Kos Putra");
+        }
     }
 
     // Selesai bangun pagi -> kembali ke halaman depan Kos Putra!
@@ -310,26 +335,40 @@ pub fn update_sleep_cutscene(
         return;
     }
 
-    let morning = t >= T_APPLY_DAY;
+    let after_apply = t >= T_APPLY_DAY;
+    let room_h = if after_apply {
+        if seq.is_nap {
+            session.clock_h.rem_euclid(24.0)
+        } else {
+            7.0
+        }
+    } else {
+        seq.start_hour
+    };
+    let is_day = (6.0..16.25).contains(&room_h);
+    let is_dusk = (16.25..18.5).contains(&room_h);
     if let Ok(mut pl) = lamp_q.single_mut() {
         let flicker = (elapsed * 5.2).sin() * 750.0;
-        pl.color = if morning {
-            Color::srgb(1.0, 0.95, 0.82)
+        if is_day {
+            pl.color = Color::srgb(0.98, 0.97, 0.94);
+            pl.intensity = 18_000.0;
+        } else if is_dusk {
+            pl.color = Color::srgb(1.0, 0.72, 0.44);
+            pl.intensity = 28_000.0 + flicker * 0.5;
         } else {
-            Color::srgb(1.0, 0.78, 0.48)
-        };
-        pl.intensity = if morning {
-            40_000.0
-        } else {
-            25_000.0 + flicker
-        };
+            pl.color = Color::srgb(1.0, 0.78, 0.48);
+            pl.intensity = 25_000.0 + flicker;
+        }
     }
     if let Ok(mh) = win_q.single()
         && let Some(mut mat) = materials.get_mut(&mh.0)
     {
-        if morning {
-            mat.base_color = Color::srgb(0.98, 0.88, 0.62);
-            mat.emissive = LinearRgba::new(2.2, 1.8, 1.0, 1.0);
+        if is_day {
+            mat.base_color = Color::srgb(0.68, 0.85, 1.0);
+            mat.emissive = LinearRgba::new(1.5, 2.0, 2.6, 1.0);
+        } else if is_dusk {
+            mat.base_color = Color::srgb(0.98, 0.62, 0.34);
+            mat.emissive = LinearRgba::new(2.2, 1.15, 0.45, 1.0);
         } else {
             mat.base_color = Color::srgb(0.06, 0.12, 0.25);
             mat.emissive = LinearRgba::new(0.08, 0.16, 0.34, 1.0);
@@ -344,13 +383,21 @@ pub fn update_sleep_cutscene(
     } else if t < T_DARK_END {
         let a_in = ease((t - T_FADE_DARK) / 0.50);
         let msg = if seq.day_applied {
-            session.day_summary.as_str()
+            if seq.is_nap {
+                session.toast.as_str()
+            } else {
+                session.day_summary.as_str()
+            }
+        } else if seq.is_nap {
+            "Memulihkan tenaga sejenak..."
         } else {
             "Beristirahat untuk menyambut pagi baru..."
         };
         (
             a_in,
-            if seq.day_applied {
+            if seq.is_nap {
+                "Istirahat siang di Kos Putra"
+            } else if seq.day_applied {
                 "Tidur nyenyak di Kos Putra"
             } else {
                 "Mematikan lampu kamar..."
@@ -360,12 +407,21 @@ pub fn update_sleep_cutscene(
         )
     } else {
         let out = 1.0 - ease((t - T_DARK_END) / 0.65);
-        (
-            out,
-            "Selamat pagi!",
-            "Hari baru dimulai di Kos Putra.",
-            out * 0.9,
-        )
+        if seq.is_nap {
+            (
+                out,
+                "Segar kembali!",
+                "Energi terisi — siap lanjut aktivitas.",
+                out * 0.9,
+            )
+        } else {
+            (
+                out,
+                "Selamat pagi!",
+                "Hari baru dimulai di Kos Putra.",
+                out * 0.9,
+            )
+        }
     };
 
     if let Ok((mut bg, mut vis)) = overlay_q.single_mut() {

@@ -17,6 +17,7 @@ pub struct Machine {
     puff: f32,
     beam: bool,
     on: bool,
+    modeled_lamps: bool,
     lamps: Option<(Handle<StandardMaterial>, Handle<StandardMaterial>)>,
 }
 
@@ -31,7 +32,15 @@ impl Machine {
             puff: 0.,
             beam: false,
             on: false,
+            modeled_lamps: false,
             lamps: None,
+        }
+    }
+    /// Mobil penumpang hasil pahatan yang sudah memiliki lampu depan/belakang terpadu di GLB.
+    pub fn car() -> Self {
+        Self {
+            modeled_lamps: true,
+            ..Self::van()
         }
     }
     pub fn bike(index: usize) -> Self {
@@ -129,35 +138,41 @@ pub fn update(
         if m.lamps.is_none() {
             let front = mats.add(Color::srgb(1., 0.94, 0.77));
             let back = mats.add(Color::srgb(0.77, 0.035, 0.017));
-            let lens = meshes.add(Sphere::new(1.).mesh().ico(2).unwrap());
+            let lens = if m.modeled_lamps {
+                None
+            } else {
+                Some(meshes.add(Sphere::new(1.).mesh().ico(2).unwrap()))
+            };
             commands.entity(id).with_children(|root| {
-                for side in if van { &[-1., 1.][..] } else { &[1.][..] } {
-                    let mirror = Vec3::new(*side, 1., 1.);
-                    for (pos, mat, size) in [
-                        (
-                            head,
-                            &front,
-                            if van {
-                                Vec3::new(0.15, 0.067, 0.012)
-                            } else {
-                                Vec3::new(0.077, 0.05, 0.012)
-                            },
-                        ),
-                        (
-                            tail,
-                            &back,
-                            if van {
-                                Vec3::new(0.058, 0.068, 0.012)
-                            } else {
-                                Vec3::new(0.074, 0.028, 0.01)
-                            },
-                        ),
-                    ] {
-                        root.spawn((
-                            Mesh3d(lens.clone()),
-                            MeshMaterial3d(mat.clone()),
-                            Transform::from_translation(pos * mirror).with_scale(size),
-                        ));
+                if let Some(lens) = lens {
+                    for side in if van { &[-1., 1.][..] } else { &[1.][..] } {
+                        let mirror = Vec3::new(*side, 1., 1.);
+                        for (pos, mat, size) in [
+                            (
+                                head,
+                                &front,
+                                if van {
+                                    Vec3::new(0.15, 0.067, 0.012)
+                                } else {
+                                    Vec3::new(0.077, 0.05, 0.012)
+                                },
+                            ),
+                            (
+                                tail,
+                                &back,
+                                if van {
+                                    Vec3::new(0.058, 0.068, 0.012)
+                                } else {
+                                    Vec3::new(0.074, 0.028, 0.01)
+                                },
+                            ),
+                        ] {
+                            root.spawn((
+                                Mesh3d(lens.clone()),
+                                MeshMaterial3d(mat.clone()),
+                                Transform::from_translation(pos * mirror).with_scale(size),
+                            ));
+                        }
                     }
                 }
                 root.spawn((

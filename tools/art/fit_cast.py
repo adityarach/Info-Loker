@@ -370,22 +370,25 @@ def polish(m):
         pbr = mat['pbrMetallicRoughness']
         if key.startswith(('Top_', 'Bottom_', 'Suit_', 'Shoes_')):
             mat.update(doubleSided=True,alphaMode='OPAQUE')
-        if key.startswith('Brow'):
+        if key.startswith('Brow') and 'NPCBody' in m.parts:
             pbr['baseColorFactor'] = [.082,.058,.042,1]
         if key=='Eyes_Main':
-            pbr['roughnessFactor'] = .34
-        if key==body:
+            pbr['roughnessFactor'] = .06 if 'HeroBody' in m.parts else .20
+        if key==body and 'metallicRoughnessTexture' not in pbr:
             pbr['roughnessFactor'] = .65
+        elif key==body:
+            pbr['roughnessFactor'] = 1.0
     fine_lashes(m)
     eyelids(m,body)
     if body=='HeroBody':
         tailor(m,eye[1]<1.5)
     if 'NPC_Hijab' in m.parts:
         hood(m)
-        p = m.part('Bottom_Main')
-        u = np.clip((p[:,1]-.78)/.12,0,1)
-        p[:,0] *= 1-.12*u
-        p[:,2] += (.035-p[:,2])*.15*u
+        if 'Bottom_Main' in m.parts:
+            p = m.part('Bottom_Main')
+            u = np.clip((p[:,1]-.78)/.12,0,1)
+            p[:,0] *= 1-.12*u
+            p[:,2] += (.035-p[:,2])*.15*u
     if 'NPC_Helmet' in m.parts:
         p = m.part('NPC_Helmet')
         p[:,0] *= .863

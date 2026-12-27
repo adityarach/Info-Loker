@@ -40,6 +40,7 @@ pub enum SurfaceKind {
     Paving,
     Grass,
     Wood,
+    Wet,
 }
 
 /// Atenuasi jarak realistis (inverse-distance rolloff mulus hingga 0 di `max_dist`).
@@ -53,18 +54,35 @@ pub fn spatial_gain(dist: f32, ref_dist: f32, max_dist: f32) -> f32 {
     (raw * tail.powf(0.8)).clamp(0.0, 1.0)
 }
 
-/// Jenis permukaan pijakan untuk warna suara langkah kaki (aspal, paving trotoar, rumput, lantai kos).
+/// Jenis permukaan pijakan untuk warna suara langkah kaki (aspal, paving trotoar, rumput, lantai kayu, basah).
+#[cfg(test)]
 pub fn surface_at(x: f32, z: f32, indoors: bool) -> SurfaceKind {
+    surface_at_weather(x, z, indoors, false)
+}
+
+pub fn surface_at_weather(x: f32, z: f32, indoors: bool, wet: bool) -> SurfaceKind {
     if indoors {
         return SurfaceKind::Wood;
     }
-    use crate::district::{APRONS, PARKING_MAX, PARKING_MIN, ROAD_HALF_W, SIDEWALK_OUTER};
+    use crate::district::{APRONS, PARKING_MAX, PARKING_MIN, ROAD_HALF_W, SIDEWALK_OUTER, WARUNG_POS};
+    // Panggung / teras kayu Warung Bu Sari
+    if (x - WARUNG_POS.x).abs() <= 2.3 && (z - (WARUNG_POS.y + 1.4)).abs() <= 1.5 {
+        return SurfaceKind::Wood;
+    }
     if z.abs() <= ROAD_HALF_W || x.abs() <= ROAD_HALF_W {
-        return SurfaceKind::Asphalt;
+        return if wet {
+            SurfaceKind::Wet
+        } else {
+            SurfaceKind::Asphalt
+        };
     }
     if (PARKING_MIN.x..=PARKING_MAX.x).contains(&x) && (PARKING_MIN.y..=PARKING_MAX.y).contains(&z)
     {
-        return SurfaceKind::Paving;
+        return if wet && ((x * 0.7 + z * 0.5).sin() > 0.35) {
+            SurfaceKind::Wet
+        } else {
+            SurfaceKind::Paving
+        };
     }
     if z.abs() <= SIDEWALK_OUTER || x.abs() <= SIDEWALK_OUTER {
         return SurfaceKind::Paving;
@@ -127,6 +145,8 @@ pub enum SfxKind {
     StepPaving,
     StepGrass,
     StepWood,
+    StepWet,
+    BumpThump,
     VoiceGreet,
     VoiceChatter,
 }
@@ -155,10 +175,12 @@ pub struct SfxBank {
     horn: Handle<AudioSource>,
     horn_motor: Handle<AudioSource>,
     thunder: Handle<AudioSource>,
-    step_asphalt: Handle<AudioSource>,
-    step_paving: Handle<AudioSource>,
-    step_grass: Handle<AudioSource>,
-    step_wood: Handle<AudioSource>,
+    step_asphalt: [Handle<AudioSource>; 3],
+    step_paving: [Handle<AudioSource>; 3],
+    step_grass: [Handle<AudioSource>; 3],
+    step_wood: [Handle<AudioSource>; 3],
+    step_wet: [Handle<AudioSource>; 3],
+    bump_thump: Handle<AudioSource>,
     voice_greet: Handle<AudioSource>,
     voice_chatter: Handle<AudioSource>,
 }
@@ -215,17 +237,20 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
     let thunder = sources.add(AudioSource {
         bytes: Arc::from(synth_thunder(2.6)),
     });
-    let step_asphalt = sources.add(AudioSource {
-        bytes: Arc::from(synth_footstep(SurfaceKind::Asphalt)),
-    });
-    let step_paving = sources.add(AudioSource {
-        bytes: Arc::from(synth_footstep(SurfaceKind::Paving)),
-    });
-    let step_grass = sources.add(AudioSource {
-        bytes: Arc::from(synth_footstep(SurfaceKind::Grass)),
-    });
-    let step_wood = sources.add(AudioSource {
-        bytes: Arc::from(synth_footstep(SurfaceKind::Wood)),
+    let mut make_steps = |surf: SurfaceKind| {
+        [0_u32, 1, 2].map(|v| {
+            sources.add(AudioSource {
+                bytes: Arc::from(synth_footstep(surf, v)),
+            })
+        })
+    };
+    let step_asphalt = make_steps(SurfaceKind::Asphalt);
+    let step_paving = make_steps(SurfaceKind::Paving);
+    let step_grass = make_steps(SurfaceKind::Grass);
+    let step_wood = make_steps(SurfaceKind::Wood);
+    let step_wet = make_steps(SurfaceKind::Wet);
+    let bump_thump = sources.add(AudioSource {
+        bytes: Arc::from(synth_bump_thump()),
     });
     let voice_greet = sources.add(AudioSource {
         bytes: Arc::from(synth_voice_cadence(0.32, 185.0, 240.0)),
@@ -313,6 +338,8 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
         step_paving,
         step_grass,
         step_wood,
+        step_wet,
+        bump_thump,
         voice_greet,
         voice_chatter,
     });
@@ -324,7 +351,7 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
         AudioPlayer(bgm),
         PlaybackSettings {
             mode: PlaybackMode::Loop,
-            volume: Volume::Linear(0.32),
+            volume: Volume::Linear(0.0),
             ..default()
         },
     ));
@@ -340,6 +367,7 @@ pub fn setup_sfx(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>
 pub fn sync_audio_and_window(
     session: Res<GameSession>,
     spatial: Option<Res<SpatialAudioState>>,
+    boot: Option<Res<crate::creator::VisualBootState>>,
     mut bgm_q: Query<&mut AudioSink, With<BgmTrack>>,
     mut road_q: Query<
         &mut AudioSink,
@@ -441,10 +469,11 @@ pub fn sync_audio_and_window(
         GamePhase::Opening | GamePhase::Menu => 0.85,
         _ => 0.72,
     };
+    let boot_gain = boot.as_ref().map_or(1.0, |b| b.audio_fade);
     let target_vol = if session.settings.muted {
         0.0
     } else {
-        (session.settings.bgm_volume * 0.48 * duck).clamp(0.0, 1.0)
+        (session.settings.bgm_volume * 0.48 * duck * boot_gain).clamp(0.0, 1.0)
     };
     for mut sink in &mut bgm_q {
         sink.set_volume(Volume::Linear(target_vol));
@@ -452,7 +481,7 @@ pub fn sync_audio_and_window(
     let sfx_base = if session.settings.muted {
         0.0
     } else {
-        session.settings.sfx_volume.clamp(0.0, 1.0) * duck
+        session.settings.sfx_volume.clamp(0.0, 1.0) * duck * boot_gain
     };
     let outdoor_muffle = if indoors {
         0.16
@@ -555,8 +584,10 @@ pub fn flush_sfx(
     mut commands: Commands,
     bank: Option<Res<SfxBank>>,
     session: Option<Res<GameSession>>,
+    boot: Option<Res<crate::creator::VisualBootState>>,
     mut queue: ResMut<SfxQueue>,
     mut spatial_q: Option<ResMut<SpatialSfxQueue>>,
+    mut step_rot: Local<usize>,
 ) {
     let Some(bank) = bank else {
         queue.0.clear();
@@ -565,6 +596,14 @@ pub fn flush_sfx(
         }
         return;
     };
+    if boot.as_ref().is_some_and(|b| !b.ready) && std::env::var_os("INFO_LOKER_SFX_TEST").is_none()
+    {
+        queue.0.clear();
+        if let Some(sq) = spatial_q.as_deref_mut() {
+            sq.0.clear();
+        }
+        return;
+    }
     let sfx_vol = session
         .as_ref()
         .map(|s| {
@@ -575,36 +614,63 @@ pub fn flush_sfx(
             }
         })
         .unwrap_or(0.55);
-    let pick = |kind: SfxKind| match kind {
-        SfxKind::Click => bank.click.clone(),
-        SfxKind::Notif => bank.notif.clone(),
-        SfxKind::Whistle => bank.whistle.clone(),
-        SfxKind::Cash => bank.cash.clone(),
-        SfxKind::Scam => bank.scam.clone(),
-        SfxKind::Promo => bank.promo.clone(),
-        SfxKind::Siren => bank.siren.clone(),
-        SfxKind::Electric => bank.electric.clone(),
-        SfxKind::Ignition => bank.ignition.clone(),
-        SfxKind::Beep => bank.beep.clone(),
-        SfxKind::Horn => bank.horn.clone(),
-        SfxKind::HornMotor => bank.horn_motor.clone(),
-        SfxKind::Thunder => bank.thunder.clone(),
-        SfxKind::StepAsphalt => bank.step_asphalt.clone(),
-        SfxKind::StepPaving => bank.step_paving.clone(),
-        SfxKind::StepGrass => bank.step_grass.clone(),
-        SfxKind::StepWood => bank.step_wood.clone(),
-        SfxKind::VoiceGreet => bank.voice_greet.clone(),
-        SfxKind::VoiceChatter => bank.voice_chatter.clone(),
+    let mut pick = |kind: SfxKind| -> (Handle<AudioSource>, f32) {
+        let is_step = matches!(
+            kind,
+            SfxKind::StepAsphalt
+                | SfxKind::StepPaving
+                | SfxKind::StepGrass
+                | SfxKind::StepWood
+                | SfxKind::StepWet
+        );
+        let idx = if is_step {
+            let i = *step_rot % 3;
+            *step_rot = step_rot.wrapping_add(1);
+            i
+        } else {
+            0
+        };
+        let speed = if is_step {
+            [0.95_f32, 1.02, 1.06][idx]
+        } else {
+            1.0
+        };
+        let handle = match kind {
+            SfxKind::Click => bank.click.clone(),
+            SfxKind::Notif => bank.notif.clone(),
+            SfxKind::Whistle => bank.whistle.clone(),
+            SfxKind::Cash => bank.cash.clone(),
+            SfxKind::Scam => bank.scam.clone(),
+            SfxKind::Promo => bank.promo.clone(),
+            SfxKind::Siren => bank.siren.clone(),
+            SfxKind::Electric => bank.electric.clone(),
+            SfxKind::Ignition => bank.ignition.clone(),
+            SfxKind::Beep => bank.beep.clone(),
+            SfxKind::Horn => bank.horn.clone(),
+            SfxKind::HornMotor => bank.horn_motor.clone(),
+            SfxKind::Thunder => bank.thunder.clone(),
+            SfxKind::StepAsphalt => bank.step_asphalt[idx].clone(),
+            SfxKind::StepPaving => bank.step_paving[idx].clone(),
+            SfxKind::StepGrass => bank.step_grass[idx].clone(),
+            SfxKind::StepWood => bank.step_wood[idx].clone(),
+            SfxKind::StepWet => bank.step_wet[idx].clone(),
+            SfxKind::BumpThump => bank.bump_thump.clone(),
+            SfxKind::VoiceGreet => bank.voice_greet.clone(),
+            SfxKind::VoiceChatter => bank.voice_chatter.clone(),
+        };
+        (handle, speed)
     };
     for kind in queue.0.drain(..) {
         if sfx_vol <= 0.001 {
             continue;
         }
+        let (handle, speed) = pick(kind);
         commands.spawn((
-            AudioPlayer(pick(kind)),
+            AudioPlayer(handle),
             PlaybackSettings {
                 mode: PlaybackMode::Despawn,
                 volume: Volume::Linear(sfx_vol),
+                speed,
                 ..default()
             },
         ));
@@ -615,11 +681,13 @@ pub fn flush_sfx(
             if v <= 0.008 {
                 continue;
             }
+            let (handle, speed) = pick(ev.kind);
             commands.spawn((
-                AudioPlayer(pick(ev.kind)),
+                AudioPlayer(handle),
                 PlaybackSettings {
                     mode: PlaybackMode::Despawn,
                     volume: Volume::Linear(v),
+                    speed,
                     ..default()
                 },
             ));
@@ -921,36 +989,116 @@ fn synth_dual_horn(f1: f32, f2: f32, duration: f32) -> Vec<u8> {
     encode_wav(&out)
 }
 
-fn synth_footstep(surface: SurfaceKind) -> Vec<u8> {
+/// Sintesis langkah kaki akustik 2-tahap (hentakan tumit + gesekan telapak/kerikil),
+/// tanpa nada sinus kartun, dengan karakter unik per permukaan (Aspal, Paving, Rumput, Kayu, Basah).
+fn synth_footstep(surface: SurfaceKind, variant: u32) -> Vec<u8> {
     let dur = match surface {
-        SurfaceKind::Grass => 0.14,
-        SurfaceKind::Wood => 0.11,
-        _ => 0.095,
+        SurfaceKind::Grass => 0.165,
+        SurfaceKind::Wet => 0.175,
+        SurfaceKind::Wood => 0.125,
+        _ => 0.115,
     };
     let n = (SAMPLE_RATE as f32 * dur) as usize;
-    let mut seed: u32 = match surface {
+    let base_seed: u32 = match surface {
         SurfaceKind::Asphalt => 0x1102_3344,
         SurfaceKind::Paving => 0x5566_7788,
         SurfaceKind::Grass => 0x99AA_BBCC,
         SurfaceKind::Wood => 0xDDEE_1122,
+        SurfaceKind::Wet => 0x3377_99EE,
     };
+    let mut seed = base_seed ^ variant.wrapping_mul(0x9E37_79B9);
+    let mut lp_low = 0.0_f32;
+    let mut lp_mid = 0.0_f32;
+    let mut lp_hi = 0.0_f32;
+    let mut prev_n = 0.0_f32;
+    let pitch_shift = [0.95_f32, 1.00, 1.06][variant as usize % 3];
+    let mut out = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let white = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        // High-passed crisp grit & band-passed noise layers
+        let hp = white - prev_n * 0.86;
+        prev_n = white;
+        lp_low += (white - lp_low) * 0.065;
+        lp_mid += (white - lp_mid) * 0.24;
+        lp_hi += (hp - lp_hi) * 0.52;
+
+        // 2-stage human shoe contact envelope: heel strike (t=0) + forefoot weight roll (t=36..48ms)
+        let heel_env = (t * 420.0).min(1.0) * (-t * 78.0).exp();
+        let roll_t = (t - 0.036).max(0.0);
+        let roll_env = (roll_t * 140.0).min(1.0) * (-roll_t * 42.0).exp();
+
+        let s = match surface {
+            SurfaceKind::Asphalt => {
+                // Dull rubber heel thud + fine gritty asphalt sole scuff (NO tonal beep!)
+                let grit = (lp_mid - lp_low) * 1.15 + lp_hi * 0.42;
+                let heel = lp_low * 1.45 * heel_env;
+                let scuff = grit * (heel_env * 0.55 + roll_env * 0.72);
+                (heel + scuff) * 0.42
+            }
+            SurfaceKind::Paving => {
+                // Crisper stone/conblock double-tap (hard heel click + lighter toe tap)
+                let tap1 = (lp_hi * 0.95 + (lp_mid - lp_low) * 0.85) * heel_env;
+                let tap2 = (lp_hi * 0.70 + (lp_mid - lp_low) * 0.65)
+                    * ((t - 0.044).max(0.0) * 320.0).min(1.0)
+                    * (-(t - 0.044).max(0.0) * 68.0).exp();
+                let stone_body = (2.0 * PI * 215.0 * pitch_shift * t).sin() * (-t * 110.0).exp() * 0.14;
+                (tap1 * 0.85 + tap2 * 0.55 + stone_body) * 0.46
+            }
+            SurfaceKind::Grass => {
+                // Soft dry grass & leaf rustle — ZERO hard thump!
+                let swish_env = (t * 55.0).min(1.0) * (-t * 20.0).exp();
+                let crunch = if (i % 41) < 3 { white * 0.45 } else { 0.0 };
+                let rustle = (lp_hi * 1.10 + crunch) * swish_env;
+                let earth = lp_low * 0.35 * heel_env;
+                (rustle * 0.72 + earth) * 0.34
+            }
+            SurfaceKind::Wood => {
+                // Hollow warm wooden plank knock (two short damped board modes + light sole scuff)
+                let m1 = (2.0 * PI * 158.0 * pitch_shift * t).sin() * (-t * 48.0).exp();
+                let m2 = (2.0 * PI * 318.0 * pitch_shift * t).sin() * (-t * 72.0).exp();
+                let knock = (m1 * 0.55 + m2 * 0.28) * (t * 360.0).min(1.0);
+                let scuff = (lp_mid - lp_low) * 0.55 * roll_env;
+                (knock + scuff) * 0.44
+            }
+            SurfaceKind::Wet => {
+                // Dampened asphalt heel + frothy high-frequency water splash burst!
+                let splash_t = (t - 0.008).max(0.0);
+                let splash_env = (splash_t * 180.0).min(1.0) * (-splash_t * 22.0).exp();
+                let droplets = (lp_hi * 1.35 + white * 0.32) * splash_env;
+                let damp_heel = lp_low * 0.95 * heel_env;
+                (damp_heel + droplets * 0.82) * 0.44
+            }
+        };
+        let clipped = s.tanh();
+        out.push((clipped * i16::MAX as f32) as i16);
+    }
+    encode_wav(&out)
+}
+
+/// Hentakan suspensi & ban saat kendaraan melintasi polisi tidur.
+fn synth_bump_thump() -> Vec<u8> {
+    let dur = 0.24_f32;
+    let n = (SAMPLE_RATE as f32 * dur) as usize;
+    let mut seed: u32 = 0x7142_9911;
     let mut lp = 0.0_f32;
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let t = i as f32 / SAMPLE_RATE as f32;
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
-        let (cut, thump_hz, env_k, amp) = match surface {
-            SurfaceKind::Asphalt => (0.38, 125.0, 32.0, 0.24),
-            SurfaceKind::Paving => (0.58, 185.0, 42.0, 0.26),
-            SurfaceKind::Grass => (0.20, 75.0, 18.0, 0.18),
-            SurfaceKind::Wood => (0.30, 145.0, 28.0, 0.28),
+        lp += (noise - lp) * 0.08;
+        let front = (2.0 * PI * 64.0 * t).sin() * (-t * 26.0).exp();
+        let rear_t = (t - 0.11).max(0.0);
+        let rear = if t > 0.11 {
+            (2.0 * PI * 58.0 * rear_t).sin() * (-rear_t * 28.0).exp() * 0.85
+        } else {
+            0.0
         };
-        lp += (noise - lp) * cut;
-        let env = (t * 220.0).min(1.0) * (-t * env_k).exp();
-        let thump = (2.0 * PI * thump_hz * t * (1.0 - t * 3.0).max(0.4)).sin() * 0.65;
-        let s = (lp * 0.85 + thump * 0.45).tanh() * env * amp;
-        out.push((s * i16::MAX as f32) as i16);
+        let v = ((front + rear) * 0.65 + lp * 0.42 * (-t * 14.0).exp()).tanh() * 0.52;
+        out.push((v * i16::MAX as f32) as i16);
     }
     encode_wav(&out)
 }

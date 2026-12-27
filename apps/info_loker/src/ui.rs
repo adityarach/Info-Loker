@@ -927,7 +927,7 @@ fn shift_rgb(c: Color, mult: f32, add: f32) -> Color {
     )
 }
 
-fn button_fx(
+pub(crate) fn button_fx(
     base: Color,
     lip_px: f32,
 ) -> (
@@ -1155,6 +1155,7 @@ pub fn handle_game_input(
     keys: Res<ButtonInput<KeyCode>>,
     mut session: ResMut<GameSession>,
     mut sleep_seq: ResMut<crate::sleep::SleepSeq>,
+    mut eating: ResMut<crate::world_view::EatingSeq>,
     mut cstate: ResMut<crate::creator::CreatorState>,
     mut actions: ResMut<PendingUiActions>,
     mut sfx: ResMut<SfxQueue>,
@@ -1347,7 +1348,8 @@ pub fn handle_game_input(
                             }
                         }
                         Some((Interact::Home, _, _)) => {
-                            if session.can_sleep_now() {
+                            let h = session.clock_h.rem_euclid(24.0);
+                            if (6.0..18.0).contains(&h) || session.can_sleep_now() {
                                 let from = session.player_pos;
                                 sleep_seq.begin(&mut session, from);
                                 sfx.0.push(SfxKind::Click);
@@ -1357,8 +1359,9 @@ pub fn handle_game_input(
                             }
                         }
                         Some((Interact::WarungMeal, _, _)) => {
-                            anim.play_one_shot(AnimClip::Interact, 1.0);
                             if session.buy_warung_meal(false) {
+                                eating.begin();
+                                anim.play_one_shot(AnimClip::Interact, 2.8);
                                 sfx.0.push(SfxKind::Cash);
                             } else {
                                 sfx.0.push(SfxKind::Click);
@@ -2448,7 +2451,7 @@ pub fn rebuild_modal_ui(
     fonts: Res<UiFonts>,
     map_tex: Res<UiMapTex>,
     mut cache: ResMut<UiCache>,
-    modal_q: Query<(Entity, Option<&Children>), With<ModalHost>>,
+    mut modal_q: Query<(Entity, &mut Visibility, Option<&Children>), With<ModalHost>>,
     mut bg_q: Query<&mut BackgroundColor, With<ModalHost>>,
 ) {
     let rev = (session.selected_bg_idx as u64)
@@ -2503,8 +2506,13 @@ pub fn rebuild_modal_ui(
     cache.last_phase = Some(session.phase);
     cache.last_revision = rev;
 
-    let Ok((host, children)) = modal_q.single() else {
+    let Ok((host, mut host_vis, children)) = modal_q.single_mut() else {
         return;
+    };
+    *host_vis = if session.phase == GamePhase::CharCreator {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
     };
     if let Some(ch) = children {
         for entity in ch.iter() {
@@ -3667,7 +3675,7 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                 } else if session.settings.muted {
                     "Audio dibisukan · Buka Pengaturan [O] untuk menyalakan."
                 } else {
-                    "Musik latar aktif · v0.31 Kota Gemah Ripah"
+                    "Musik latar aktif · v0.33 Kota Gemah Ripah"
                 };
                 bot.spawn((Text::new(note), tf(&fonts.body, 10.5), TextColor(C_GOLD)));
             });
@@ -4248,6 +4256,11 @@ fn build_big_map_card(
             )),
             tf(&fonts.bold, 17.5),
             TextColor(C_GOLD),
+        ));
+        c.spawn((
+            Text::new("Distrik utama: tata kota fiktif bergaya ruko-gang Indonesia · Koridor latihan: Jl. TB Simatupang, Jakarta Selatan © OpenStreetMap contributors (ODbL 1.0)"),
+            tf(&fonts.body, 10.5),
+            TextColor(Color::srgb(0.70, 0.78, 0.76)),
         ));
         c.spawn(Node {
             flex_direction: FlexDirection::Row,
@@ -5890,7 +5903,7 @@ fn build_credits_card(root: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             TextColor(C_GOLD),
         ));
         c.spawn((
-            Text::new("INFO LOKER v0.31\nEngine: Rust + Bevy 0.20.1 (Vulkan)\n\nKarakter MPFB2 / MakeHuman CC0, animasi dan rambu\nQuaternius (modular_men, modular_women, UAL1, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nBangunan, kendaraan, pengendara, vegetasi dan properti:\nSculta (wrong-nebula/sculta) + Blender 5 (bpy)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nTapak bangunan dan ruas jalan di sekitar distrik:\n© OpenStreetMap contributors (ODbL 1.0)\nhttps://www.openstreetmap.org/copyright\n\nSeluruh nama tempat, instansi, perusahaan, dan tokoh 100% fiktif."),
+            Text::new("INFO LOKER v0.33\nEngine: Rust + Bevy 0.20.1 (Vulkan)\n\nKarakter MPFB2 / MakeHuman CC0, animasi dan rambu\nQuaternius (modular_men, modular_women, UAL1, nature_pack, street_pack)\nLisensi: CC0 1.0 Universal (Public Domain)\n\nBangunan, 6 siluet mobil, pengendara, vegetasi berakar gantung & properti:\nSculta (wrong-nebula/sculta) + Blender 5 (bpy)\n\nTipografi (SIL OFL 1.1):\nPoppins, Courier Prime, Cutive Mono, Patrick Hand (Google Fonts)\n\nReferensi peta & koridor latihan:\n- Distrik utama: tata kota fiktif bergaya ruko-gang Indonesia\n- Koridor Jakarta: Jl. TB Simatupang (106.7953 E, 6.29194 S)\n- Arsip paket OSM kedua: packs/p1_real_ri (Ambon / Maluku)\n© OpenStreetMap contributors (ODbL 1.0)\nhttps://www.openstreetmap.org/copyright\n\nSeluruh nama tempat, merek mobil, instansi, dan tokoh 100% fiktif."),
             tf(&fonts.body, 12.0),
             TextColor(C_TEXT),
         ));

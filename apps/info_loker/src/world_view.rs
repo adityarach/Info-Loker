@@ -3,8 +3,8 @@ use crate::anims::{AnimClip, CharAnimState, load_char_anim_bank};
 use crate::district::{
     ANGKOT_BAY_POS, ANGKOT_STOPS, BOARD_POS, BOARD_YAW, HOME_INTERACT_POS, KIOSK_POS, KLINIK_POS,
     KOPDUS_POS, KOS_POS, PARKING_BAYS, PARKING_DUTY_POS, PARKING_MAX, PARKING_MIN, PARKING_Y,
-    ROAD_HALF_W, ROAD_Y, SIDEWALK_OUTER, SIDEWALK_Y, TAMBANG_POS, WARUNG_POS,
-    build_district_colliders, ground_height,
+    ROAD_HALF_W, ROAD_Y, SIDEWALK_OUTER, SIDEWALK_Y, SPEED_BUMP_HALF_W, SPEED_BUMP_HEIGHT,
+    SPEED_BUMP_X, TAMBANG_POS, WARUNG_POS, build_district_colliders, ground_height,
 };
 use crate::district::{APRONS, PLANTS, POLES, POTS};
 use crate::effects::Machine;
@@ -12,14 +12,20 @@ use crate::motion::{Body, Contacts, angle, follow};
 use crate::sfx::{SfxKind, SfxQueue};
 use crate::state::{GamePhase, GameSession, Interact};
 use crate::textures::build_textures;
+use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
+use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
 use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
-use bevy::light::CascadeShadowConfigBuilder;
-use bevy::post_process::bloom::Bloom;
+use bevy::light::{CascadeShadowConfigBuilder, EnvironmentMapLight, ShadowFilteringMethod};
+use bevy::pbr::{
+    ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel,
+};
+use bevy::post_process::bloom::{Bloom, BloomPrefilter};
 use bevy::prelude::*;
-use bevy::render::view::{ColorGrading, NoIndirectDrawing};
+use bevy::render::view::{ColorGrading, Msaa, NoIndirectDrawing};
 use bevy::window::{CursorGrabMode, CursorOptions};
 use il_world::ColliderBox;
 
@@ -32,6 +38,12 @@ const CHAR_MODELS: &[(&str, &str)] = &[
     ("woman_worker", "models/kota/npc_woman_worker.glb"),
     ("bapak_peci", "models/kota/npc_bapak_peci.glb"),
     ("ibu_hijab", "models/kota/npc_ibu_hijab.glb"),
+    ("man_ojol", "models/kota/npc_man_ojol.glb"),
+    ("man_flanel", "models/kota/npc_man_flanel.glb"),
+    ("man_santai", "models/kota/npc_man_santai.glb"),
+    ("woman_batik", "models/kota/npc_woman_batik.glb"),
+    ("woman_hijab_muda", "models/kota/npc_woman_hijab_muda.glb"),
+    ("woman_pasar", "models/kota/npc_woman_pasar.glb"),
     ("hero_ibot", "models/kota/hero_ibot_anim.glb"),
     ("hero_creator_male", crate::creator::MALE_GLB),
     ("hero_creator_female", crate::creator::FEMALE_GLB),
@@ -81,8 +93,25 @@ impl Material for Sky {
 #[derive(Resource)]
 pub struct SkyDomeMat(pub Handle<Sky>);
 
+#[derive(Resource, Default)]
+pub struct EatingSeq {
+    pub timer: f32,
+}
+
+impl EatingSeq {
+    pub fn begin(&mut self) {
+        self.timer = 2.8;
+    }
+    pub fn active(&self) -> bool {
+        self.timer > 0.0
+    }
+}
+
 #[derive(Resource)]
 pub struct AsphaltMat(pub Handle<StandardMaterial>);
+
+#[derive(Resource)]
+pub struct SkylineMats(pub Vec<Handle<StandardMaterial>>);
 
 pub const TRAFFIC_STARTS: [(f32, f32, f32); 10] = [
     (-52.0_f32, -1.34_f32, 6.8_f32),
@@ -105,6 +134,192 @@ pub struct AmbientTraffic {
     pub min_x: f32,
     pub max_x: f32,
     pub horn_cd: f32,
+}
+
+/// Penanda lalu lintas jalur Utara-Selatan pada persimpangan APILL (x = ±2.35, bergerak sepanjang Z).
+#[derive(Component)]
+pub struct NorthSouthTraffic;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SignalAspect {
+    Green,
+    Yellow,
+    Red,
+}
+
+/// Pengatur lampu lalu lintas (APILL) 4 arah di persimpangan utama Kota Gemah Ripah.
+/// Mulai pada t = 0 (Timur-Barat Hijau, Utara-Selatan Merah) agar koridor utama langsung mengalir.
+#[derive(Resource, Default, Debug, Clone)]
+pub struct TrafficSignal {
+    pub timer: f32,
+}
+
+impl TrafficSignal {
+    pub const CYCLE: f32 = 38.0;
+
+    pub fn tick(&mut self, dt: f32) {
+        self.timer = (self.timer + dt.max(0.0)).rem_euclid(Self::CYCLE);
+    }
+
+    pub fn ew_aspect(&self) -> SignalAspect {
+        let t = self.timer.rem_euclid(Self::CYCLE);
+        if t < 16.0 {
+            SignalAspect::Green
+        } else if t < 19.0 {
+            SignalAspect::Yellow
+        } else {
+            SignalAspect::Red
+        }
+    }
+
+    pub fn ns_aspect(&self) -> SignalAspect {
+        let t = self.timer.rem_euclid(Self::CYCLE);
+        if (20.5..33.5).contains(&t) {
+            SignalAspect::Green
+        } else if (33.5..36.5).contains(&t) {
+            SignalAspect::Yellow
+        } else {
+            SignalAspect::Red
+        }
+    }
+
+    pub fn aspect_for(&self, ns_axis: bool) -> SignalAspect {
+        if ns_axis {
+            self.ns_aspect()
+        } else {
+            self.ew_aspect()
+        }
+    }
+
+    /// Fraksi sisa waktu pada fase aktif (0.05..1.0) untuk batang hitung mundur LED di tiang APILL.
+    pub fn phase_fraction(&self, ns_axis: bool) -> f32 {
+        let t = self.timer.rem_euclid(Self::CYCLE);
+        let frac = if !ns_axis {
+            if t < 16.0 {
+                (16.0 - t) / 16.0
+            } else if t < 19.0 {
+                (19.0 - t) / 3.0
+            } else {
+                (Self::CYCLE - t) / 19.0
+            }
+        } else if (20.5..33.5).contains(&t) {
+            (33.5 - t) / 13.0
+        } else if (33.5..36.5).contains(&t) {
+            (36.5 - t) / 3.0
+        } else {
+            let rem = if t < 20.5 {
+                20.5 - t
+            } else {
+                Self::CYCLE - t + 20.5
+            };
+            rem / 22.0
+        };
+        frac.clamp(0.06, 1.0)
+    }
+}
+
+#[derive(Component)]
+pub struct TrafficLamp {
+    pub ns_axis: bool,
+    pub aspect: SignalAspect,
+    pub ped: bool,
+}
+
+#[derive(Component)]
+pub struct TrafficCountdownBar {
+    pub ns_axis: bool,
+}
+
+#[derive(Resource)]
+pub struct TrafficLightMats {
+    pub red_on: Handle<StandardMaterial>,
+    pub red_off: Handle<StandardMaterial>,
+    pub yellow_on: Handle<StandardMaterial>,
+    pub yellow_off: Handle<StandardMaterial>,
+    pub green_on: Handle<StandardMaterial>,
+    pub green_off: Handle<StandardMaterial>,
+}
+
+pub fn update_traffic_signals(
+    time: Res<Time>,
+    session: Res<GameSession>,
+    mut signal: ResMut<TrafficSignal>,
+    mats: Option<Res<TrafficLightMats>>,
+    mut lamps: Query<(&TrafficLamp, &mut MeshMaterial3d<StandardMaterial>)>,
+    mut bars: Query<(&TrafficCountdownBar, &mut Transform, &mut MeshMaterial3d<StandardMaterial>), Without<TrafficLamp>>,
+) {
+    if matches!(
+        session.phase,
+        GamePhase::Playing | GamePhase::Opening | GamePhase::Menu
+    ) {
+        signal.tick(time.delta_secs().min(0.08));
+    }
+    let Some(mats) = mats else {
+        return;
+    };
+    for (lamp, mut mat_h) in &mut lamps {
+        let active_aspect = signal.aspect_for(lamp.ns_axis);
+        let desired = if lamp.ped {
+            // Lampu penyeberang: hijau saat kendaraan jalur tersebut MERAH penuh.
+            let ped_go = active_aspect == SignalAspect::Red
+                && signal.aspect_for(!lamp.ns_axis) == SignalAspect::Green;
+            match lamp.aspect {
+                SignalAspect::Green => {
+                    if ped_go {
+                        &mats.green_on
+                    } else {
+                        &mats.green_off
+                    }
+                }
+                _ => {
+                    if ped_go {
+                        &mats.red_off
+                    } else {
+                        &mats.red_on
+                    }
+                }
+            }
+        } else {
+            let lit = active_aspect == lamp.aspect;
+            match lamp.aspect {
+                SignalAspect::Red => {
+                    if lit {
+                        &mats.red_on
+                    } else {
+                        &mats.red_off
+                    }
+                }
+                SignalAspect::Yellow => {
+                    if lit {
+                        &mats.yellow_on
+                    } else {
+                        &mats.yellow_off
+                    }
+                }
+                SignalAspect::Green => {
+                    if lit {
+                        &mats.green_on
+                    } else {
+                        &mats.green_off
+                    }
+                }
+            }
+        };
+        if mat_h.0 != *desired {
+            mat_h.0 = desired.clone();
+        }
+    }
+    for (bar, mut tf, mut mat_h) in &mut bars {
+        tf.scale.y = signal.phase_fraction(bar.ns_axis);
+        let desired = match signal.aspect_for(bar.ns_axis) {
+            SignalAspect::Green => &mats.green_on,
+            SignalAspect::Yellow => &mats.yellow_on,
+            SignalAspect::Red => &mats.red_on,
+        };
+        if mat_h.0 != *desired {
+            mat_h.0 = desired.clone();
+        }
+    }
 }
 
 #[derive(Component)]
@@ -180,6 +395,56 @@ mod activity_tests {
             }
         }
         assert!((1..36).contains(&stops));
+    }
+
+    #[test]
+    fn traffic_signal_cycles_without_conflicting_greens() {
+        let mut sig = TrafficSignal::default();
+        assert_eq!(sig.ew_aspect(), SignalAspect::Green);
+        assert_eq!(sig.ns_aspect(), SignalAspect::Red);
+        let mut saw_ew_yellow = false;
+        let mut saw_all_red = false;
+        let mut saw_ns_green = false;
+        let mut saw_ns_yellow = false;
+        for _ in 0..420 {
+            sig.tick(0.1);
+            let ew = sig.ew_aspect();
+            let ns = sig.ns_aspect();
+            assert!(!(ew == SignalAspect::Green && ns == SignalAspect::Green));
+            if ew == SignalAspect::Yellow {
+                saw_ew_yellow = true;
+            }
+            if ew == SignalAspect::Red && ns == SignalAspect::Red {
+                saw_all_red = true;
+            }
+            if ns == SignalAspect::Green {
+                saw_ns_green = true;
+            }
+            if ns == SignalAspect::Yellow {
+                saw_ns_yellow = true;
+            }
+        }
+        assert!(saw_ew_yellow && saw_all_red && saw_ns_green && saw_ns_yellow);
+    }
+
+    #[test]
+    fn speed_bump_lifts_only_single_road_hump() {
+        assert!((crate::district::speed_bump_lift(SPEED_BUMP_X, 0.0) - SPEED_BUMP_HEIGHT).abs() < 0.001);
+        assert_eq!(crate::district::speed_bump_lift(SPEED_BUMP_X, ROAD_HALF_W), 0.0);
+        assert_eq!(crate::district::speed_bump_lift(SPEED_BUMP_X + 2.0, 0.0), 0.0);
+        let pitch_tf = Body::Van.pose(Vec2::new(SPEED_BUMP_X - 1.32, -1.34), -std::f32::consts::FRAC_PI_2);
+        let (_, pitch, _) = pitch_tf.rotation.to_euler(EulerRot::YXZ);
+        assert!(pitch.abs() > 0.02, "front axle on hump must pitch vehicle: {pitch}");
+    }
+
+    #[test]
+    fn footstep_surfaces_distinguish_five_grounds() {
+        use crate::sfx::{SurfaceKind, surface_at_weather};
+        assert_eq!(surface_at_weather(10.0, 0.0, false, false), SurfaceKind::Asphalt);
+        assert_eq!(surface_at_weather(10.0, 0.0, false, true), SurfaceKind::Wet);
+        assert_eq!(surface_at_weather(10.0, -6.2, false, false), SurfaceKind::Paving);
+        assert_eq!(surface_at_weather(WARUNG_POS.x, WARUNG_POS.y + 1.4, false, false), SurfaceKind::Wood);
+        assert_eq!(surface_at_weather(-45.0, -25.0, false, false), SurfaceKind::Grass);
     }
 }
 
@@ -269,6 +534,7 @@ pub struct FollowCamera {
     pub distance: f32,
     arm: f32,
     focus_y: Option<f32>,
+    focus_xz: Option<Vec2>,
 }
 
 #[derive(Component)]
@@ -301,19 +567,39 @@ pub fn setup_world(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shafts: ResMut<Assets<crate::procedural::ShaftMat>>,
     mut images: ResMut<Assets<Image>>,
     mut skies: ResMut<Assets<Sky>>,
     appearance: Res<crate::creator::HeroAppearance>,
 ) {
-    let bank = load_char_anim_bank(&asset_server, &mut graphs, CHAR_MODELS);
+    // Muat bank animasi NPC + hanya gender hero yang aktif (hemat 25+ MB parse saat boot!)
+    let mut initial_models: Vec<(&'static str, &'static str)> = CHAR_MODELS
+        .iter()
+        .copied()
+        .filter(|&(k, _)| {
+            k != "hero_ibot"
+                && k != "hero_creator_male"
+                && k != "hero_creator_female"
+        })
+        .collect();
+    initial_models.push((appearance.model_key(), appearance.model_path()));
+    let bank = load_char_anim_bank(&asset_server, &mut graphs, &initial_models);
     commands.insert_resource(bank);
 
     let tex = build_textures(&mut images);
+    let env_set = crate::textures::build_env_cubemaps(&mut images);
     let colliders = build_district_colliders();
     commands.insert_resource(WorldColliders { boxes: colliders });
+    commands.insert_resource(env_set.clone());
 
     // 1. Permukaan kota presisi (ground, aspal, trotoar kanstin hitam-putih, conblock parkir!)
-    spawn_roads_and_ground(&mut commands, &mut meshes, &mut materials, &tex);
+    spawn_roads_and_ground(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut shafts,
+        &tex,
+    );
 
     // 2. Bangunan & properti Sculta `.glb` + signage nyata + properti hidup + awan + siluet kota
     crate::local::spawn_stops(
@@ -463,22 +749,29 @@ pub fn setup_world(
     }
 
     let car_variants = [
-        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_city_silver.glb")),
-        asset_server
-            .load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_city_burgundy.glb")),
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_bakpao.glb")),
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_hatch_sport.glb")),
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_ev_kompak.glb")),
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_suv_kotak.glb")),
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_mpv_mewah.glb")),
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/kota/mobil_ev_mpv.glb")),
     ];
     // Lalu lintas dinamis per distrik: 2 (Gang) -> 5 (Pasar) -> 6 (Arteri) -> 10 (Simpang macet!)
     for (slot, (x, lane, speed)) in TRAFFIC_STARTS.into_iter().enumerate() {
-        let minibus = slot % 3 == 0;
+        let minibus = slot % 4 == 0;
         let model = if minibus {
             angkot_scene.clone()
         } else {
-            car_variants[slot % 2].clone()
+            car_variants[slot % car_variants.len()].clone()
         };
         commands
             .spawn((
                 Body::Van,
-                Machine::van(),
+                if minibus {
+                    Machine::van()
+                } else {
+                    Machine::car()
+                },
                 AmbientTraffic {
                     z_lane: lane,
                     velocity: speed,
@@ -497,8 +790,9 @@ pub fn setup_world(
                 ),
             ))
             .with_children(|r| {
-                // Pengemudi RHD terlihat jelas dari luar melalui kaca transparan!
-                let (drv_key, drv_path) = CHAR_MODELS[[0, 6, 2, 4, 1, 7, 3, 5][slot % 8]];
+                // Pengemudi RHD beragam dari 14 karakter unik, terlihat jelas melalui kaca transparan!
+                let (drv_key, drv_path) =
+                    CHAR_MODELS[[0, 6, 8, 4, 9, 7, 10, 11, 2, 12, 3, 13][slot % 12]];
                 let drv_seat = if minibus {
                     crate::parking::VAN_SEAT
                 } else {
@@ -540,6 +834,70 @@ pub fn setup_world(
                     ));
                 }
             });
+    }
+
+    // 4 kendaraan jalur Utara-Selatan (LHT: Selatan +Z di x=+2.35, Utara -Z di x=-2.35) yang patuh APILL!
+    let ns_starts: [(f32, f32, f32, usize, usize); 4] = [
+        (2.35, -15.5, 6.0, 2, 0),
+        (-2.35, 16.0, -6.2, 3, 4),
+        (2.35, -52.0, 6.5, 5, 2),
+        (-2.35, 54.0, -5.8, 7, 5),
+    ];
+    for (idx, (lane_x, z_pos, speed, slot, car_i)) in ns_starts.into_iter().enumerate() {
+        let yaw = if speed > 0.0 { std::f32::consts::PI } else { 0.0 };
+        commands
+            .spawn((
+                Body::Van,
+                Machine::car(),
+                NorthSouthTraffic,
+                AmbientTraffic {
+                    z_lane: lane_x,
+                    velocity: speed,
+                    speed,
+                    min_x: -98.0,
+                    max_x: 98.0,
+                    horn_cd: 0.0,
+                },
+                DistrictTraffic { slot },
+                DistrictHidden(false),
+                WorldAssetRoot(car_variants[car_i % car_variants.len()].clone()),
+                Visibility::Visible,
+                Body::Van.pose(Vec2::new(lane_x, z_pos), yaw),
+            ))
+            .with_children(|r| {
+                let (drv_key, drv_path) = CHAR_MODELS[[8, 11, 9, 12][idx % 4]];
+                r.spawn((
+                    CharAnimState::new(drv_key, AnimClip::Drive),
+                    Transform::from_translation(crate::parking::CAR_SEAT),
+                    Visibility::Inherited,
+                ))
+                .with_children(|d| {
+                    d.spawn((
+                        WorldAssetRoot(
+                            asset_server.load(GltfAssetLabel::Scene(0).from_asset(drv_path)),
+                        ),
+                        Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+                    ));
+                });
+            });
+    }
+
+    // Motor parkir harian di depan deretan ruko kanan-kiri (bebas jalur pejalan kaki!)
+    for (idx, (mx, mz, myaw)) in [
+        (-18.2_f32, 8.95_f32, 0.14_f32),
+        (-24.2, 8.95, -0.10),
+        (17.8, -8.95, std::f32::consts::PI + 0.08),
+        (24.5, -8.95, std::f32::consts::PI - 0.12),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        commands.spawn((
+            Body::Bike,
+            Machine::bike((idx + 2) % motor_variants.len()),
+            WorldAssetRoot(motor_variants[(idx + 2) % motor_variants.len()].clone()),
+            Body::Bike.pose(Vec2::new(mx, mz), myaw),
+        ));
     }
 
     // Motor parkir liar ekstra di bahu apron (aktif pada distrik tier 3: Pasar Mangga Muda / Simpang!)
@@ -644,7 +1002,7 @@ pub fn setup_world(
         if matches!(state, ParkState::WaitingToPark | ParkState::MovingIn) {
             transform = body.pose(Vec2::new(bay_pos.x, 11.4), bay_yaw);
         }
-        let (key, path) = CHAR_MODELS[[0, 1, 3, 0, 4, 1][i]];
+        let (key, path) = CHAR_MODELS[[0, 8, 9, 10, 11, 12][i % 6]];
         let customer = commands
             .spawn((
                 Body::Person,
@@ -668,7 +1026,7 @@ pub fn setup_world(
             })
             .id();
         let machine = if is_car {
-            Machine::van()
+            Machine::car()
         } else {
             Machine::bike(i % motor_variants.len())
         };
@@ -788,29 +1146,31 @@ pub fn setup_world(
             ));
         });
 
-    // Matahari pagi tropis hangat keemasan + 4-cascade shadow mapping 2048px (stabil & tajam di Intel Arc)!
+    // Matahari tropis + 4-cascade shadow mapping 4096px + Contact Shadows tajam!
     commands.spawn((
         SunLight,
         DirectionalLight {
             illuminance: 20_000.0,
             shadow_maps_enabled: true,
-            shadow_depth_bias: 0.008,
-            shadow_normal_bias: 0.80,
+            contact_shadows_enabled: true,
+            shadow_depth_bias: 0.006,
+            shadow_normal_bias: 0.45,
             color: Color::srgb(1.0, 0.92, 0.78),
             ..default()
         },
         CascadeShadowConfigBuilder {
             num_cascades: 4,
-            minimum_distance: 0.5,
-            first_cascade_far_bound: 14.0,
-            maximum_distance: 110.0,
+            minimum_distance: 0.4,
+            first_cascade_far_bound: 10.0,
+            maximum_distance: 95.0,
             overlap_proportion: 0.25,
         }
         .build(),
         Transform::from_xyz(34.0, 48.0, 38.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
-    // Diffuse sky fill on the shaded side of shop awnings. No second shadow pass.
+    // Sky fill dinonaktifkan saat outdoors karena AtmosphereEnvironmentMapLight
+    // menyediakan pantulan & diffuse skylight fisik omnidirectional tanpa matahari ganda.
     commands.spawn((
         SkyFill,
         DirectionalLight {
@@ -822,8 +1182,7 @@ pub fn setup_world(
         Transform::from_xyz(-28., 42., 31.).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
-    // Volume kabut dikelola via `VolumetricFog` + `VolumetricLight` pada kamera/matahari
-    // agar tidak menimbulkan wall-out pada sudut kamera rendah di Intel Arc Vulkan.
+    // [diag] test SSAO + ContactShadows + SMAA + CAS + 4K shadows without Atmosphere
 
     let sky_mat = skies.add(Sky {
         horizon: LinearRgba::WHITE,
@@ -838,37 +1197,70 @@ pub fn setup_world(
     ));
 
     commands.spawn((
-        Camera3d::default(),
-        Hdr,
-        NoIndirectDrawing,
-        Tonemapping::AcesFitted,
-        ColorGrading::default(),
-        Bloom {
-            intensity: 0.11,
-            low_frequency_boost: 0.58,
-            ..Bloom::NATURAL
-        },
-        DistanceFog {
-            color: Color::srgb(0.68, 0.80, 0.92),
-            falloff: FogFalloff::Linear {
-                start: 42.0,
-                end: 175.0,
+        (
+            Camera3d::default(),
+            Hdr,
+            Msaa::Off,
+            Smaa {
+                preset: SmaaPreset::High,
             },
-            ..default()
-        },
-        FollowCamera {
-            yaw: if session.player_pos.y > 9. {
-                -0.52
-            } else {
-                -0.89
+            ContrastAdaptiveSharpening {
+                enabled: true,
+                sharpening_strength: 0.28,
+                denoise: true,
             },
-            pitch: 0.128,
-            arm: 0.,
-            focus_y: None,
-            distance: if session.player_pos.y > 9. { 7.1 } else { 5.5 },
-        },
-        Transform::from_xyz(sp.x - 5.4, py + 2.3, sp.y + 1.4)
-            .looking_at(Vec3::new(sp.x + 4.8, py + 1.55, sp.y - 1.5), Vec3::Y),
+            ScreenSpaceAmbientOcclusion {
+                quality_level: ScreenSpaceAmbientOcclusionQualityLevel::Medium,
+                radius: 0.65,
+                constant_object_thickness: 0.25,
+            },
+            ContactShadows {
+                linear_steps: 12,
+                thickness: 0.08,
+                length: 0.28,
+            },
+            ShadowFilteringMethod::Gaussian,
+            EnvironmentMapLight {
+                diffuse_map: env_set.day.diffuse.clone(),
+                specular_map: env_set.day.specular.clone(),
+                intensity: 680.0,
+                rotation: Quat::IDENTITY,
+                affects_lightmapped_mesh_diffuse: true,
+            },
+        ),
+        (
+            NoIndirectDrawing,
+            Tonemapping::AcesFitted,
+            ColorGrading::default(),
+            Bloom {
+                intensity: 0.06,
+                low_frequency_boost: 0.45,
+                prefilter: BloomPrefilter {
+                    threshold: 1.05,
+                    threshold_softness: 0.25,
+                },
+                ..Bloom::NATURAL
+            },
+            DistanceFog {
+                color: Color::srgb(0.68, 0.80, 0.92),
+                falloff: FogFalloff::ExponentialSquared { density: 0.0040 },
+                ..default()
+            },
+            FollowCamera {
+                yaw: if session.player_pos.y > 9. {
+                    -0.52
+                } else {
+                    -0.89
+                },
+                pitch: 0.128,
+                arm: 0.,
+                focus_y: None,
+                focus_xz: None,
+                distance: if session.player_pos.y > 9. { 7.1 } else { 5.5 },
+            },
+            Transform::from_xyz(sp.x - 5.4, py + 2.3, sp.y + 1.4)
+                .looking_at(Vec3::new(sp.x + 4.8, py + 1.55, sp.y - 1.5), Vec3::Y),
+        ),
     ));
 }
 
@@ -905,6 +1297,7 @@ fn spawn_roads_and_ground(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    shafts: &mut Assets<crate::procedural::ShaftMat>,
     tex: &crate::textures::ProceduralTextures,
 ) {
     // Terrain prosedural 560×560 m dengan fBM vertex noise displacement + PBR normal/roughness
@@ -931,7 +1324,7 @@ fn spawn_roads_and_ground(
     // Rumput instanced (180 rumpun berbagi 1 mesh + 1 material), genangan air & sinar lampu
     crate::procedural::spawn_instanced_foliage(commands, meshes, materials);
     crate::procedural::spawn_water_puddles(commands, meshes, materials);
-    crate::procedural::spawn_lamp_shafts(commands, meshes, materials);
+    crate::procedural::spawn_lamp_shafts(commands, meshes, shafts);
 
     let asphalt_mat = materials.add(StandardMaterial {
         base_color_texture: Some(tex.asphalt_albedo.clone()),
@@ -946,7 +1339,9 @@ fn spawn_roads_and_ground(
     let sidewalk_mat = materials.add(StandardMaterial {
         base_color_texture: Some(tex.conblock_albedo.clone()),
         normal_map_texture: Some(tex.conblock_normal.clone()),
-        perceptual_roughness: 0.88,
+        metallic_roughness_texture: Some(tex.conblock_roughness.clone()),
+        metallic: 0.0,
+        perceptual_roughness: 1.0,
         ..default()
     });
     let curb_black = materials.add(Color::srgb(0.14, 0.14, 0.15));
@@ -1008,11 +1403,11 @@ fn spawn_roads_and_ground(
         ));
     }
 
-    // Marka kuning putus-putus & zebra cross tepat di atas aspal
+    // Marka kuning putus-putus & zebra cross tepat di atas aspal (kosongkan di atas polisi tidur!)
     let dash = meshes.add(Cuboid::new(2.8, 0.015, 0.22));
     for i in -17..=17 {
         let x = i as f32 * 6.5;
-        if x.abs() > 7.5 {
+        if x.abs() > 7.5 && (x - SPEED_BUMP_X).abs() > 2.2 {
             commands.spawn((
                 Mesh3d(dash.clone()),
                 MeshMaterial3d(stripe_yellow.clone()),
@@ -1055,6 +1450,29 @@ fn spawn_roads_and_ground(
             ));
         }
     }
+
+    // Garis berhenti (stop line) putih tebal + garis pembatas lajur solid menjelang simpang APILL
+    let stop_ew = meshes.add(Cuboid::new(0.42, 0.014, ROAD_HALF_W - 0.35));
+    let stop_ns = meshes.add(Cuboid::new(ROAD_HALF_W - 0.35, 0.014, 0.42));
+    for &(sx, sz, is_ns) in &[
+        (-8.6_f32, -2.5_f32, false),
+        (8.6, 2.5, false),
+        (2.5, -8.6, true),
+        (-2.5, 8.6, true),
+    ] {
+        commands.spawn((
+            Mesh3d(if is_ns { stop_ns.clone() } else { stop_ew.clone() }),
+            MeshMaterial3d(curb_white.clone()),
+            Transform::from_xyz(sx, ROAD_Y + 0.008, sz),
+        ));
+    }
+
+    // Polisi tidur aspal parabolis tunggal khas Indonesia di x = SPEED_BUMP_X (-26.0)
+    // (profil halus cos^2 setinggi 8.5 cm sesuai fisika `district::speed_bump_lift`, celah got kanan-kiri 24 cm)
+    spawn_speed_bump(commands, meshes, materials, asphalt_mat.clone());
+
+    // 4 Tiang Lampu Merah (APILL) kantilever 4 arah di persimpangan utama
+    spawn_traffic_light_poles(commands, meshes, materials);
     // Trotoar paving di keempat sisi jalan + kanstin hitam-putih
     let sw_w = SIDEWALK_OUTER - ROAD_HALF_W;
     for &(cx, cz, sx, sz) in [
@@ -1140,7 +1558,9 @@ fn spawn_horizon_backdrop(
     let fence_mat = materials.add(StandardMaterial {
         base_color_texture: Some(tex.wall_albedo.clone()),
         normal_map_texture: Some(tex.wall_normal.clone()),
-        perceptual_roughness: 0.92,
+        metallic_roughness_texture: Some(tex.wall_roughness.clone()),
+        metallic: 0.0,
+        perceptual_roughness: 1.0,
         ..default()
     });
     let coping_mat = materials.add(StandardMaterial {
@@ -1150,15 +1570,17 @@ fn spawn_horizon_backdrop(
     });
     let steel_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.24, 0.27, 0.30),
-        metallic: 0.55,
-        perceptual_roughness: 0.45,
+        metallic: 0.82,
+        perceptual_roughness: 0.28,
         ..default()
     });
     let viaduct_mat = materials.add(StandardMaterial {
         base_color_texture: Some(tex.wall_albedo.clone()),
         normal_map_texture: Some(tex.wall_normal.clone()),
+        metallic_roughness_texture: Some(tex.wall_roughness.clone()),
         base_color: Color::srgb(0.84, 0.82, 0.78),
-        perceptual_roughness: 0.90,
+        metallic: 0.0,
+        perceptual_roughness: 1.0,
         ..default()
     });
 
@@ -1319,12 +1741,14 @@ fn spawn_horizon_backdrop(
         let t = asset_server.load(p);
         materials.add(StandardMaterial {
             base_color_texture: Some(t.clone()),
-            emissive: LinearRgba::new(0.32, 0.25, 0.14, 1.0),
+            emissive: LinearRgba::BLACK,
             emissive_texture: Some(t),
-            perceptual_roughness: 0.72,
+            perceptual_roughness: 0.56,
+            reflectance: 0.65,
             ..default()
         })
     });
+    commands.insert_resource(SkylineMats(facade_mats.to_vec()));
     for &[sx, sz, sw, sd, sh, st] in crate::osm_skyline::SKYLINE {
         let mat = facade_mats[(st as usize).min(2)].clone();
         commands.spawn((
@@ -1494,8 +1918,14 @@ fn spawn_sculta_district(
         },
         Transform::from_xyz(22., 2.78, 27.9),
     ));
-    // Tiang listrik beton + kabel melintang khas jalanan Indonesia!
-    let cable_mat = materials.add(Color::srgb(0.08, 0.08, 0.09));
+    // Tiang listrik beton + kabel melintang kanan-kiri + trafo khas jalanan Indonesia!
+    let cable_mat = materials.add(Color::srgb(0.07, 0.07, 0.08));
+    let trafo_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.56, 0.58, 0.60),
+        metallic: 0.45,
+        perceptual_roughness: 0.58,
+        ..default()
+    });
     let pole_xs = POLES;
     for &px in &pole_xs {
         commands.spawn((
@@ -1511,6 +1941,41 @@ fn spawn_sculta_district(
                 ..default()
             },
             Transform::from_xyz(px, 5.1, -4.5),
+        ));
+    }
+    // Tiang listrik sisi Selatan (+Z = 5.5, bebas pintu masuk KOPDUS 9..35 m) + trafo & gulungan kabel fiber
+    let south_poles = [-42.0_f32, -24.0, -8.2, 42.0];
+    for &px in &south_poles {
+        commands.spawn((
+            WorldAssetRoot(pole.clone()),
+            Transform::from_xyz(px, SIDEWALK_Y, 5.5)
+                .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+        ));
+        commands.spawn((
+            NightLampLight,
+            PointLight {
+                color: Color::srgb(1.0, 0.86, 0.56),
+                intensity: 10_000.0,
+                range: 17.0,
+                ..default()
+            },
+            Transform::from_xyz(px, 5.1, 4.5),
+        ));
+    }
+    let trafo_cyl = meshes.add(Cylinder::new(0.28, 0.78));
+    let coil_ring = meshes.add(Torus::new(0.035, 0.22));
+    for &(tx, tz) in &[(-24.0_f32, -5.5_f32), (29.5, -5.5), (-24.0, 5.5)] {
+        commands.spawn((
+            Mesh3d(trafo_cyl.clone()),
+            MeshMaterial3d(trafo_mat.clone()),
+            Transform::from_xyz(tx, 5.25, tz + if tz < 0. { -0.34 } else { 0.34 }),
+        ));
+        // Gulungan kabel fiber Telkom hitam menggantung di tiang
+        commands.spawn((
+            Mesh3d(coil_ring.clone()),
+            MeshMaterial3d(cable_mat.clone()),
+            Transform::from_xyz(tx + 0.14, 4.45, tz)
+                .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
         ));
     }
     for &(x, z) in &[
@@ -1539,29 +2004,55 @@ fn spawn_sculta_district(
             Transform::from_xyz(x, 2.45, z),
         ));
     }
-    // Kabel listrik MELENGKUNG (catenary 8 segmen!) antar tiang listrik
-    for pair in pole_xs.windows(2) {
-        let x0 = pair[0];
-        let x1 = pair[1];
-        let segs = 8_usize;
-        let sag = 0.62_f32;
-        for &cz in &[-6.26_f32, -5.5, -4.74] {
-            for s in 0..segs {
-                let u0 = s as f32 / segs as f32;
-                let u1 = (s + 1) as f32 / segs as f32;
-                let p0 = Vec3::new(x0 + (x1 - x0) * u0, 7.04 - sag * 4.0 * u0 * (1.0 - u0), cz);
-                let p1 = Vec3::new(x0 + (x1 - x0) * u1, 7.04 - sag * 4.0 * u1 * (1.0 - u1), cz);
-                let delta = p1 - p0;
-                let len = delta.length();
-                let mid = (p0 + p1) * 0.5;
-                let rot = Quat::from_rotation_arc(Vec3::Y, delta.normalize());
-                commands.spawn((
-                    Mesh3d(meshes.add(Cylinder::new(0.022, len + 0.02))),
-                    MeshMaterial3d(cable_mat.clone()),
-                    Transform::from_translation(mid).with_rotation(rot),
-                ));
+    // Helper kabel melengkung (catenary) antar 2 titik 3D
+    let mut spawn_catenary = |a: Vec3, b: Vec3, sag: f32, radius: f32, segs: usize| {
+        for s in 0..segs {
+            let u0 = s as f32 / segs as f32;
+            let u1 = (s + 1) as f32 / segs as f32;
+            let p0 = a.lerp(b, u0) - Vec3::Y * (sag * 4.0 * u0 * (1.0 - u0));
+            let p1 = a.lerp(b, u1) - Vec3::Y * (sag * 4.0 * u1 * (1.0 - u1));
+            let delta = p1 - p0;
+            let len = delta.length();
+            if len < 0.01 {
+                continue;
             }
+            commands.spawn((
+                Mesh3d(meshes.add(Cylinder::new(radius, len + 0.02))),
+                MeshMaterial3d(cable_mat.clone()),
+                Transform::from_translation((p0 + p1) * 0.5)
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, delta / len)),
+            ));
         }
+    };
+    // Kabel PLN (atas) + kabel fiber optik semrawut (bawah) di sisi Utara
+    for pair in pole_xs.windows(2) {
+        let (x0, x1) = (pair[0], pair[1]);
+        for &(cz, y, sag, r) in &[
+            (-6.26_f32, 7.04_f32, 0.58_f32, 0.022_f32),
+            (-5.50, 7.04, 0.62, 0.022),
+            (-4.74, 7.04, 0.56, 0.022),
+            (-5.58, 5.42, 0.74, 0.028),
+            (-5.42, 5.18, 0.82, 0.020),
+        ] {
+            spawn_catenary(Vec3::new(x0, y, cz), Vec3::new(x1, y, cz), sag, r, 8);
+        }
+    }
+    // Kabel PLN & fiber optik sisi Selatan (antar tiang Barat)
+    for pair in [-42.0_f32, -24.0, -8.2].windows(2) {
+        let (x0, x1) = (pair[0], pair[1]);
+        for &(cz, y, sag, r) in &[
+            (4.74_f32, 7.04_f32, 0.56_f32, 0.022_f32),
+            (5.50, 7.04, 0.60, 0.022),
+            (6.26, 7.04, 0.58, 0.022),
+            (5.48, 5.36, 0.76, 0.026),
+        ] {
+            spawn_catenary(Vec3::new(x0, y, cz), Vec3::new(x1, y, cz), sag, r, 8);
+        }
+    }
+    // Kabel melintang menyeberang jalan raya (Utara <-> Selatan) khas Indonesia!
+    for &cx in &[-42.0_f32, -24.0, -8.2] {
+        spawn_catenary(Vec3::new(cx, 6.96, -5.5), Vec3::new(cx, 6.96, 5.5), 0.42, 0.022, 6);
+        spawn_catenary(Vec3::new(cx + 0.18, 5.45, -5.5), Vec3::new(cx + 0.18, 5.45, 5.5), 0.48, 0.018, 6);
     }
 }
 
@@ -1584,6 +2075,10 @@ fn spawn_signage_and_life_props(
         (-15., 9.88, "bengkel"),
         (-22., 9.88, "padang"),
         (-29., 9.88, "laundry"),
+        (-24.8, -9.86, "warkop"),
+        (17.5, -9.86, "pulsa"),
+        (-18.5, 9.86, "pangkas"),
+        (45.8, 9.86, "tambal"),
     ] {
         commands.spawn((
             Mesh3d(meshes.add(Rectangle::new(4.45, 1.10))),
@@ -1591,6 +2086,51 @@ fn spawn_signage_and_life_props(
             Transform::from_xyz(x, 3.65, z).with_rotation(facing_road(z)),
         ));
     }
+    // Spanduk kain kaki lima pecel lele & papan tambal ban di pinggir jalan Selatan
+    let frame_mat = materials.add(Color::srgb(0.46, 0.34, 0.22));
+    commands
+        .spawn((
+            Transform::from_xyz(-25.8, SIDEWALK_Y, 9.35).with_rotation(facing_road(9.35)),
+            Visibility::Visible,
+        ))
+        .with_children(|r| {
+            r.spawn((
+                Mesh3d(meshes.add(Rectangle::new(3.6, 1.05))),
+                MeshMaterial3d(materials.add(board("pecel"))),
+                Transform::from_xyz(0.0, 2.05, 0.0),
+            ));
+            for sx in [-1.82_f32, 1.82] {
+                r.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(0.04, 2.65))),
+                    MeshMaterial3d(frame_mat.clone()),
+                    Transform::from_xyz(sx, 1.325, -0.02),
+                ));
+            }
+        });
+    commands
+        .spawn((
+            Transform::from_xyz(-32.2, SIDEWALK_Y, 8.25).with_rotation(facing_road(8.25)),
+            Visibility::Visible,
+        ))
+        .with_children(|r| {
+            r.spawn((
+                Mesh3d(meshes.add(Rectangle::new(1.35, 0.72))),
+                MeshMaterial3d(materials.add(board("tambal"))),
+                Transform::from_xyz(0.0, 0.86, 0.03),
+            ));
+            r.spawn((
+                Mesh3d(meshes.add(Cuboid::new(1.42, 0.78, 0.05))),
+                MeshMaterial3d(frame_mat.clone()),
+                Transform::from_xyz(0.0, 0.86, 0.0),
+            ));
+            for sx in [-0.55_f32, 0.55] {
+                r.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(0.03, 0.95))),
+                    MeshMaterial3d(frame_mat.clone()),
+                    Transform::from_xyz(sx, 0.475, 0.0),
+                ));
+            }
+        });
     for &(x, z, name) in crate::district::CARTS {
         commands
             .spawn((
@@ -1822,6 +2362,581 @@ fn spawn_signage_and_life_props(
             Transform::from_xyz(lx, SIDEWALK_Y + 0.22, -6.9),
         ));
     }
+    // 6. Detil khas Indonesia: Toren air oranye di atap rumah/ruko, gapura gang & selokan beton!
+    let tank_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.90, 0.36, 0.06),
+        perceptual_roughness: 0.42,
+        ..default()
+    });
+    let tank_cap_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.16, 0.17, 0.19),
+        perceptual_roughness: 0.65,
+        ..default()
+    });
+    let tank_mesh = meshes.add(Cylinder::new(0.46, 0.92));
+    let tank_cap = meshes.add(Cylinder::new(0.28, 0.14));
+    for &(tx, ty, tz) in &[
+        (14.5_f32, 7.6_f32, -13.2_f32),
+        (22.4, 7.8, -14.0),
+        (-28.0, 7.5, -13.8),
+        (-16.5, 5.2, -15.8),
+        (41.0, 7.2, -14.5),
+    ] {
+        commands.spawn((
+            Mesh3d(tank_mesh.clone()),
+            MeshMaterial3d(tank_mat.clone()),
+            Transform::from_xyz(tx, ty + 0.46, tz),
+        ));
+        commands.spawn((
+            Mesh3d(tank_cap.clone()),
+            MeshMaterial3d(tank_cap_mat.clone()),
+            Transform::from_xyz(tx, ty + 0.99, tz),
+        ));
+    }
+    // Gapura kampung merah-putih di mulut gang samping
+    let gap_red = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.82, 0.14, 0.14),
+        perceptual_roughness: 0.72,
+        ..default()
+    });
+    let gap_white = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.94, 0.93, 0.89),
+        perceptual_roughness: 0.75,
+        ..default()
+    });
+    for &(gx, gz) in &[(-25.8_f32, -9.9_f32), (-33.7, 9.9), (37.5, 9.9)] {
+        for &sx in &[-1.75_f32, 1.75_f32] {
+            commands.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.32, 3.25, 0.32))),
+                MeshMaterial3d(gap_white.clone()),
+                Transform::from_xyz(gx + sx, 1.625, gz),
+            ));
+            commands.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.38, 0.36, 0.38))),
+                MeshMaterial3d(gap_red.clone()),
+                Transform::from_xyz(gx + sx, 3.12, gz),
+            ));
+        }
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(4.10, 0.42, 0.36))),
+            MeshMaterial3d(gap_red.clone()),
+            Transform::from_xyz(gx, 3.45, gz),
+        ));
+    }
+    // Kisi-kisi selokan (got) sepanjang bahu jalan utama
+    let drain_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.16, 0.17, 0.18),
+        metallic: 0.65,
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    let drain_mesh = meshes.add(Cuboid::new(1.15, 0.02, 0.38));
+    for x in (-42..=42).step_by(12) {
+        if (x as f32).abs() < 6.0 {
+            continue;
+        }
+        for &dz in &[-ROAD_HALF_W + 0.25, ROAD_HALF_W - 0.25] {
+            commands.spawn((
+                Mesh3d(drain_mesh.clone()),
+                MeshMaterial3d(drain_mat.clone()),
+                Transform::from_xyz(x as f32, ROAD_Y + 0.008, dz),
+            ));
+        }
+    }
+    // Unit AC outdoor menempel di fasad ruko NE
+    let ac_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.86, 0.85, 0.81),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    let ac_fan_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.14, 0.15, 0.17),
+        perceptual_roughness: 0.70,
+        ..default()
+    });
+    for &rx in &[13.8_f32, 20.8, 27.8] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.76, 0.52, 0.26))),
+            MeshMaterial3d(ac_mat.clone()),
+            Transform::from_xyz(rx + 1.85, 3.65, -9.85),
+        ));
+        commands.spawn((
+            Mesh3d(meshes.add(Cylinder::new(0.19, 0.03))),
+            MeshMaterial3d(ac_fan_mat.clone()),
+            Transform::from_xyz(rx + 1.72, 3.65, -9.71)
+                .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+        ));
+    }
+
+    // 7. Detil trotoar Indonesia kanan-kiri: bollard kuning-hitam simpang, tempat sampah pilah,
+    // galon air 19L biru & tabung gas melon 3kg hijau di samping Warung Bu Sari & KOPDUS!
+    let bol_dark = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.12, 0.13, 0.14),
+        metallic: 0.45,
+        perceptual_roughness: 0.48,
+        ..default()
+    });
+    let bol_yellow = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.96, 0.78, 0.10),
+        perceptual_roughness: 0.42,
+        ..default()
+    });
+    let bol_body = meshes.add(Cylinder::new(0.068, 0.76));
+    let bol_band = meshes.add(Cylinder::new(0.072, 0.15));
+    for &(bx, bz) in &[
+        (-7.25_f32, -5.28_f32),
+        (-8.65, -5.28),
+        (7.25, -5.28),
+        (8.65, -5.28),
+        (-7.25, 5.28),
+        (-8.65, 5.28),
+        (7.25, 5.28),
+        (8.65, 5.28),
+    ] {
+        commands.spawn((
+            Mesh3d(bol_body.clone()),
+            MeshMaterial3d(bol_dark.clone()),
+            Transform::from_xyz(bx, SIDEWALK_Y + 0.38, bz),
+        ));
+        commands.spawn((
+            Mesh3d(bol_band.clone()),
+            MeshMaterial3d(bol_yellow.clone()),
+            Transform::from_xyz(bx, SIDEWALK_Y + 0.56, bz),
+        ));
+    }
+
+    // Tempat sampah pilah Organik (hijau) & Anorganik (kuning) di trotoar kanan-kiri
+    let bin_green = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.14, 0.58, 0.24),
+        perceptual_roughness: 0.46,
+        ..default()
+    });
+    let bin_yellow = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.92, 0.72, 0.12),
+        perceptual_roughness: 0.46,
+        ..default()
+    });
+    let bin_mesh = meshes.add(Cylinder::new(0.18, 0.56));
+    let bin_lid = meshes.add(Cylinder::new(0.20, 0.08));
+    for &(tx, tz) in &[(-10.2_f32, -5.55_f32), (12.8, -5.55), (-19.2, 5.55), (-30.4, 5.55)] {
+        for (off, mat) in [(-0.22_f32, bin_green.clone()), (0.22, bin_yellow.clone())] {
+            commands.spawn((
+                Mesh3d(bin_mesh.clone()),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(tx + off, SIDEWALK_Y + 0.36, tz),
+            ));
+            commands.spawn((
+                Mesh3d(bin_lid.clone()),
+                MeshMaterial3d(mat),
+                Transform::from_xyz(tx + off, SIDEWALK_Y + 0.67, tz),
+            ));
+        }
+    }
+
+    // Galon air 19L biru bening & tabung LPG melon 3kg hijau di sisi Warung Bu Sari & KOPDUS
+    let galon_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.18, 0.56, 0.88, 0.82),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.14,
+        reflectance: 0.55,
+        ..default()
+    });
+    let gas_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.46, 0.76, 0.34),
+        metallic: 0.35,
+        perceptual_roughness: 0.38,
+        ..default()
+    });
+    let galon_body = meshes.add(Cylinder::new(0.135, 0.42));
+    let galon_neck = meshes.add(Cylinder::new(0.045, 0.09));
+    let gas_body = meshes.add(Cylinder::new(0.13, 0.30));
+    let gas_collar = meshes.add(Cylinder::new(0.08, 0.07));
+    for &(gx, gz) in &[
+        (WARUNG_POS.x + 2.55, WARUNG_POS.y + 1.85),
+        (WARUNG_POS.x + 2.86, WARUNG_POS.y + 1.85),
+        (16.2, 26.8),
+        (16.52, 26.8),
+    ] {
+        let gy = ground_height(gx, gz);
+        commands.spawn((
+            Mesh3d(galon_body.clone()),
+            MeshMaterial3d(galon_mat.clone()),
+            Transform::from_xyz(gx, gy + 0.21, gz),
+        ));
+        commands.spawn((
+            Mesh3d(galon_neck.clone()),
+            MeshMaterial3d(galon_mat.clone()),
+            Transform::from_xyz(gx, gy + 0.46, gz),
+        ));
+    }
+    for &(gx, gz) in &[
+        (WARUNG_POS.x + 2.55, WARUNG_POS.y + 2.18),
+        (WARUNG_POS.x + 2.86, WARUNG_POS.y + 2.18),
+        (16.86, 26.8),
+    ] {
+        let gy = ground_height(gx, gz);
+        commands.spawn((
+            Mesh3d(gas_body.clone()),
+            MeshMaterial3d(gas_mat.clone()),
+            Transform::from_xyz(gx, gy + 0.15, gz),
+        ));
+        commands.spawn((
+            Mesh3d(gas_collar.clone()),
+            MeshMaterial3d(gas_mat.clone()),
+            Transform::from_xyz(gx, gy + 0.33, gz),
+        ));
+    }
+}
+
+/// Membuat mesh polisi tidur parabolis tunggal khas jalanan Indonesia (lebar 0.86m, tinggi puncak 8.5cm)
+/// lengkap dengan strip cat kuning-hitam termoplastik yang menempel sempurna pada kelengkungan permukaan!
+fn spawn_speed_bump(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    asphalt_mat: Handle<StandardMaterial>,
+) {
+    let half_z = ROAD_HALF_W - 0.24;
+    let hw = SPEED_BUMP_HALF_W;
+    let segs_x = 14_usize;
+    let build_strip = |z0: f32, z1: f32, lift_eps: f32| -> Mesh {
+        let mut positions = Vec::new();
+        let mut normals = Vec::new();
+        let mut uvs = Vec::new();
+        let mut indices = Vec::new();
+        for i in 0..=segs_x {
+            let u = i as f32 / segs_x as f32;
+            let dx = -hw + u * (2.0 * hw);
+            let ang = dx / hw * std::f32::consts::FRAC_PI_2;
+            let y = SPEED_BUMP_HEIGHT * ang.cos().powi(2) + lift_eps;
+            // Turunan dy/dx = -H * pi / hw * cos(ang) * sin(ang)
+            let dydx = -SPEED_BUMP_HEIGHT * (std::f32::consts::PI / (2.0 * hw))
+                * (2.0 * ang).sin();
+            let n = Vec3::new(-dydx, 1.0, 0.0).normalize();
+            positions.push([dx, y, z0]);
+            positions.push([dx, y, z1]);
+            normals.push(n.to_array());
+            normals.push(n.to_array());
+            uvs.push([u * 0.45, z0 * 0.15]);
+            uvs.push([u * 0.45, z1 * 0.15]);
+            if i < segs_x {
+                let base = (i * 2) as u32;
+                indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+            }
+        }
+        let mut mesh = Mesh::new(
+            bevy::mesh::PrimitiveTopology::TriangleList,
+            bevy::asset::RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+        mesh.insert_indices(bevy::mesh::Indices::U32(indices));
+        mesh
+    };
+
+    // Badan aspal utama melengkung penuh selebar jalur kendaraan
+    commands.spawn((
+        Mesh3d(meshes.add(build_strip(-half_z, half_z, 0.0))),
+        MeshMaterial3d(asphalt_mat),
+        Transform::from_xyz(SPEED_BUMP_X, ROAD_Y, 0.0),
+    ));
+    // Strip kuning-hitam bergantian (termoplastik agak pudar khas jalan lokal Indonesia)
+    let yellow_paint = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.88, 0.72, 0.16),
+        perceptual_roughness: 0.78,
+        ..default()
+    });
+    let black_paint = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.11, 0.11, 0.12),
+        perceptual_roughness: 0.84,
+        ..default()
+    });
+    let bands = 12_usize;
+    let span = half_z * 2.0;
+    for b in 0..bands {
+        let z0 = -half_z + span * (b as f32 / bands as f32) + 0.03;
+        let z1 = -half_z + span * ((b + 1) as f32 / bands as f32) - 0.03;
+        commands.spawn((
+            Mesh3d(meshes.add(build_strip(z0, z1, 0.004))),
+            MeshMaterial3d(if b % 2 == 0 {
+                yellow_paint.clone()
+            } else {
+                black_paint.clone()
+            }),
+            Transform::from_xyz(SPEED_BUMP_X, ROAD_Y, 0.0),
+        ));
+    }
+
+    // Rambu peringatan Dishub kuning berbentuk belah ketupat sebelum polisi tidur
+    let pole_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.68, 0.70, 0.72),
+        metallic: 0.72,
+        perceptual_roughness: 0.36,
+        ..default()
+    });
+    let sign_yellow = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.96, 0.78, 0.08),
+        perceptual_roughness: 0.42,
+        ..default()
+    });
+    let sign_black = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.08, 0.09, 0.10),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    commands
+        .spawn((
+            Transform::from_xyz(SPEED_BUMP_X - 3.2, SIDEWALK_Y, -5.35),
+            Visibility::Visible,
+        ))
+        .with_children(|r| {
+            r.spawn((
+                Mesh3d(meshes.add(Cylinder::new(0.04, 2.25))),
+                MeshMaterial3d(pole_mat),
+                Transform::from_xyz(0.0, 1.125, 0.0),
+            ));
+            // Bingkai belah ketupat hitam + latar kuning + simbol gundukan polisi tidur khas Dishub
+            r.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.036, 0.60, 0.60))),
+                MeshMaterial3d(sign_black.clone()),
+                Transform::from_xyz(0.0, 2.22, 0.0)
+                    .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_4)),
+            ));
+            r.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.044, 0.52, 0.52))),
+                MeshMaterial3d(sign_yellow),
+                Transform::from_xyz(0.0, 2.22, 0.0)
+                    .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_4)),
+            ));
+            r.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.052, 0.055, 0.34))),
+                MeshMaterial3d(sign_black.clone()),
+                Transform::from_xyz(0.0, 2.13, 0.0),
+            ));
+            r.spawn((
+                Mesh3d(meshes.add(Cylinder::new(0.095, 0.054))),
+                MeshMaterial3d(sign_black),
+                Transform::from_xyz(0.0, 2.18, 0.0)
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+            ));
+        });
+}
+
+/// 4 tiang lampu merah APILL kantilever khas Dishub Indonesia di persimpangan utama `(±5.55, ±5.55)`.
+fn spawn_traffic_light_poles(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    let mats = TrafficLightMats {
+        red_on: materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.14, 0.10),
+            emissive: LinearRgba::new(18.0, 1.2, 0.8, 1.0),
+            unlit: true,
+            ..default()
+        }),
+        red_off: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.16, 0.05, 0.05),
+            perceptual_roughness: 0.35,
+            ..default()
+        }),
+        yellow_on: materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.82, 0.10),
+            emissive: LinearRgba::new(16.0, 11.5, 0.6, 1.0),
+            unlit: true,
+            ..default()
+        }),
+        yellow_off: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.16, 0.13, 0.04),
+            perceptual_roughness: 0.35,
+            ..default()
+        }),
+        green_on: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.12, 0.96, 0.42),
+            emissive: LinearRgba::new(1.0, 16.0, 5.2, 1.0),
+            unlit: true,
+            ..default()
+        }),
+        green_off: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.04, 0.15, 0.08),
+            perceptual_roughness: 0.35,
+            ..default()
+        }),
+    };
+    let pole_steel = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.62, 0.65, 0.68),
+        metallic: 0.78,
+        perceptual_roughness: 0.32,
+        ..default()
+    });
+    let housing_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.10, 0.11, 0.12),
+        metallic: 0.25,
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    let stripe_yellow = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.95, 0.78, 0.10),
+        perceptual_roughness: 0.45,
+        ..default()
+    });
+
+    let mast_mesh = meshes.add(Cylinder::new(0.10, 5.55));
+    let base_band = meshes.add(Cylinder::new(0.115, 0.24));
+    let arm_mesh = meshes.add(Cylinder::new(0.075, 2.85));
+    let head_box = meshes.add(Cuboid::new(0.42, 1.16, 0.34));
+    let sub_box = meshes.add(Cuboid::new(0.34, 0.92, 0.28));
+    let lens_big = meshes.add(Cylinder::new(0.135, 0.05));
+    let lens_sub = meshes.add(Cylinder::new(0.105, 0.05));
+    let hood_big = meshes.add(Cuboid::new(0.32, 0.04, 0.22));
+    let cd_box = meshes.add(Cuboid::new(0.28, 0.56, 0.22));
+    let cd_bar = meshes.add(Cuboid::new(0.16, 0.44, 0.04));
+
+    // (x, z, yaw, ns_axis): LHT dekat kiri pengendara yang mendekat!
+    // NW (-5.55, -5.55) -> EW Eastbound (+X), arm ke +Z, menghadap -X (yaw = -PI/2)
+    // SE ( 5.55,  5.55) -> EW Westbound (-X), arm ke -Z, menghadap +X (yaw = +PI/2)
+    // NE ( 5.55, -5.55) -> NS Southbound (+Z), arm ke -X, menghadap -Z (yaw = PI)
+    // SW (-5.55,  5.55) -> NS Northbound (-Z), arm ke +X, menghadap +Z (yaw = 0)
+    let corners = [
+        (-5.55_f32, -5.55_f32, -std::f32::consts::FRAC_PI_2, false),
+        (5.55, 5.55, std::f32::consts::FRAC_PI_2, false),
+        (5.55, -5.55, std::f32::consts::PI, true),
+        (-5.55, 5.55, 0.0, true),
+    ];
+    for (cx, cz, yaw, ns_axis) in corners {
+        commands
+            .spawn((
+                Transform::from_xyz(cx, SIDEWALK_Y, cz).with_rotation(Quat::from_rotation_y(yaw)),
+                Visibility::Visible,
+            ))
+            .with_children(|r| {
+                // Tiang utama galvanis + belang kuning-hitam pangkal khas Dishub
+                r.spawn((
+                    Mesh3d(mast_mesh.clone()),
+                    MeshMaterial3d(pole_steel.clone()),
+                    Transform::from_xyz(0.0, 2.775, 0.0),
+                ));
+                for b in 0..4 {
+                    r.spawn((
+                        Mesh3d(base_band.clone()),
+                        MeshMaterial3d(if b % 2 == 0 {
+                            stripe_yellow.clone()
+                        } else {
+                            housing_mat.clone()
+                        }),
+                        Transform::from_xyz(0.0, 0.16 + b as f32 * 0.24, 0.0),
+                    ));
+                }
+                // Lengan kantilever menjorok ke atas lajur kendaraan (+X lokal)
+                r.spawn((
+                    Mesh3d(arm_mesh.clone()),
+                    MeshMaterial3d(pole_steel.clone()),
+                    Transform::from_xyz(1.42, 5.38, 0.0)
+                        .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+                ));
+
+                // Rumah lampu utama di ujung kantilever (menghadap +Z lokal)
+                r.spawn((
+                    Mesh3d(head_box.clone()),
+                    MeshMaterial3d(housing_mat.clone()),
+                    Transform::from_xyz(2.48, 4.92, 0.0),
+                ));
+                for &(dy, aspect) in &[
+                    (0.36_f32, SignalAspect::Red),
+                    (0.0, SignalAspect::Yellow),
+                    (-0.36, SignalAspect::Green),
+                ] {
+                    let init_mat = match aspect {
+                        SignalAspect::Red => mats.red_off.clone(),
+                        SignalAspect::Yellow => mats.yellow_off.clone(),
+                        SignalAspect::Green => mats.green_off.clone(),
+                    };
+                    r.spawn((
+                        TrafficLamp {
+                            ns_axis,
+                            aspect,
+                            ped: false,
+                        },
+                        Mesh3d(lens_big.clone()),
+                        MeshMaterial3d(init_mat),
+                        Transform::from_xyz(2.48, 4.92 + dy, 0.175)
+                            .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+                    ));
+                    // Tudung anti-silau (visor) di atas setiap lensa
+                    r.spawn((
+                        Mesh3d(hood_big.clone()),
+                        MeshMaterial3d(housing_mat.clone()),
+                        Transform::from_xyz(2.48, 4.92 + dy + 0.145, 0.25),
+                    ));
+                }
+                // Indikator hitung mundur LED di samping rumah lampu utama
+                r.spawn((
+                    Mesh3d(cd_box.clone()),
+                    MeshMaterial3d(housing_mat.clone()),
+                    Transform::from_xyz(2.06, 5.05, 0.02),
+                ));
+                r.spawn((
+                    TrafficCountdownBar { ns_axis },
+                    Mesh3d(cd_bar.clone()),
+                    MeshMaterial3d(mats.green_on.clone()),
+                    Transform::from_xyz(2.06, 5.05, 0.135),
+                ));
+
+                // Rumah lampu sekunder di ketinggian mata pengendara (3.1 m di badan tiang)
+                r.spawn((
+                    Mesh3d(sub_box.clone()),
+                    MeshMaterial3d(housing_mat.clone()),
+                    Transform::from_xyz(0.28, 3.12, 0.0),
+                ));
+                for &(dy, aspect) in &[
+                    (0.28_f32, SignalAspect::Red),
+                    (0.0, SignalAspect::Yellow),
+                    (-0.28, SignalAspect::Green),
+                ] {
+                    let init_mat = match aspect {
+                        SignalAspect::Red => mats.red_off.clone(),
+                        SignalAspect::Yellow => mats.yellow_off.clone(),
+                        SignalAspect::Green => mats.green_off.clone(),
+                    };
+                    r.spawn((
+                        TrafficLamp {
+                            ns_axis,
+                            aspect,
+                            ped: false,
+                        },
+                        Mesh3d(lens_sub.clone()),
+                        MeshMaterial3d(init_mat),
+                        Transform::from_xyz(0.28, 3.12 + dy, 0.145)
+                            .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+                    ));
+                }
+                // Rumah lampu penyeberang pejalan kaki 2 aspek menghadap zebra cross (+X lokal)
+                r.spawn((
+                    Mesh3d(meshes.add(Cuboid::new(0.18, 0.54, 0.24))),
+                    MeshMaterial3d(housing_mat.clone()),
+                    Transform::from_xyz(0.09, 2.38, 0.12),
+                ));
+                for &(dy, aspect) in &[(0.13_f32, SignalAspect::Red), (-0.13, SignalAspect::Green)] {
+                    r.spawn((
+                        TrafficLamp {
+                            ns_axis,
+                            aspect,
+                            ped: true,
+                        },
+                        Mesh3d(lens_sub.clone()),
+                        MeshMaterial3d(if aspect == SignalAspect::Red {
+                            mats.red_on.clone()
+                        } else {
+                            mats.green_off.clone()
+                        }),
+                        Transform::from_xyz(0.175, 2.38 + dy, 0.12)
+                            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+                    ));
+                }
+            });
+    }
+    commands.insert_resource(mats);
 }
 
 fn spawn_tropical_foliage(
@@ -1907,22 +3022,24 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default().as_nanos() as u64
     });
-    // 8 NPC berjalan di trotoar Utara & Selatan dengan klip Walk asli!
-    let walk_defs: &[(&str, &str, f32, f32, f32)] = &[
-        ("man_casual2", "models/kota/npc_man_casual2.glb", -6.3, 1.45, 1.0),
-        ("woman_casual", "models/kota/npc_woman_casual.glb", -6.9, 1.30, -1.0),
-        ("man_worker", "models/kota/npc_man_worker.glb", 6.3, 1.55, 1.0),
-        ("woman_worker", "models/kota/npc_woman_worker.glb", 6.8, 1.35, -1.0),
-        ("man_suit", "models/kota/npc_man_suit.glb", -6.1, 1.50, -1.0),
-        ("man_casual2", "models/kota/npc_man_casual2.glb", 6.1, 1.40, 1.0),
-        ("woman_casual", "models/kota/npc_woman_casual.glb", -6.5, 1.25, 1.0),
-        ("man_worker", "models/kota/npc_man_worker.glb", 6.6, 1.60, -1.0),
+    // 10 pejalan kaki di trotoar Utara & Selatan dengan 10 karakter BERBEDA (nol kembaran!)
+    let walk_defs: &[(&str, &str, f32, f32, f32, f32)] = &[
+        ("man_casual", "models/kota/npc_man_casual.glb", -6.3, 1.44, 1.0, 1.01),
+        ("woman_casual", "models/kota/npc_woman_casual.glb", -6.9, 1.30, -1.0, 0.98),
+        ("man_ojol", "models/kota/npc_man_ojol.glb", 6.3, 1.56, 1.0, 1.00),
+        ("woman_batik", "models/kota/npc_woman_batik.glb", 6.8, 1.32, -1.0, 0.97),
+        ("man_flanel", "models/kota/npc_man_flanel.glb", -6.1, 1.48, -1.0, 1.03),
+        ("woman_hijab_muda", "models/kota/npc_woman_hijab_muda.glb", 6.1, 1.38, 1.0, 0.99),
+        ("man_casual2", "models/kota/npc_man_casual2.glb", -6.6, 1.36, 1.0, 1.02),
+        ("woman_worker", "models/kota/npc_woman_worker.glb", 6.6, 1.42, -1.0, 1.00),
+        ("man_suit", "models/kota/npc_man_suit.glb", -6.4, 1.50, 1.0, 1.04),
+        ("woman_pasar", "models/kota/npc_woman_pasar.glb", 6.4, 1.24, -1.0, 0.96),
     ];
-    for (i, &(key, path, z, spd, dir)) in walk_defs.iter().enumerate() {
-        let start_x = -39.4 + i as f32 * 10.5;
-        let min_tier = if i < 4 {
+    for (i, &(key, path, z, spd, dir, scale)) in walk_defs.iter().enumerate() {
+        let start_x = -42.5 + i as f32 * 9.2;
+        let min_tier = if i < 5 {
             1
-        } else if i < 6 {
+        } else if i < 8 {
             2
         } else {
             3
@@ -1946,13 +3063,13 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
                     min_x: -104.0,
                     max_x: 104.0,
                 },
-                Transform::from_xyz(start_x, ground_height(start_x, z), z).with_rotation(
-                    Quat::from_rotation_y(if dir > 0.0 {
+                Transform::from_xyz(start_x, ground_height(start_x, z), z)
+                    .with_scale(Vec3::splat(scale))
+                    .with_rotation(Quat::from_rotation_y(if dir > 0.0 {
                         -std::f32::consts::FRAC_PI_2
                     } else {
                         std::f32::consts::FRAC_PI_2
-                    }),
-                ),
+                    })),
                 Visibility::Visible,
             ))
             .with_children(|r| {
@@ -1963,7 +3080,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
             });
     }
 
-    // Warga di depan toko, pangkalan angkot dan gerobak.
+    // Warga di depan toko, warung, pangkalan & gerobak — tanpa kembaran berdekatan & tanpa ngobrol sendiri!
     let face_shot = std::env::var("INFO_LOKER_DEBUG").as_deref() == Ok("faces");
     let idle_defs: &[(&str, &str, f32, f32, f32, AnimClip)] = &[
         (
@@ -1972,7 +3089,7 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
             -13.86,
             -8.84,
             if face_shot { 2.85 } else { -1.95 },
-            AnimClip::IdleTalk,
+            AnimClip::Idle,
         ),
         (
             "bapak_peci",
@@ -1991,43 +3108,53 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
             AnimClip::Idle,
         ),
         (
-            "man_suit",
-            "models/kota/npc_man_suit.glb",
+            "man_flanel",
+            "models/kota/npc_man_flanel.glb",
             16.0,
             -6.9,
             0.0,
-            AnimClip::Wave,
+            AnimClip::Idle,
         ),
         (
-            "woman_worker",
-            "models/kota/npc_woman_worker.glb",
+            "woman_hijab_muda",
+            "models/kota/npc_woman_hijab_muda.glb",
             -38.0,
             -6.9,
             0.0,
-            AnimClip::Wave,
+            AnimClip::Idle,
         ),
+        // Pengunjung duduk santai makan di meja Warung Bu Sari (karakter unik berbeda dari 3 warga di sebelahnya!)
         (
-            "man_casual2",
-            "models/kota/npc_man_casual2.glb",
+            "man_santai",
+            "models/kota/npc_man_santai.glb",
             -11.9,
             -8.98,
             -1.57,
             AnimClip::Sit,
         ),
         (
-            "man_worker",
-            "models/kota/npc_man_worker.glb",
+            "woman_batik",
+            "models/kota/npc_woman_batik.glb",
             -10.1,
             -8.98,
             1.57,
             AnimClip::Sit,
         ),
+        // Pasangan warga benar-benar berhadapan & mengobrol di pelataran KOPDUS (jarak 1.45m!)
         (
-            "ibu_hijab",
-            "models/kota/npc_ibu_hijab.glb",
-            19.4,
+            "woman_pasar",
+            "models/kota/npc_woman_pasar.glb",
+            18.4,
             26.2,
-            std::f32::consts::PI,
+            -std::f32::consts::FRAC_PI_2,
+            AnimClip::IdleTalk,
+        ),
+        (
+            "man_ojol",
+            "models/kota/npc_man_ojol.glb",
+            19.85,
+            26.2,
+            std::f32::consts::FRAC_PI_2,
             AnimClip::IdleTalk,
         ),
     ];
@@ -2035,15 +3162,16 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
         .iter()
         .enumerate()
         .map(|(i, &(x, z, _))| {
-            let (key, path) = CHAR_MODELS[[6, 7, 1, 4][i]];
+            let (key, path) = CHAR_MODELS[[6, 7, 10, 13][i % 4]];
             let (x, z, yaw) = if i < 2 {
-                (x, z + 1.01, 0.)
+                (x, z + 1.01, std::f32::consts::PI)
             } else if z > 0. {
                 (x + 1.38, z, std::f32::consts::FRAC_PI_2)
             } else {
                 (x - 1.38, z, -std::f32::consts::FRAC_PI_2)
             };
-            (key, path, x, z, yaw, AnimClip::IdleTalk)
+            // Pedagang berjaga tenang (`Idle`) di samping gerobaknya, tidak mengobrol ke udara kosong!
+            (key, path, x, z, yaw, AnimClip::Idle)
         });
     for (idx, (key, path, x, z, yaw, clip)) in idle_defs.iter().copied().chain(vendors).enumerate() {
         commands
@@ -2134,17 +3262,38 @@ type BeaconLifeFilter = (
     Without<NpcActivity>,
 );
 
+#[derive(SystemParam)]
+pub struct DriveSensors<'w, 's> {
+    boot: Option<Res<'w, crate::creator::VisualBootState>>,
+    sfx: ResMut<'w, SfxQueue>,
+    signal: Option<Res<'w, TrafficSignal>>,
+    velocity: Local<'s, Vec2>,
+    red_light_cd: Local<'s, f32>,
+}
+
+#[derive(SystemParam)]
+pub struct WorldLifeAudio<'w, 's> {
+    spatial_audio: ResMut<'w, crate::sfx::SpatialAudioState>,
+    spatial_sfx: ResMut<'w, crate::sfx::SpatialSfxQueue>,
+    signal: Option<Res<'w, TrafficSignal>>,
+    hero_sync: Option<Res<'w, crate::anims::HeroStepSync>>,
+    step_timer: Local<'s, f32>,
+    npc_step_timer: Local<'s, f32>,
+    prev_player_pos: Local<'s, Option<Vec2>>,
+    prev_step_phase: Local<'s, Option<f32>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn move_player_angkot_and_camera(
     time: Res<Time>,
     mut session: ResMut<GameSession>,
+    mut eating: ResMut<EatingSeq>,
+    mut sensors: DriveSensors,
     colliders: Res<WorldColliders>,
     keys: Res<ButtonInput<KeyCode>>,
     mut mouse_motion: MessageReader<MouseMotion>,
     mut mouse_wheel: MessageReader<MouseWheel>,
-    mut sfx: ResMut<SfxQueue>,
     mut contacts: ResMut<Contacts>,
-    mut velocity: Local<Vec2>,
     mut player_q: Query<
         (
             Entity,
@@ -2161,6 +3310,7 @@ pub fn move_player_angkot_and_camera(
     motors_q: Query<(Entity, &Transform, &ParkableMotor), MotorReadFilter>,
 ) {
     let dt = time.delta_secs().min(0.08);
+    *sensors.red_light_cd = (*sensors.red_light_cd - dt).max(0.0);
     if matches!(
         session.phase,
         GamePhase::Jakarta | GamePhase::Sleeping | GamePhase::CharCreator
@@ -2168,6 +3318,9 @@ pub fn move_player_angkot_and_camera(
         return;
     }
     session.tick_clock(time.delta_secs());
+    if eating.active() {
+        eating.timer = (eating.timer - dt).max(0.0);
+    }
 
     let Ok((player_id, mut player_tf, mut player_vis, mut anim, mut nearby)) =
         player_q.single_mut()
@@ -2187,7 +3340,7 @@ pub fn move_player_angkot_and_camera(
     // Posisi sesi juga berlaku saat kendaraan ditinggal, setelah tidur, atau saat memuat save.
     let driving = session.driving_angkot || session.driving_ambulans;
     if driving || session.phase != GamePhase::Playing {
-        *velocity = Vec2::ZERO;
+        *sensors.velocity = Vec2::ZERO;
     }
     *player_vis = Visibility::Visible;
     if !driving && player_tf.translation.xz() != session.player_pos {
@@ -2213,7 +3366,9 @@ pub fn move_player_angkot_and_camera(
     }
 
     if session.phase == GamePhase::Opening {
-        if std::env::var_os("INFO_LOKER_CAPTURE").is_none() {
+        if std::env::var_os("INFO_LOKER_CAPTURE").is_none()
+            && sensors.boot.as_ref().is_none_or(|b| b.ready)
+        {
             session.opening_time += time.delta_secs();
             if session.opening_time >= crate::state::OPENING_DURATION {
                 session.phase = GamePhase::Menu;
@@ -2230,7 +3385,7 @@ pub fn move_player_angkot_and_camera(
             if session.roulette_time >= total {
                 session.roulette_settled = true;
                 session.roulette_shown = session.roulette_target;
-                sfx.0.push(SfxKind::Promo);
+                sensors.sfx.0.push(SfxKind::Promo);
             } else {
                 // Deselerasi mulus: cepat di awal, melambat menjelang berhenti
                 let p = (session.roulette_time / total).clamp(0.0, 1.0);
@@ -2238,7 +3393,7 @@ pub fn move_player_angkot_and_camera(
                 let shown = (session.roulette_target + step) % crate::state::FATE_CARDS.len();
                 session.roulette_shown = shown;
                 if shown != prev {
-                    sfx.0.push(SfxKind::Click);
+                    sensors.sfx.0.push(SfxKind::Click);
                 }
             }
         }
@@ -2291,21 +3446,21 @@ pub fn move_player_angkot_and_camera(
                 anim.set_locomotion(AnimClip::Idle);
                 *player_vis = Visibility::Visible;
                 session.toast = "Turun dari kendaraan.".into();
-                sfx.0.push(SfxKind::Click);
+                sensors.sfx.0.push(SfxKind::Click);
             } else if session.can_enter_ambulance() {
                 session.driving_ambulans = true;
                 contacts.remove(player_id);
                 *player_vis = Visibility::Visible;
                 anim.set_locomotion(AnimClip::Drive);
                 session.toast = "[G] Sirene · [J] Klakson · [F] Turun saat berhenti".into();
-                sfx.0.push(SfxKind::Click);
+                sensors.sfx.0.push(SfxKind::Click);
             } else if session.can_enter_angkot() {
                 session.driving_angkot = true;
                 contacts.remove(player_id);
                 *player_vis = Visibility::Visible;
                 anim.set_locomotion(AnimClip::Drive);
                 session.toast = "Layani 3 halte · [J] Klakson · [F] Turun saat berhenti".into();
-                sfx.0.push(SfxKind::Whistle);
+                sensors.sfx.0.push(SfxKind::Whistle);
             } else {
                 session.toast = "Dekati kendaraan yang ditugaskan untuk pekerjaanmu.".into();
             }
@@ -2315,14 +3470,15 @@ pub fn move_player_angkot_and_camera(
             if keys.just_pressed(KeyCode::KeyG) {
                 session.amb_siren = !session.amb_siren;
                 if session.amb_siren {
-                    sfx.0.push(SfxKind::Siren);
+                    sensors.sfx.0.push(SfxKind::Siren);
                     session.toast = "Sirene ambulans AKTIF!".into();
                 } else {
                     session.toast = "Sirene ambulans dimatikan.".into();
                 }
             }
+            let prev_pos = session.amb_pos;
             let (steer, speed) = crate::transit::controls(&session, &keys, dt);
-            let (next, yaw, speed) = contacts.drive(
+            let (next, yaw, mut speed) = contacts.drive(
                 amb_id,
                 session.amb_pos,
                 session.amb_yaw,
@@ -2331,6 +3487,34 @@ pub fn move_player_angkot_and_camera(
                 dt,
                 &colliders.boxes,
             );
+            // Efek fisik & bunyi suspensi saat melewati polisi tidur tunggal di x = SPEED_BUMP_X
+            if ((prev_pos.x - SPEED_BUMP_X) * (next.x - SPEED_BUMP_X) <= 0.0)
+                && (prev_pos.x - next.x).abs() > 0.001
+                && next.y.abs() < ROAD_HALF_W
+                && speed.abs() > 1.2
+            {
+                sensors.sfx.0.push(SfxKind::BumpThump);
+                if speed.abs() > 6.5 {
+                    speed *= 0.84;
+                }
+            }
+            if *sensors.red_light_cd <= 0.0
+                && !session.amb_siren
+                && let Some(sig) = sensors.signal.as_deref()
+            {
+                let ran_ew = next.y.abs() < ROAD_HALF_W
+                    && prev_pos.x.abs() > 7.8
+                    && next.x.abs() <= 7.8
+                    && sig.ew_aspect() == SignalAspect::Red;
+                let ran_ns = next.x.abs() < ROAD_HALF_W
+                    && prev_pos.y.abs() > 7.8
+                    && next.y.abs() <= 7.8
+                    && sig.ns_aspect() == SignalAspect::Red;
+                if ran_ew || ran_ns {
+                    session.toast = "Hati-hati! Lampu merah Simpang (nyalakan [G] sirene saat darurat).".into();
+                    *sensors.red_light_cd = 6.0;
+                }
+            }
             session.amb_pos = next;
             session.amb_yaw = yaw;
             session.amb_speed = speed;
@@ -2349,11 +3533,12 @@ pub fn move_player_angkot_and_camera(
                     || (next.y > 0.6 && fwd.x * speed.signum() > 0.45));
             // Alur naik/turun pasien nyata ditangani `ambulance::update_ambulance_and_pax`!
         } else if session.driving_angkot {
+            let prev_pos = session.angkot_pos;
             let (steer, speed) = crate::transit::controls(&session, &keys, dt);
             if speed.abs() > session.angkot_speed.abs() {
                 session.angkot_fuel = (session.angkot_fuel - dt * 0.65).max(0.);
             }
-            let (next, yaw, speed) = contacts.drive(
+            let (next, yaw, mut speed) = contacts.drive(
                 angkot_id,
                 session.angkot_pos,
                 session.angkot_yaw,
@@ -2362,6 +3547,32 @@ pub fn move_player_angkot_and_camera(
                 dt,
                 &colliders.boxes,
             );
+            if ((prev_pos.x - SPEED_BUMP_X) * (next.x - SPEED_BUMP_X) <= 0.0)
+                && (prev_pos.x - next.x).abs() > 0.001
+                && next.y.abs() < ROAD_HALF_W
+                && speed.abs() > 1.2
+            {
+                sensors.sfx.0.push(SfxKind::BumpThump);
+                if speed.abs() > 6.5 {
+                    speed *= 0.84;
+                }
+            }
+            if *sensors.red_light_cd <= 0.0
+                && let Some(sig) = sensors.signal.as_deref()
+            {
+                let ran_ew = next.y.abs() < ROAD_HALF_W
+                    && prev_pos.x.abs() > 7.8
+                    && next.x.abs() <= 7.8
+                    && sig.ew_aspect() == SignalAspect::Red;
+                let ran_ns = next.x.abs() < ROAD_HALF_W
+                    && prev_pos.y.abs() > 7.8
+                    && next.y.abs() <= 7.8
+                    && sig.ns_aspect() == SignalAspect::Red;
+                if ran_ew || ran_ns {
+                    session.toast = "Hati-hati! Lampu merah Simpang menyala (berhenti sebelum garis putih).".into();
+                    *sensors.red_light_cd = 6.0;
+                }
+            }
             session.angkot_pos = next;
             session.angkot_yaw = yaw;
             session.angkot_speed = speed;
@@ -2378,6 +3589,12 @@ pub fn move_player_angkot_and_camera(
                 && speed.abs() > 1.5
                 && ((next.y < -0.6 && fwd.x * speed.signum() < -0.45)
                     || (next.y > 0.6 && fwd.x * speed.signum() > 0.45));
+        } else if eating.active() {
+            // Sedang menikmati makan di Warung Bu Sari: menghadap meja/gerobak!
+            let face = angle(WARUNG_POS - session.player_pos);
+            session.player_yaw = follow(session.player_yaw, face, 8.0, dt);
+            player_tf.rotation = Quat::from_rotation_y(session.player_yaw);
+            *sensors.velocity = Vec2::ZERO;
         } else {
             // Jalan kaki normal dengan bonus sepatu kerja!
             let forward = Vec3::new(-cam.yaw.sin(), 0.0, -cam.yaw.cos());
@@ -2402,26 +3619,23 @@ pub fn move_player_angkot_and_camera(
             let intent = dir.xz().normalize_or_zero();
             let heading = crate::motion::direction(session.player_yaw);
             let facing = heading.dot(intent).max(0.);
-            // Plant the leading foot before accelerating out of a tight turn.
-            let target = intent * speed * (0.22 + 0.78 * facing);
+            // Responsif saat berbelok kiri/kanan (A/D) tanpa anjlok kecepatan atau perang yaw!
+            let target = intent * speed * (0.78 + 0.22 * facing);
             if intent != Vec2::ZERO {
-                session.player_yaw = follow(session.player_yaw, angle(intent), 10.5, dt);
+                session.player_yaw = follow(session.player_yaw, angle(intent), 12.5, dt);
             }
-            *velocity = velocity.lerp(
+            *sensors.velocity = sensors.velocity.lerp(
                 target,
-                1. - (-dt * if target == Vec2::ZERO { 14. } else { 8.8 }).exp(),
+                1. - (-dt * if target == Vec2::ZERO { 16. } else { 12. }).exp(),
             );
-            if velocity.length() < 0.035 {
-                *velocity = Vec2::ZERO;
+            if sensors.velocity.length() < 0.035 {
+                *sensors.velocity = Vec2::ZERO;
             }
             let old = session.player_pos;
             session.wrong_way = false;
-            let p = contacts.walk(player_id, old, *velocity * dt, &colliders.boxes);
+            let p = contacts.walk(player_id, old, *sensors.velocity * dt, &colliders.boxes);
             let actual = (p - old) / dt.max(0.0001);
             anim.stride_filtered(actual.length(), dt);
-            if actual.length_squared() > 0.02 && intent.dot(actual.normalize_or_zero()) > 0.25 {
-                session.player_yaw = follow(session.player_yaw, angle(actual), 3., dt);
-            }
             player_tf.rotation = Quat::from_rotation_y(session.player_yaw);
             let y = if crate::local::stop(session.active_district).paved(p)
                 && ground_height(p.x, p.y) < 0.025
@@ -2472,6 +3686,12 @@ pub fn move_player_angkot_and_camera(
     } else if dbg_cam.starts_with("langit") {
         cam_tf.translation = Vec3::new(-4.0, 1.75, -1.5);
         cam_tf.look_at(Vec3::new(24., 9.8, 4.), Vec3::Y);
+    } else if dbg_cam == "simpang" {
+        cam_tf.translation = Vec3::new(-15.8, 3.8, 4.8);
+        cam_tf.look_at(Vec3::new(1.5, 2.3, -1.2), Vec3::Y);
+    } else if dbg_cam == "bump" {
+        cam_tf.translation = Vec3::new(-17.8, 2.35, -3.2);
+        cam_tf.look_at(Vec3::new(-28.0, 1.05, 0.8), Vec3::Y);
     } else if dbg_cam == "faces" {
         cam_tf.translation = Vec3::new(-12.8, 1.72, -5.8);
         cam_tf.look_at(Vec3::new(-14.6, 1.44, -8.8), Vec3::Y);
@@ -2553,6 +3773,15 @@ pub fn move_player_angkot_and_camera(
         } else {
             cam.arm += (requested - cam.arm) * (1. - (-6. * dt).exp());
         }
+        let prev_xz = cam.focus_xz.unwrap_or(focus_pos.xz());
+        let smooth_xz = if prev_xz.distance_squared(focus_pos.xz()) > 16.0 {
+            focus_pos.xz()
+        } else {
+            prev_xz.lerp(focus_pos.xz(), 1. - (-22. * dt).exp())
+        };
+        focus_pos.x = smooth_xz.x;
+        focus_pos.z = smooth_xz.y;
+        cam.focus_xz = Some(smooth_xz);
         let previous = cam.focus_y.unwrap_or(focus_pos.y);
         focus_pos.y = previous + (focus_pos.y - previous) * (1. - (-14. * dt).exp());
         cam.focus_y = Some(focus_pos.y);
@@ -2679,7 +3908,11 @@ fn find_nearest_interact(
     );
     consider(
         Interact::Home,
-        "Kos Putra (Tidur & Gajian)".into(),
+        if (6.0..18.0).contains(&session.clock_h.rem_euclid(24.0)) {
+            "Kos Putra (Istirahat Siang +2,5j)".into()
+        } else {
+            "Kos Putra (Tidur Malam)".into()
+        },
         None,
         HOME_INTERACT_POS,
         3.2,
@@ -2739,7 +3972,8 @@ fn find_nearest_interact(
     best.map(|(k, l, e, _)| (k, l, e))
 }
 
-/// Sistem gameplay nyata Tukang Parkir + lalu lintas jalan + NPC trotoar + beacon misi!
+/// Sistem gameplay nyata Tukang Parkir + lalu lintas 2 sumbu patuh APILL + polisi tidur +
+/// NPC trotoar/warga natural (tanpa ngobrol sendiri) + langkah kaki sinkron fase 5 permukaan!
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_world_life(
     time: Res<Time>,
@@ -2761,6 +3995,7 @@ pub fn update_world_life(
             &mut Transform,
             &mut AmbientTraffic,
             Option<&DistrictHidden>,
+            Option<&NorthSouthTraffic>,
         ),
         (Without<SidewalkNpc>, Without<NpcActivity>),
     >,
@@ -2777,7 +4012,7 @@ pub fn update_world_life(
     mut beacon_q: Query<&mut Transform, BeaconLifeFilter>,
     mut siren_q: Query<(&mut PointLight, &SirenLight)>,
     mut act_q: Query<
-        (&mut CharAnimState, &mut Transform, &mut NpcActivity),
+        (Entity, &mut CharAnimState, &mut Transform, &mut NpcActivity),
         (
             Without<AmbientTraffic>,
             Without<SidewalkNpc>,
@@ -2785,11 +4020,7 @@ pub fn update_world_life(
             Without<ParkableMotor>,
         ),
     >,
-    mut spatial_audio: ResMut<crate::sfx::SpatialAudioState>,
-    mut spatial_sfx: ResMut<crate::sfx::SpatialSfxQueue>,
-    mut step_timer: Local<f32>,
-    mut npc_step_timer: Local<f32>,
-    mut prev_player_pos: Local<Option<Vec2>>,
+    mut audio: WorldLifeAudio,
 ) {
     let dt = time.delta_secs().min(0.08);
     let t = time.elapsed_secs();
@@ -2859,12 +4090,21 @@ pub fn update_world_life(
     let turning = (session.driving_angkot || session.driving_ambulans)
         && driver.x.abs() > crate::transit::TURN_X - 12.;
     let merge = parked.iter().any(|(m, tf)| crate::parking::merging(m, tf));
+    let ew_sig = audio
+        .signal
+        .as_deref()
+        .map_or(SignalAspect::Green, TrafficSignal::ew_aspect);
+    let ns_sig = audio
+        .signal
+        .as_deref()
+        .map_or(SignalAspect::Red, TrafficSignal::ns_aspect);
     let mut nearest_car_d = 999.0_f32;
     let mut nearest_car_spd = 0.0_f32;
     let mut nearest_motor_d = 999.0_f32;
     let mut nearest_motor_spd = 0.0_f32;
     let mut nearest_crowd_d = 999.0_f32;
     let mut nearest_walker_d = 999.0_f32;
+    let mut nearest_walker_pos = Vec2::ZERO;
     let pp = session.player_pos;
     // Keramaian organik di Warung Bu Sari, Kopdus, dan gerobak pasar
     for spot in [WARUNG_POS, KOPDUS_POS, Vec2::new(32.16, 22.05), Vec2::new(11.48, 21.6)] {
@@ -2885,12 +4125,27 @@ pub fn update_world_life(
         }
     }
 
-    for (id, mut tf, mut tr, hidden) in &mut traffic_q {
+    for (id, mut tf, mut tr, hidden, is_ns) in &mut traffic_q {
         if hidden.is_some_and(|h| h.0) {
             continue;
         }
         tr.horn_cd = (tr.horn_cd - dt).max(0.0);
-        let yaw = -tr.speed.signum() * std::f32::consts::FRAC_PI_2;
+        let ns_axis = is_ns.is_some();
+        let dir_sign = tr.speed.signum();
+        let yaw = if ns_axis {
+            if dir_sign > 0.0 {
+                std::f32::consts::PI
+            } else {
+                0.0
+            }
+        } else {
+            -dir_sign * std::f32::consts::FRAC_PI_2
+        };
+        let axis_vec = if ns_axis {
+            Vec2::new(0.0, dir_sign)
+        } else {
+            Vec2::new(dir_sign, 0.0)
+        };
         let p = tf.translation.xz();
         let d_player = p.distance(pp);
         if d_player < nearest_car_d {
@@ -2899,62 +4154,81 @@ pub fn update_world_life(
         }
         let mut target = tr.speed;
         for gap in [0.28, 0.82, 1.58, 2.51, 3.65] {
-            if !contacts.clear(
-                id,
-                Body::Van,
-                p + Vec2::X * (gap * tr.speed.signum()),
-                yaw,
-                boxes,
-            ) {
-                target = tr.speed.signum() * (gap - 0.28) * 1.8;
+            if !contacts.clear(id, Body::Van, p + axis_vec * gap, yaw, boxes) {
+                target = dir_sign * (gap - 0.28) * 1.8;
                 break;
             }
         }
+        // Patuh lampu merah APILL (berhenti mulus tepat sebelum garis berhenti putih ±9.6 m!)
+        let aspect = if ns_axis { ns_sig } else { ew_sig };
+        let coord = if ns_axis { p.y } else { p.x };
+        if aspect != SignalAspect::Green {
+            let stop_coord = -dir_sign * 9.8;
+            let dist_to_stop = (stop_coord - coord) * dir_sign;
+            if (0.0..=18.0).contains(&dist_to_stop) {
+                let lim = ((dist_to_stop - 0.35).max(0.0) * 1.35).min(tr.speed.abs());
+                target = dir_sign * target.abs().min(lim);
+            }
+        }
+        // Perlambatan alami menjelang polisi tidur tunggal di x = SPEED_BUMP_X (-26.0)
+        if !ns_axis {
+            let bump_ahead = (SPEED_BUMP_X - p.x) * dir_sign;
+            if (-1.4..=5.8).contains(&bump_ahead) {
+                target = dir_sign * target.abs().min(3.15);
+            }
+        }
         // Klakson kontekstual jika PEMAIN sendiri menghalangi jalur kendaraan!
-        let ahead = (pp.x - p.x) * tr.speed.signum();
-        let same_lane = (pp.y - p.y).abs() < 2.25;
+        let (ahead, same_lane) = if ns_axis {
+            ((pp.y - p.y) * dir_sign, (pp.x - p.x).abs() < 2.25)
+        } else {
+            ((pp.x - p.x) * dir_sign, (pp.y - p.y).abs() < 2.25)
+        };
         if session.phase == GamePhase::Playing
             && (0.5..=9.2).contains(&ahead)
             && same_lane
             && target.abs() < tr.speed.abs() * 0.65
             && tr.horn_cd <= 0.0
         {
-            tr.horn_cd = 3.4 + ((t * 1.9 + p.x).sin().abs() * 2.2);
+            tr.horn_cd = 3.4 + ((t * 1.9 + coord).sin().abs() * 2.2);
             let gain = crate::sfx::spatial_gain(d_player, 5.0, 46.0);
             if gain > 0.02 {
-                spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                audio.spatial_sfx.0.push(crate::sfx::SpatialSfx {
                     kind: crate::sfx::SfxKind::Horn,
                     gain,
                 });
             }
         }
         // Leave the crossover free for a van performing a U-turn.
-        if turning && driver.x.signum() == p.x.signum() {
-            let gap = (p.x.abs() - crate::transit::TURN_X) * -tr.speed.signum() * driver.x.signum();
+        if !ns_axis && turning && driver.x.signum() == p.x.signum() {
+            let gap = (p.x.abs() - crate::transit::TURN_X) * -dir_sign * driver.x.signum();
             if gap > 6. {
-                target = tr.speed.signum() * target.abs().min(((gap - 9.) * 1.8).max(0.));
+                target = dir_sign * target.abs().min(((gap - 9.) * 1.8).max(0.));
             }
         }
-        let yield_lane = merge && tr.speed < 0. && p.x >= crate::parking::YIELD_X;
+        let yield_lane = !ns_axis && merge && tr.speed < 0. && p.x >= crate::parking::YIELD_X;
         if yield_lane {
             target = target.max(-(p.x - crate::parking::YIELD_X) * 1.9);
         }
         tr.velocity += (target - tr.velocity).clamp(-7.5 * dt, 7.5 * dt);
-        let mut x = tf.translation.x + tr.velocity * dt;
+        let mut next_coord = coord + tr.velocity * dt;
         if yield_lane {
-            x = x.max(crate::parking::YIELD_X);
+            next_coord = next_coord.max(crate::parking::YIELD_X);
         }
-        if x > tr.max_x {
-            x = tr.min_x
-        } else if x < tr.min_x {
-            x = tr.max_x
+        if next_coord > tr.max_x {
+            next_coord = tr.min_x
+        } else if next_coord < tr.min_x {
+            next_coord = tr.max_x
         }
-        let z = if transport {
-            -tr.speed.signum() * 1.30
+        let next = if ns_axis {
+            Vec2::new(tr.z_lane, next_coord)
         } else {
-            tr.z_lane
+            let z = if transport {
+                -dir_sign * 1.30
+            } else {
+                tr.z_lane
+            };
+            Vec2::new(next_coord, z)
         };
-        let next = Vec2::new(x, z);
         if contacts.clear(id, Body::Van, next, yaw, boxes) {
             *tf = Body::Van.pose(next, yaw);
             contacts.place(id, Body::Van, next, yaw);
@@ -2963,13 +4237,33 @@ pub fn update_world_life(
         }
     }
     let rain = matches!(session.weather, crate::state::Weather::Rain | crate::state::Weather::Storm);
-    let neighbors: Vec<_> = act_q.iter().map(|(_,tf,_)| tf.translation.xz())
-        .chain((!session.driving_angkot && !session.driving_ambulans).then_some(pp))
+    let wet_ground = rain || session.active_district.profile().road_wetness > 0.6;
+    // Cocokkan percakapan HANYA antar dua warga berdiri yang berdekatan (0.85..2.05 m),
+    // tidak pernah ke warga duduk, tidak pernah ke punggung pemain, dan tidak pernah bicara sendiri!
+    let standing_peers: Vec<(Entity, Vec2)> = act_q
+        .iter()
+        .filter(|(_, _, _, a)| !a.seated)
+        .map(|(e, _, tf, _)| (e, tf.translation.xz()))
+        .chain(
+            npcs_q
+                .iter()
+                .filter(|(_, _, _, n, h)| h.is_none_or(|x| !x.0) && n.pause > 0.4)
+                .map(|(e, _, tf, _, _)| (e, tf.translation.xz())),
+        )
         .collect();
-    let listener = |p: Vec2| neighbors.iter().copied().filter(|q| {
-        let d = p.distance_squared(*q);
-        d > 0.55 && d < 7.0 && (q.y - p.y).abs() < 2.5
-    }).min_by(|a,b| a.distance_squared(p).total_cmp(&b.distance_squared(p)));
+    let listener = |self_id: Entity, p: Vec2| {
+        standing_peers
+            .iter()
+            .filter(|&&(eid, q)| {
+                if eid == self_id {
+                    return false;
+                }
+                let d2 = p.distance_squared(q);
+                (0.72..=2.70).contains(&d2) && (q.y - p.y).abs() < 1.5
+            })
+            .map(|&(_, q)| q)
+            .min_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p)))
+    };
     for (id, mut anim, mut tf, mut n, hidden) in &mut npcs_q {
         if hidden.is_some_and(|h| h.0) {
             anim.stride(0.);
@@ -2981,21 +4275,33 @@ pub fn update_world_life(
         } else if p.x < n.min_x {
             n.dir = 1.
         }
+        // Tunggu tertib di tepi zebra cross saat kendaraan melintang sedang Hijau!
+        let waiting_for_ns = ns_sig != SignalAspect::Red
+            && ((n.dir > 0.0 && (-7.6..=-5.5).contains(&p.x))
+                || (n.dir < 0.0 && (5.5..=7.6).contains(&p.x)));
         // Look into shops occasionally, never pause on the zebra crossing
-        // or in the apron shared with reversing vehicles.
+        // or in the apron shared with reversing vehicles. Sesekali menyeberang zebra cross saat EW Merah!
         n.stroll_timer -= dt;
         if n.stroll_timer <= 0. && p.x.abs() > 11. && !(p.y > 0. && (8.0..36.0).contains(&p.x)) {
             let dir = n.dir;
-            let (next, pause) = n.routine.choose(p, dir, listener(p), rain);
+            let (next, pause) = n.routine.choose(p, dir, listener(id, p), rain);
             n.pause = pause;
             n.stroll_timer = next + pause;
+        } else if ew_sig == SignalAspect::Red
+            && p.x.abs() < 1.8
+            && n.stroll_timer < 2.5
+            && (t * 0.73 + p.y).sin() > 0.90
+        {
+            // Menyeberang di zebra cross hanya saat lampu jalan utama MERAH!
+            n.z_walk = -n.z_walk;
+            n.stroll_timer = 9.0;
         }
         n.pause = (n.pause - dt).max(0.);
         let pace = n.speed * n.routine.pace;
         let step = pace * dt;
         let lane = n.z_walk.signum() * 6.55 - n.dir * 0.49 + n.routine.offset;
         let goal = Vec2::new(p.x + n.dir * 3.7, lane);
-        let heading = if n.pause > 0. {
+        let heading = if n.pause > 0. || waiting_for_ns {
             Vec2::ZERO
         } else {
             n.detour.heading(id, p, goal, dt, true, &contacts, boxes)
@@ -3011,7 +4317,13 @@ pub fn update_world_life(
             .lerp(heading * speed, 1. - (-response * dt).exp());
         let q = contacts.walk(id, p, n.velocity * dt, boxes);
         let dist = q.distance(p);
-        if n.pause > 0. {
+        if waiting_for_ns {
+            let look = Vec2::new(n.dir * 3.0, 0.0);
+            tf.rotation = tf
+                .rotation
+                .slerp(Quat::from_rotation_y(angle(look)), 1. - (-4.2 * dt).exp());
+            n.blocked_time = 0.;
+        } else if n.pause > 0. {
             let look = n.routine.look - p;
             tf.rotation = tf
                 .rotation
@@ -3038,10 +4350,22 @@ pub fn update_world_life(
             }
         }
         if dist / dt.max(0.0001) > 0.45 {
-            nearest_walker_d = nearest_walker_d.min(pp.distance(q));
+            let dw = pp.distance(q);
+            if dw < nearest_walker_d {
+                nearest_walker_d = dw;
+                nearest_walker_pos = q;
+            }
         }
-        if n.pause > 0. && n.velocity.length() < 0.15 {
-            anim.set_locomotion(n.routine.gesture);
+        if waiting_for_ns && n.velocity.length() < 0.15 {
+            anim.set_locomotion(AnimClip::Idle);
+            anim.pace = 0.95;
+        } else if n.pause > 0. && n.velocity.length() < 0.15 {
+            let gesture = if n.routine.gesture == AnimClip::IdleTalk && listener(id, p).is_none() {
+                AnimClip::Idle
+            } else {
+                n.routine.gesture
+            };
+            anim.set_locomotion(gesture);
             anim.pace = n.routine.pace;
         } else {
             anim.stride_filtered(dist / dt.max(0.0001), dt);
@@ -3051,40 +4375,45 @@ pub fn update_world_life(
         contacts.place(id, Body::Person, q, 0.);
     }
 
-    // Aktivitas alami NPC diam / pedagang / duduk (bergantian Idle/IdleTalk/Interact/Wave + lirikan halus!)
-    for (mut anim, mut tf, mut act) in &mut act_q {
+    // Aktivitas alami warga diam / pedagang / pengunjung duduk:
+    // Warga yang berdiri sendirian TENANG (`Idle`), TIDAK pernah ngobrol atau melambai-lambai ke udara kosong!
+    for (id, mut anim, mut tf, mut act) in &mut act_q {
         let p = tf.translation.xz();
         let d = pp.distance(p);
         act.timer -= dt;
         act.talk_cd = (act.talk_cd - dt).max(0.0);
         if act.seated {
-            // NPC duduk tetap duduk santai sambil menoleh halus mengikuti suasana warung
-            let sway = (t * 0.55 + act.seed).sin() * 0.18;
+            // Pengunjung duduk tetap pada klip `Sit` (tidak pernah berdiri menembus bangku!)
+            let sway = (t * 0.55 + act.seed).sin() * 0.12;
             let want_yaw = act.base_yaw + sway;
             tf.rotation = tf
                 .rotation
                 .slerp(Quat::from_rotation_y(want_yaw), 1.0 - (-2.5 * dt).exp());
+            anim.set_locomotion(AnimClip::Sit);
             continue;
         }
         if anim.one_shot_timer <= 0.0 && act.timer <= 0.0 {
-            act.focus = listener(p).filter(|_| act.rng.chance(0.59));
+            let peer = listener(id, p);
+            act.focus = peer.filter(|_| act.rng.chance(0.48));
             if act.focus.is_some() {
                 anim.set_locomotion(AnimClip::IdleTalk);
-                act.timer = 2.3 + 2.1 * act.rng.f32();
-            } else if act.rng.chance(0.18) {
-                anim.play_one_shot(AnimClip::Interact, 1.93);
-                act.timer = 1.96;
+                act.timer = 2.8 + 2.6 * act.rng.f32();
             } else {
                 anim.set_locomotion(AnimClip::Idle);
-                act.timer = 2.5 + act.rng.f32() * 5.6;
+                act.timer = 3.4 + act.rng.f32() * 6.5;
             }
-            anim.pace = 0.85 + 0.24 * act.rng.f32();
+            anim.pace = 0.86 + 0.22 * act.rng.f32();
+        }
+        // Pastikan tidak ada satu pun NPC yang berbicara sendirian!
+        if anim.desired == AnimClip::IdleTalk && listener(id, p).is_none() {
+            anim.set_locomotion(AnimClip::Idle);
+            act.focus = None;
         }
         if anim.desired == AnimClip::IdleTalk {
             nearest_crowd_d = nearest_crowd_d.min(d);
             if session.phase == GamePhase::Playing && d < 6.5 && act.talk_cd <= 0.0 {
                 act.talk_cd = 6.5 + (act.seed.sin().abs() * 5.0);
-                spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                audio.spatial_sfx.0.push(crate::sfx::SpatialSfx {
                     kind: if d < 3.6 {
                         crate::sfx::SfxKind::VoiceGreet
                     } else {
@@ -3094,68 +4423,103 @@ pub fn update_world_life(
                 });
             }
         }
-        // Menoleh halus ke arah pemain saat dekat atau mengedarkan pandangan ke jalanan
+        // Menoleh halus ke lawan bicara aktual atau mengedarkan pandangan tenang ke jalanan
         let want_yaw = if let Some(q) = act.focus {
             angle(q - p)
         } else {
-            act.base_yaw + (t * 0.42 + act.seed).sin() * 0.30
+            act.base_yaw + (t * 0.36 + act.seed).sin() * 0.22
         };
         tf.rotation = tf
             .rotation
             .slerp(Quat::from_rotation_y(want_yaw), 1.0 - (-2.8 * dt).exp());
     }
 
-    // Pembaruan audio spasial (knalpot motor/mobil, keramaian warga, langkah kaki berdasar permukaan & jarak)
-    spatial_audio.nearest_motor_dist = nearest_motor_d;
-    spatial_audio.nearest_motor_speed = nearest_motor_spd;
-    spatial_audio.nearest_car_dist = nearest_car_d;
-    spatial_audio.nearest_car_speed = nearest_car_spd;
-    spatial_audio.nearest_crowd_dist = nearest_crowd_d;
-    spatial_audio.nearest_walker_dist = nearest_walker_d;
-    spatial_audio.player_driving_motor = false;
-    spatial_audio.player_driving_car = session.driving_angkot || session.driving_ambulans;
-    spatial_audio.player_vehicle_speed = if session.driving_ambulans {
+    // Pembaruan audio spasial (knalpot motor/mobil, keramaian warga, langkah kaki sinkron fase!)
+    audio.spatial_audio.nearest_motor_dist = nearest_motor_d;
+    audio.spatial_audio.nearest_motor_speed = nearest_motor_spd;
+    audio.spatial_audio.nearest_car_dist = nearest_car_d;
+    audio.spatial_audio.nearest_car_speed = nearest_car_spd;
+    audio.spatial_audio.nearest_crowd_dist = nearest_crowd_d;
+    audio.spatial_audio.nearest_walker_dist = nearest_walker_d;
+    audio.spatial_audio.player_driving_motor = false;
+    audio.spatial_audio.player_driving_car = session.driving_angkot || session.driving_ambulans;
+    audio.spatial_audio.player_vehicle_speed = if session.driving_ambulans {
         session.amb_speed
     } else {
         session.angkot_speed
     };
 
-    if session.phase == GamePhase::Playing && !spatial_audio.player_driving_car {
-        let prev = prev_player_pos.unwrap_or(pp);
+    let surface_to_sfx = |surf: crate::sfx::SurfaceKind| match surf {
+        crate::sfx::SurfaceKind::Asphalt => crate::sfx::SfxKind::StepAsphalt,
+        crate::sfx::SurfaceKind::Paving => crate::sfx::SfxKind::StepPaving,
+        crate::sfx::SurfaceKind::Grass => crate::sfx::SfxKind::StepGrass,
+        crate::sfx::SurfaceKind::Wood => crate::sfx::SfxKind::StepWood,
+        crate::sfx::SurfaceKind::Wet => crate::sfx::SfxKind::StepWet,
+    };
+
+    if session.phase == GamePhase::Playing && !audio.spatial_audio.player_driving_car {
+        let prev = audio.prev_player_pos.unwrap_or(pp);
         let spd = pp.distance(prev) / dt.max(0.0001);
-        *prev_player_pos = Some(pp);
-        if spd > 0.45 && spd < 14.0 {
-            *step_timer -= dt * (spd / 1.55).clamp(0.65, 2.45);
-            if *step_timer <= 0.0 {
-                *step_timer = 0.50;
-                let surf = crate::sfx::surface_at(pp.x, pp.y, false);
-                let kind = match surf {
-                    crate::sfx::SurfaceKind::Asphalt => crate::sfx::SfxKind::StepAsphalt,
-                    crate::sfx::SurfaceKind::Paving => crate::sfx::SfxKind::StepPaving,
-                    crate::sfx::SurfaceKind::Grass => crate::sfx::SfxKind::StepGrass,
-                    crate::sfx::SurfaceKind::Wood => crate::sfx::SfxKind::StepWood,
+        *audio.prev_player_pos = Some(pp);
+        if let Some(sync) = audio.hero_sync.as_deref()
+            && sync.active
+            && spd > 0.30
+            && spd < 14.0
+        {
+            // Sinkron 100% dengan pijakan tumit kiri (0.00) & tumit kanan (0.50) klip biomekanis!
+            let cur = sync.phase;
+            let struck = if let Some(prev_p) = *audio.prev_step_phase {
+                (prev_p > 0.72 && cur < 0.28) || (prev_p < 0.50 && cur >= 0.50)
+            } else {
+                false
+            };
+            *audio.prev_step_phase = Some(cur);
+            if struck {
+                let surf = crate::sfx::surface_at_weather(pp.x, pp.y, false, wet_ground);
+                let gain = match sync.clip {
+                    Some(AnimClip::Sprint) => 0.66,
+                    Some(AnimClip::Jog) => 0.50,
+                    _ => 0.36,
                 };
-                spatial_sfx.0.push(crate::sfx::SpatialSfx {
-                    kind,
-                    gain: (0.28 + spd * 0.08).clamp(0.26, 0.72),
+                audio.spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                    kind: surface_to_sfx(surf),
+                    gain,
+                });
+            }
+        } else if spd > 0.45 && spd < 14.0 && audio.hero_sync.is_none() {
+            *audio.step_timer -= dt * (spd / 1.55).clamp(0.65, 2.45);
+            if *audio.step_timer <= 0.0 {
+                *audio.step_timer = 0.52;
+                let surf = crate::sfx::surface_at_weather(pp.x, pp.y, false, wet_ground);
+                audio.spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                    kind: surface_to_sfx(surf),
+                    gain: (0.28 + spd * 0.08).clamp(0.28, 0.68),
                 });
             }
         } else {
-            *step_timer = (*step_timer).min(0.18);
+            *audio.prev_step_phase = None;
+            *audio.step_timer = (*audio.step_timer).min(0.18);
         }
-        // Langkah kaki lembut pejalan kaki NPC terdekat sesuai jarak
+        // Langkah kaki lembut pejalan kaki NPC terdekat sesuai jenis permukaan & jarak
         if nearest_walker_d < 14.0 {
-            *npc_step_timer -= dt;
-            if *npc_step_timer <= 0.0 {
-                *npc_step_timer = 0.54;
-                spatial_sfx.0.push(crate::sfx::SpatialSfx {
-                    kind: crate::sfx::SfxKind::StepPaving,
-                    gain: crate::sfx::spatial_gain(nearest_walker_d, 2.4, 14.0) * 0.30,
+            *audio.npc_step_timer -= dt;
+            if *audio.npc_step_timer <= 0.0 {
+                *audio.npc_step_timer = 0.62;
+                let surf = crate::sfx::surface_at_weather(
+                    nearest_walker_pos.x,
+                    nearest_walker_pos.y,
+                    false,
+                    wet_ground,
+                );
+                audio.spatial_sfx.0.push(crate::sfx::SpatialSfx {
+                    kind: surface_to_sfx(surf),
+                    gain: crate::sfx::spatial_gain(nearest_walker_d, 2.4, 14.0) * 0.26,
                 });
             }
         }
     } else {
-        *prev_player_pos = Some(pp);
+        *audio.prev_player_pos = Some(pp);
+        *audio.prev_step_phase = None;
     }
 }
 
@@ -3222,10 +4586,15 @@ pub fn update_daylight(
     mut skies: ResMut<Assets<Sky>>,
     asphalt_mat: Option<Res<AsphaltMat>>,
     sky_mat: Option<Res<SkyDomeMat>>,
+    skyline_mats: Option<Res<SkylineMats>>,
+    env_set: Option<Res<crate::textures::EnvCubemapSet>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut sun_q: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
     mut fill: Query<&mut DirectionalLight, (With<SkyFill>, Without<SunLight>)>,
-    mut cam_q: Query<(&mut DistanceFog, &mut ColorGrading), With<Camera3d>>,
+    mut cam_q: Query<
+        (&mut DistanceFog, &mut ColorGrading, &mut EnvironmentMapLight),
+        With<Camera3d>,
+    >,
     mut lamps_q: Query<&mut PointLight, With<NightLampLight>>,
     mut stop_markers_q: Query<(&AngkotStopMarker, &mut Visibility)>,
 ) {
@@ -3233,62 +4602,77 @@ pub fn update_daylight(
     let dprof = session.active_district.profile();
     let weather = session.weather;
     let flash = session.lightning_flash;
-    // Interpolasi halus: pagi tropis cerah -> siang -> SENJA MACET hangat-magenta -> malam lampu jalan.
+    // Interpolasi halus: pagi tropis cerah -> siang -> senja emas-magenta -> malam biru gelap.
     let (sky, sun_col, sun_lux, amb_lux, lamp_mult) = if h < 12.0 {
         let t = ((h - 6.0) / 6.0).clamp(0.0, 1.0);
         (
-            lerp_color([0.66, 0.78, 0.90], [0.46, 0.70, 0.92], t),
-            lerp_color([1.0, 0.86, 0.68], [1.0, 0.96, 0.86], t),
-            18_000.0 + 4_500.0 * t,
-            580.0 + 140.0 * t,
+            lerp_color([0.64, 0.78, 0.92], [0.44, 0.69, 0.93], t),
+            lerp_color([1.0, 0.86, 0.68], [1.0, 0.96, 0.88], t),
+            19_000.0 + 4_500.0 * t,
+            130.0 + 45.0 * t,
             0.0,
         )
     } else if h < 17.5 {
         let t = ((h - 12.0) / 5.5).clamp(0.0, 1.0);
         (
-            lerp_color([0.46, 0.70, 0.92], [0.84, 0.52, 0.38], t),
-            lerp_color([1.0, 0.96, 0.86], [1.0, 0.62, 0.30], t),
-            22_500.0 - 11_000.0 * t,
-            720.0 - 300.0 * t,
+            lerp_color([0.44, 0.69, 0.93], [0.80, 0.56, 0.44], t),
+            lerp_color([1.0, 0.96, 0.88], [1.0, 0.64, 0.34], t),
+            23_500.0 - 11_500.0 * t,
+            175.0 - 70.0 * t,
             0.35 * t.powi(5),
         )
     } else if h < 20.0 {
         let t = ((h - 17.5) / 2.5).clamp(0.0, 1.0);
         (
-            lerp_color([0.84, 0.52, 0.38], [0.09, 0.13, 0.24], t),
-            lerp_color([1.0, 0.62, 0.30], [0.50, 0.60, 0.86], t),
-            11_500.0 - 10_200.0 * t,
-            420.0 - 180.0 * t,
-            0.65 + 2.15 * t,
+            lerp_color([0.80, 0.56, 0.44], [0.06, 0.10, 0.20], t),
+            lerp_color([1.0, 0.64, 0.34], [0.46, 0.58, 0.88], t),
+            12_000.0 - 10_600.0 * t,
+            105.0 - 35.0 * t,
+            0.65 + 2.25 * t,
         )
     } else {
         (
-            Color::srgb(0.09, 0.13, 0.24),
-            Color::srgb(0.50, 0.60, 0.86),
-            1_300.0,
-            240.0,
-            2.8,
+            Color::srgb(0.06, 0.10, 0.20),
+            Color::srgb(0.46, 0.58, 0.88),
+            1_400.0,
+            70.0,
+            2.9,
         )
     };
     let base_s = sky.to_srgba();
     let mut sky = lerp_color(
         [base_s.red, base_s.green, base_s.blue],
         dprof.sky_tint,
-        dprof.sky_mix,
+        dprof.sky_mix * if matches!(weather, crate::state::Weather::Rain | crate::state::Weather::Storm) { 0.35 } else { 1.0 },
     );
     let (weather_dim, weather_fog_scale, weather_wet_add, weather_temp, weather_sat) = match weather
     {
-        crate::state::Weather::Clear => (1.0_f32, 1.0_f32, 0.0_f32, 0.006_f32, 1.05_f32),
-        crate::state::Weather::Overcast => (0.82, 0.84, 0.15, -0.008, 0.96),
-        crate::state::Weather::Rain => (0.68, 0.70, 0.55, -0.018, 0.92),
-        crate::state::Weather::Storm => (0.48, 0.58, 0.75, -0.026, 0.86),
+        crate::state::Weather::Clear => (1.0_f32, 1.0_f32, 0.0_f32, 0.004_f32, 1.06_f32),
+        crate::state::Weather::Overcast => (0.80, 0.80, 0.18, -0.012, 0.94),
+        crate::state::Weather::Rain => (0.64, 0.64, 0.58, -0.024, 0.88),
+        crate::state::Weather::Storm => (0.50, 0.50, 0.82, -0.036, 0.82),
     };
     let s2 = sky.to_srgba();
-    sky = Color::srgb(
-        (s2.red * weather_dim + flash * 0.55).clamp(0.0, 1.0),
-        (s2.green * weather_dim + flash * 0.58).clamp(0.0, 1.0),
-        (s2.blue * (weather_dim * 1.06) + flash * 0.72).clamp(0.0, 1.0),
-    );
+    sky = if matches!(weather, crate::state::Weather::Rain | crate::state::Weather::Storm) {
+        // Cool brooding tropical slate-blue rain/storm sky instead of muddy brown.
+        let slate = if weather == crate::state::Weather::Storm {
+            [0.14, 0.19, 0.26]
+        } else {
+            [0.24, 0.31, 0.40]
+        };
+        let mixed = lerp_color([s2.red * weather_dim, s2.green * weather_dim, s2.blue * weather_dim], slate, 0.72).to_srgba();
+        Color::srgb(
+            (mixed.red + flash * 0.58).clamp(0.0, 1.0),
+            (mixed.green + flash * 0.62).clamp(0.0, 1.0),
+            (mixed.blue + flash * 0.76).clamp(0.0, 1.0),
+        )
+    } else {
+        Color::srgb(
+            (s2.red * weather_dim + flash * 0.55).clamp(0.0, 1.0),
+            (s2.green * weather_dim + flash * 0.58).clamp(0.0, 1.0),
+            (s2.blue * (weather_dim * 1.05) + flash * 0.72).clamp(0.0, 1.0),
+        )
+    };
     let lamp_boost = (if session.active_district == crate::state::DistrictId::ArteriMedikaJaya {
         1.45
     } else {
@@ -3297,40 +4681,85 @@ pub fn update_daylight(
         weather,
         crate::state::Weather::Rain | crate::state::Weather::Storm
     ) {
-        1.4
+        1.55
     } else {
         1.0
     };
     let wet = (dprof.road_wetness + weather_wet_add).clamp(0.0, 1.0);
+    let sleeping = matches!(session.phase, GamePhase::Sleeping);
+    let nap_day = sleeping && (6.0..18.0).contains(&h);
+    let indoors = matches!(session.phase, GamePhase::CharCreator) || sleeping;
     clear.0 = sky;
-    ambient.brightness = amb_lux * weather_dim + flash * 900.0;
+    ambient.brightness = if nap_day {
+        260.0
+    } else if sleeping {
+        42.0
+    } else {
+        (amb_lux * 0.95) * weather_dim + flash * 320.0
+    };
     if let Ok(mut light) = fill.single_mut() {
-        light.illuminance = (sun_lux * 0.115) * weather_dim;
+        // Soft cool hemisphere bounce so shadows keep blue-sky detail without flattening contrast.
+        light.illuminance = if indoors {
+            0.0
+        } else {
+            (sun_lux * 0.08) * weather_dim
+                + if matches!(
+                    weather,
+                    crate::state::Weather::Storm | crate::state::Weather::Rain
+                ) {
+                    620.0
+                } else {
+                    0.0
+                }
+        };
+        light.color = if (16.2..19.2).contains(&h) {
+            Color::srgb(0.86, 0.78, 0.94)
+        } else {
+            Color::srgb(0.76, 0.86, 1.0)
+        };
+    }
+    if let Some(sm) = skyline_mats {
+        let lit = if matches!(weather, crate::state::Weather::Storm) {
+            lamp_mult.max(0.45)
+        } else {
+            lamp_mult
+        };
+        let glow = (lit * 0.55).clamp(0.0, 1.35);
+        for hnd in &sm.0 {
+            if let Some(mut mat) = materials.get_mut(hnd) {
+                mat.emissive = LinearRgba::new(0.42 * glow, 0.31 * glow, 0.16 * glow, 1.0);
+            }
+        }
     }
     if let Some(sm) = sky_mat
         && let Some(mut mat) = skies.get_mut(&sm.0)
     {
         mat.horizon = sky.to_linear();
-        let daylight = ((19.8-h)/2.3).clamp(0.,1.) * ((h-5.2)/1.4).clamp(0.,1.);
-        mat.climate = Vec4::new(time.elapsed_secs(), (1.-weather_dim)*1.8, daylight,
-            (h-5.8)*std::f32::consts::PI/12.5);
+        let daylight = ((19.8 - h) / 2.3).clamp(0., 1.) * ((h - 5.2) / 1.4).clamp(0., 1.);
+        mat.climate = Vec4::new(
+            time.elapsed_secs(),
+            (1. - weather_dim) * 2.1,
+            daylight,
+            (h - 5.8) * std::f32::consts::PI / 12.5,
+        );
     }
     if let Some(am) = asphalt_mat
         && let Some(mut mat) = materials.get_mut(&am.0)
     {
-        mat.reflectance = 0.36 + 0.54 * wet;
-        mat.perceptual_roughness = 1.0 - 0.22 * wet;
+        mat.reflectance = 0.42 + 0.58 * wet;
+        mat.perceptual_roughness = 0.96 - 0.34 * wet;
+        mat.clearcoat = wet * 0.65;
+        mat.clearcoat_perceptual_roughness = (0.28 - wet * 0.22).clamp(0.04, 0.28);
     }
     if let Ok((mut sun, mut tf)) = sun_q.single_mut() {
-        // The sky dome no longer masks the sun. Keep detail in white roofs and skin.
-        sun.illuminance = sun_lux * weather_dim * 0.74 + flash * 28_000.0;
+        sun.illuminance = sun_lux * weather_dim * 0.80 + flash * 24_000.0;
         sun.color = if flash > 0.1 {
-            Color::srgb(0.86, 0.92, 1.0)
+            Color::srgb(0.84, 0.92, 1.0)
         } else {
             sun_col
         };
-        let angle = ((h - 4.0) / 16.0).clamp(0.22, 0.80) * std::f32::consts::PI;
-        tf.translation = Vec3::new(angle.cos() * 44.0, (angle.sin() * 58.0).max(28.0), 38.0);
+        let angle = ((h - 4.0) / 16.0).clamp(0.14, 0.86) * std::f32::consts::PI;
+        tf.translation = Vec3::new(angle.cos() * 44.0, (angle.sin() * 58.0).max(20.0), 38.0);
         tf.look_at(Vec3::ZERO, Vec3::Y);
     }
     let show_stops = session.is_angkot_job() || session.driving_angkot;
@@ -3344,31 +4773,74 @@ pub fn update_daylight(
             Visibility::Hidden
         };
     }
-    if let Ok((mut fog, mut grading)) = cam_q.single_mut() {
+    if let Ok((mut fog, mut grading, mut env_map)) = cam_q.single_mut() {
+        if let Some(es) = env_set {
+            let pair = if matches!(weather, crate::state::Weather::Rain | crate::state::Weather::Storm)
+                || h >= 19.3
+                || h < 5.7
+            {
+                &es.cool
+            } else if (16.0..19.3).contains(&h) {
+                &es.dusk
+            } else {
+                &es.day
+            };
+            if env_map.diffuse_map != pair.diffuse {
+                env_map.diffuse_map = pair.diffuse.clone();
+                env_map.specular_map = pair.specular.clone();
+            }
+            env_map.intensity = if nap_day {
+                165.0
+            } else if sleeping {
+                32.0
+            } else if indoors {
+                120.0
+            } else if h >= 19.5 || h < 5.6 {
+                230.0
+            } else if weather == crate::state::Weather::Storm {
+                440.0 + flash * 580.0
+            } else if weather == crate::state::Weather::Rain {
+                560.0
+            } else if (16.0..19.3).contains(&h) {
+                620.0
+            } else {
+                680.0
+            };
+        }
+        let district_scale = (140.0 / dprof.fog_end.max(60.0)).clamp(0.75, 1.85)
+            + (1.0 - (dprof.fog_start / 60.0).clamp(0.0, 1.0)) * 0.25;
+        let base_density = if weather == crate::state::Weather::Storm {
+            0.0078 * district_scale
+        } else if weather == crate::state::Weather::Rain {
+            0.0056 * district_scale
+        } else {
+            (0.0028 * district_scale) / weather_fog_scale.max(0.45)
+        };
         fog.color = sky;
-        fog.falloff = FogFalloff::Linear {
-            start: (dprof.fog_start * weather_fog_scale).max(16.0),
-            end: (dprof.fog_end * weather_fog_scale).max(78.0),
+        fog.falloff = FogFalloff::ExponentialSquared {
+            density: if indoors { 0.0 } else { base_density },
         };
         let dusk_warm = if (16.2..19.0).contains(&h) {
-            0.024
+            0.022
         } else if h >= 19.0 || h < 6.0 {
-            -0.016
+            -0.018
         } else {
             0.004
         };
         grading.global.temperature = dusk_warm + weather_temp;
         grading.global.post_saturation = weather_sat;
-        grading.global.exposure = if weather == crate::state::Weather::Storm {
-            -0.06 + flash * 0.45
+        grading.global.exposure = if sleeping {
+            -0.08
+        } else if weather == crate::state::Weather::Storm {
+            -0.04 + flash * 0.35
         } else {
-            0.06
+            -0.06
         };
-        grading.shadows.saturation = 1.04;
+        grading.shadows.saturation = 1.06;
         grading.highlights.gain = if (16.2..19.0).contains(&h) {
             1.04
         } else {
-            1.02
+            1.00
         };
     }
     for mut light in &mut lamps_q {
@@ -3379,5 +4851,102 @@ pub fn update_daylight(
         };
         light.intensity =
             if light.range < 7. { 18_000. } else { 104_000. } * night_mult * lamp_boost;
+    }
+}
+
+/// Upgrade sekali per-material GLB kota & kendaraan agar bereaksi realistis terhadap IBL HDR:
+/// cat mobil/motor memakai clearcoat 2 lapis, kaca reflektif Fresnel, ban karet matte, chrome tajam,
+/// dan dedaunan tidak mengilap seperti plastik.
+type AddedStdMatQuery<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static MeshMaterial3d<StandardMaterial>, Option<&'static Name>),
+    Added<MeshMaterial3d<StandardMaterial>>,
+>;
+type VehicleRootQuery<'w, 's> =
+    Query<'w, 's, (), Or<(With<Machine>, With<AmbientTraffic>, With<ParkableMotor>)>>;
+
+pub fn upgrade_realistic_materials(
+    mut seen: Local<std::collections::HashSet<AssetId<StandardMaterial>>>,
+    added_q: AddedStdMatQuery,
+    parents: Query<&ChildOf>,
+    vehicles: VehicleRootQuery,
+    creator_heroes: Query<(), With<crate::creator::CreatorHero>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (ent, mh, maybe_name) in &added_q {
+        if !seen.insert(mh.0.id()) {
+            continue;
+        }
+        // Jangan sentuh material hero studio (dikelola creator.rs).
+        if parents.iter_ancestors(ent).any(|p| creator_heroes.contains(p)) {
+            continue;
+        }
+        let is_vehicle = parents.iter_ancestors(ent).any(|p| vehicles.contains(p));
+        let Some(mat) = materials.get(&mh.0) else {
+            continue;
+        };
+        let lower = maybe_name.map(|n| n.as_str().to_ascii_lowercase()).unwrap_or_default();
+        if mat.base_color_texture.is_some() && !is_vehicle {
+            // Karakter/NPC PBR sudah punya tekstur penuh; beri clearcoat tipis pada mata bila cocok.
+            if (lower.contains("eyes") || lower.contains("cornea"))
+                && let Some(mut edit) = materials.get_mut(&mh.0)
+            {
+                edit.clearcoat = 0.0;
+                edit.perceptual_roughness = 0.14;
+                edit.reflectance = 0.32;
+            }
+            continue;
+        }
+        let s = mat.base_color.to_srgba();
+        let is_glass = matches!(mat.alpha_mode, AlphaMode::Blend) && s.alpha < 0.72 && s.alpha > 0.05;
+        let is_dark_rubber = s.red < 0.14 && s.green < 0.15 && s.blue < 0.17 && mat.metallic < 0.2;
+        let is_interior_trim = s.red < 0.28 && s.green < 0.30 && s.blue < 0.34 && mat.metallic < 0.2;
+        let is_green_foliage = s.green > s.red * 1.18 && s.green > s.blue * 1.25 && mat.metallic < 0.1;
+
+        if is_glass && is_vehicle {
+            if let Some(mut edit) = materials.get_mut(&mh.0) {
+                edit.perceptual_roughness = 0.05;
+                edit.reflectance = 0.58;
+                edit.ior = 1.50;
+                edit.clearcoat = 0.35;
+                edit.clearcoat_perceptual_roughness = 0.05;
+            }
+        } else if is_vehicle && mat.metallic > 0.60 {
+            if let Some(mut edit) = materials.get_mut(&mh.0) {
+                edit.metallic = 0.92;
+                edit.perceptual_roughness = 0.16;
+            }
+        } else if is_vehicle && is_dark_rubber {
+            if let Some(mut edit) = materials.get_mut(&mh.0) {
+                edit.perceptual_roughness = 0.88;
+                edit.reflectance = 0.16;
+                edit.metallic = 0.0;
+                edit.clearcoat = 0.0;
+            }
+        } else if is_vehicle && is_interior_trim {
+            // Kulit jok, dasbor, lis hitam: tetap matte/satin agar tidak berkilau seperti cat bodi.
+            if let Some(mut edit) = materials.get_mut(&mh.0) {
+                edit.perceptual_roughness = edit.perceptual_roughness.max(0.68);
+                edit.reflectance = 0.24;
+                edit.metallic = 0.0;
+                edit.clearcoat = 0.0;
+            }
+        } else if is_vehicle && mat.emissive == LinearRgba::BLACK && mat.alpha_mode == AlphaMode::Opaque {
+            // Cat otomotif clearcoat terkendali agar warna merah/kuning/hijau tidak pucat di bawah langit terang.
+            if let Some(mut edit) = materials.get_mut(&mh.0) {
+                edit.clearcoat = 0.45;
+                edit.clearcoat_perceptual_roughness = 0.14;
+                edit.perceptual_roughness = edit.perceptual_roughness.clamp(0.22, 0.34);
+                edit.metallic = edit.metallic.min(0.14);
+                edit.reflectance = 0.48;
+            }
+        } else if is_green_foliage {
+            // Prevent bush/tree spheres from shining like glossy plastic under HDR IBL.
+            if let Some(mut edit) = materials.get_mut(&mh.0) {
+                edit.perceptual_roughness = edit.perceptual_roughness.max(0.76);
+                edit.reflectance = 0.18;
+            }
+        }
     }
 }

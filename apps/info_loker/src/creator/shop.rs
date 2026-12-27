@@ -89,23 +89,30 @@ impl HeroAppearance {
     }
 
     pub(super) fn apply_preset(&mut self, index: usize) {
-        let (morphs, features) = match index {
+        let (morphs, features, brow) = match index {
             1 => (
-                [0.65, 0.15, 0.35, 0.25, 0.2, 0.48, 0.2, 0.3, 0.35, 0.18],
-                [3, 1, 4, 2],
+                // Tegas: rahang kotak tegas, tulang pipi tajam, alis rendah lurus, proporsi natural
+                [0.72, 0.22, 0.30, 0.56, 0.0, 0.36, 0.45, 0.30, 0.16, 0.08],
+                [2, 2, 3, 3],
+                0,
             ),
             2 => (
-                [0.08, 0.4, 0.12, 0.65, 0.12, 0.12, 0.32, 0.52, 0.22, 0.52],
-                [-2, 4, -3, -2],
+                // Lembut: rahang tirus halus, pipi lembut tanpa sudut patah, alis melengkung tinggi, bibir penuh
+                [0.04, 0.04, 0.04, 0.20, 0.46, 0.12, 0.10, 0.38, 0.76, 0.72],
+                [-3, 3, -3, -2],
+                1,
             ),
             3 => (
-                [0.35, 0.05, 0.12, 0.17, 0.72, 0.38, 0.2, 0.05, 0.65, 0.32],
-                [2, -4, -1, 5],
+                // Oval: pipi lebih berisi, pelipis & mulut lebih lebar, hidung sedikit lebih lebar
+                [0.42, 0.14, 0.08, 0.10, 0.78, 0.68, 0.28, 0.06, 0.66, 0.44],
+                [5, -4, -1, 6],
+                1,
             ),
-            _ => ([0.; 10], [0; 4]),
+            _ => ([0.0; 10], [0; 4], 0),
         };
         self.morphs = morphs;
         self.shape[4..].copy_from_slice(&features);
+        self.brow_idx = brow;
     }
 }
 

@@ -12,6 +12,11 @@ BOARDS = [
     ("bakso", "BAKSO URAT", "PAK NARTO", "#164d51", "#ffd588"),
     ("gorengan", "GORENGAN", "PISANG   •   BAKWAN   •   TAHU", "#982a1f", "#ffde97"),
     ("parkir", "PARKIR KOPDUS", "MOTOR   Rp2.000     |     MOBIL   Rp5.000", "#153657", "#f5deb0"),
+    ("pecel", "PECEL LELE LAMONGAN", "AYAM GORENG   •   LELE   •   SAMBAL TERASI", "#c4241a", "#ffe638"),
+    ("tambal", "TAMBAL BAN & ANGIN", "TUBELESS   •   GANTI BAN   •   BUKA 24 JAM", "#124285", "#ffd93b"),
+    ("pulsa", "KONTER PULSA & HP", "KUOTA   •   TOKEN LISTRIK   •   SERVIS HP", "#0c6e7a", "#e8fbfc"),
+    ("warkop", "WARKOP MANG UJANG", "KOPI HITAM   •   MIE REBUS   •   ROTI BAKAR", "#1b5932", "#f7e7b4"),
+    ("pangkas", "PANGKAS RAMBUT RAPI", "POTONG DEWASA   •   ANAK   •   CUKUR", "#1c2b4a", "#f25749"),
 ]
 
 def paint(name, title, desc, bg, accent):

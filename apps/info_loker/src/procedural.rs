@@ -21,8 +21,23 @@ pub struct LampShaft;
 #[derive(Resource)]
 pub struct WaterPuddleMat(pub Handle<StandardMaterial>);
 
+#[derive(Asset, TypePath, bevy::render::render_resource::AsBindGroup, Debug, Clone)]
+pub struct ShaftMat {
+    #[uniform(0)]
+    pub color: Vec4,
+}
+
+impl Material for ShaftMat {
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        "shaders/shaft.wesl".into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+}
+
 #[derive(Resource)]
-pub struct LampShaftMat(pub Handle<StandardMaterial>);
+pub struct LampShaftMat(pub Handle<ShaftMat>);
 
 fn hash2(x: i32, z: i32, seed: u32) -> f32 {
     let mut n = (x.wrapping_mul(374_761_393) ^ z.wrapping_mul(668_265_263)) as u32 ^ seed;
@@ -361,10 +376,12 @@ pub fn spawn_water_puddles(
     materials: &mut Assets<StandardMaterial>,
 ) {
     let mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.10, 0.16, 0.22, 0.42),
-        metallic: 0.28,
-        perceptual_roughness: 0.035,
-        reflectance: 0.95,
+        base_color: Color::srgba(0.08, 0.13, 0.19, 0.42),
+        metallic: 0.18,
+        perceptual_roughness: 0.025,
+        reflectance: 1.0,
+        clearcoat: 1.0,
+        clearcoat_perceptual_roughness: 0.02,
         alpha_mode: AlphaMode::Blend,
         ..default()
     });
@@ -398,39 +415,37 @@ pub fn spawn_water_puddles(
     }
 }
 
-/// Kerucut sinar lembut (volumetric shaft) di bawah lampu jalan saat senja/malam/hujan.
+/// Kerucut sinar lembut (Fresnel + vertical-fade volumetric shaft shader) di bawah lampu jalan.
 pub fn spawn_lamp_shafts(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    materials: &mut Assets<ShaftMat>,
 ) {
-    let mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 0.80, 0.44, 0.0),
-        emissive: LinearRgba::new(0.95, 0.68, 0.30, 1.0),
-        alpha_mode: AlphaMode::Add,
-        unlit: true,
-        cull_mode: None,
-        ..default()
+    let mat = materials.add(ShaftMat {
+        color: Vec4::new(1.0, 0.78, 0.42, 0.0),
     });
     commands.insert_resource(LampShaftMat(mat.clone()));
-    let cone = meshes.add(Cone::new(3.2, 6.2).mesh().resolution(14).build());
+    let cone = meshes.add(Cone::new(3.0, 5.8).mesh().resolution(24).build());
     for &px in &crate::district::POLES {
         commands.spawn((
             LampShaft,
+            bevy::light::NotShadowCaster,
             Mesh3d(cone.clone()),
             MeshMaterial3d(mat.clone()),
-            Transform::from_xyz(px, 3.3, -ROAD_HALF_W + 0.9),
+            Transform::from_xyz(px, 3.35, -ROAD_HALF_W + 0.9),
             Visibility::Hidden,
         ));
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_foliage_and_puddles(
     time: Res<Time>,
     session: Res<GameSession>,
     water_mat: Option<Res<WaterPuddleMat>>,
     shaft_mat: Option<Res<LampShaftMat>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shafts: ResMut<Assets<ShaftMat>>,
     mut sway_q: Query<(&FoliageSway, &mut Transform)>,
     mut shaft_q: Query<&mut Visibility, With<LampShaft>>,
 ) {
@@ -444,16 +459,17 @@ pub fn update_foliage_and_puddles(
     let wet = (session.active_district.profile().road_wetness * 0.72
         + match session.weather {
             Weather::Clear => 0.10,
-            Weather::Overcast => 0.25,
-            Weather::Rain => 0.65,
-            Weather::Storm => 0.85,
+            Weather::Overcast => 0.28,
+            Weather::Rain => 0.72,
+            Weather::Storm => 0.92,
         })
-    .clamp(0.0, 0.88);
+    .clamp(0.0, 0.95);
     if let Some(wm) = water_mat
         && let Some(mut mat) = materials.get_mut(&wm.0)
     {
-        mat.base_color = Color::srgba(0.09, 0.14, 0.20, 0.10 + wet * 0.44);
-        mat.perceptual_roughness = (0.10 - wet * 0.07).clamp(0.02, 0.12);
+        mat.base_color = Color::srgba(0.06, 0.10, 0.16, 0.14 + wet * 0.44);
+        mat.perceptual_roughness = (0.09 - wet * 0.07).clamp(0.015, 0.10);
+        mat.clearcoat = 0.55 + wet * 0.45;
     }
 
     let h = session.clock_h.rem_euclid(24.0);
@@ -461,15 +477,14 @@ pub fn update_foliage_and_puddles(
     let alpha = if !lamp_on {
         0.0
     } else if matches!(session.weather, Weather::Rain | Weather::Storm) {
-        0.032
+        0.34
     } else {
-        0.016
+        0.22
     };
     if let Some(sm) = shaft_mat
-        && let Some(mut mat) = materials.get_mut(&sm.0)
+        && let Some(mut mat) = shafts.get_mut(&sm.0)
     {
-        mat.base_color = Color::srgba(1.0, 0.80, 0.44, alpha);
-        mat.emissive = LinearRgba::new(alpha * 2.4, alpha * 1.7, alpha * 0.75, 1.0);
+        mat.color = Vec4::new(1.0, 0.78, 0.42, alpha);
     }
     for mut vis in &mut shaft_q {
         *vis = if lamp_on {

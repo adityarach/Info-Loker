@@ -183,7 +183,7 @@ pub fn setup(
                         .with_rotation(Quat::from_rotation_y(x)),
                 ));
             }
-            let tree = assets.load(GltfAssetLabel::Scene(0).from_asset("models/nature/tree_1.glb"));
+            let tree = assets.load(GltfAssetLabel::Scene(0).from_asset("models/kota/beringin.glb"));
             for i in 0..42 {
                 let x = -181. + i as f32 * 13.2;
                 if (-38.0..46.).contains(&x) {
@@ -200,21 +200,30 @@ pub fn setup(
                 ("man_casual", "models/kota/npc_man_casual.glb"),
                 ("bapak_peci", "models/kota/npc_bapak_peci.glb"),
                 ("woman_casual", "models/kota/npc_woman_casual.glb"),
-                ("man_worker", "models/kota/npc_man_worker.glb"),
+                ("man_ojol", "models/kota/npc_man_ojol.glb"),
                 ("ibu_hijab", "models/kota/npc_ibu_hijab.glb"),
+                ("man_flanel", "models/kota/npc_man_flanel.glb"),
+                ("woman_batik", "models/kota/npc_woman_batik.glb"),
+                ("man_suit", "models/kota/npc_man_suit.glb"),
+                ("woman_hijab_muda", "models/kota/npc_woman_hijab_muda.glb"),
+                ("man_santai", "models/kota/npc_man_santai.glb"),
             ];
             for i in 0..18 {
                 let x = START - 152. + (i / 2) as f32 * 37. + (i % 2) as f32 * 17.;
                 let side = if i % 2 == 0 { 1. } else { 3.7 };
                 let (drv_key, drv_path) = drv_models[i % drv_models.len()];
+                const FLEET: [&str; 6] = [
+                    "mobil_bakpao",
+                    "mobil_hatch_sport",
+                    "mobil_ev_kompak",
+                    "mobil_suv_kotak",
+                    "mobil_mpv_mewah",
+                    "mobil_ev_mpv",
+                ];
                 root.spawn((
-                    scene(if i % 3 == 0 {
-                        "mobil_city_silver"
-                    } else {
-                        "mobil_city_burgundy"
-                    }),
+                    scene(FLEET[i % FLEET.len()]),
                     Body::Van,
-                    Machine::van(),
+                    Machine::car(),
                     Flow {
                         x,
                         side,
