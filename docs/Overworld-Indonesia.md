@@ -27,6 +27,12 @@ Bangunan mengikuti tapak poligon dengan lubang, tinggi tampilan dan ketinggian d
 * [OpenFreeMap](https://openfreemap.org/) dan © [OpenMapTiles](https://openmaptiles.org/schema/) untuk penyediaan tile dan skema vektor. Paket awal memakai versi `20261220_080001_pt`. Versi unduhan dinamis mengikuti metadata penyedia dan bisa berbeda dari paket.
 * [Mapzen Terrain Tiles di AWS](https://registry.opendata.aws/terrain-tiles/). Global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey. Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration. [Sumber dan ketentuan atribusi](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
 
+## Ekstrak mentah nasional
+
+Di Windows, jalankan `python tools/download_indonesia.py` dari akar proyek dengan Python 3.11 atau lebih baru. Perintah yang sama melanjutkan potongan tersimpan setelah laptop dimatikan. Lihat progres tanpa mengunduh ulang dengan `python tools/download_indonesia.py --status`. Status `verified` berarti panjang dan MD5 berkas sesuai dengan publikasi Geofabrik. Proses menyimpan versi sumber di `data/geofabrik/snapshot.json` agar perubahan harian tidak mencampur potongan.
+
+Berkas akhir `data/indonesia-latest.osm.pbf` merupakan salinan [ekstrak Geofabrik](https://download.geofabrik.de/asia/indonesia.html) yang juga mencakup Timor-Leste. Data ini disiapkan untuk pemrosesan lokal dan belum menggantikan tile yang dibaca game. Berkas mentah tidak masuk Git atau ZIP game. Pengunduhan dan verifikasi memakai CPU serta disk tanpa GPU.
+
 ## Membangun ulang
 
 Jalankan di akar repositori dengan Python 3.11 dan paket requests, Pillow, numpy, shapely, mapbox-vector-tile. `python tools/indonesia.py` memakai cache sumber di `data/atlas` dan `data/304751.osm`. Gunakan direktori kerja baru untuk mengambil snapshot terbaru yang konsisten. Ikutkan folder `assets/indonesia` dan dokumen ini saat mendistribusikan ZIP. `python tools/package_playtest.py` melakukannya setelah build desktop.
