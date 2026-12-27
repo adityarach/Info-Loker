@@ -25,6 +25,14 @@ Tekan `U` di menu utama, saat jeda, atau di dekat kos. Nomor slot ada di atas pa
 
 Versi sebelum Ruang Gaya tersimpan di [archive/v0.30-sakuos](https://github.com/adityarach/Info-Loker/tree/archive/v0.30-sakuos).
 
+## Uji main desktop Windows
+
+[Lari di Pasar Mangga Muda](screenshots/56_desktop_sprint.png) · [Profil pria](screenshots/57_desktop_profil.png) · [Detail wajah wanita](screenshots/58_desktop_detail.png)
+
+Gunakan `F8` untuk berpindah antara detail penuh dan grafis ringan. Mode ringan mengurangi jarak bayangan dan menonaktifkan dua efek bayangan layar. Pengaturan kembali ke detail penuh saat game dibuka lagi.
+
+Untuk membuat paket uji lokal setelah build, jalankan `python tools/package_playtest.py`. Ekstrak `dist/Info-Loker-Windows-debug.zip` dan jalankan `info_loker.exe` bersama folder `assets`. Build ini untuk pengujian lokal. Paket tidak menyertakan data penyimpanan pemain.
+
 ## Cara Main Sekarang (Windows)
 
 ```powershell

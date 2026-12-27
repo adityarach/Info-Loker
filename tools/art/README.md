@@ -13,6 +13,22 @@ python tools/art/wardrobe.py --verify
 
 Sumber alternatif dapat diberikan dengan `--source DIREKTORI`. Hasil `hero_studio_male.glb` dan `hero_studio_female.glb` terpisah dari ekspor awal. Kedua model menggunakan 11 klip sumber. Target kedipan harus terakhir pada HeroBody. Target bahu dan pinggang juga dipasang pada pakaian. Hair_6 khusus untuk penutup kepala. Saat menambah barang, samakan nama bagian dengan logika visibilitas di `creator.rs` dan pertahankan ID barang lama di `creator/shop.rs` untuk kompatibilitas inventaris.
 
+## Penyempurnaan model desktop
+
+Sesudah membangun ulang semua rig dari ekspor awal dan menjalankan `wardrobe.py`, pakai urutan berikut. Jangan transplantasi ulang dari NPC yang sudah menerima koreksi pijakan. Gerakan dasar NPC dan hero harus berasal dari generasi yang sama.
+
+```powershell
+python tools/art/sync_hero_walk.py
+python tools/art/separate_fabrics.py
+python tools/art/plant_feet.py
+python tools/art/finish_cloth.py
+python tools/art/wardrobe.py --verify
+```
+
+`plant_feet.py --out target/gait` menulis salinan uji. Angka yang dicetak adalah rerata selisih gerak maju titik kontak sepatu terhadap laju acuan per interval 1/24 detik dalam mm, sebelum dan sesudah koreksi. Urutannya jalan, joging, lalu sprint. Ini pengukuran klip pada lintasan lurus. Perubahan arah, transisi klip dan kontak dengan rintangan perlu diuji di game.
+
+`finish_cloth.py` memperhalus tepi atasan dan celana, mempertahankan UV dan membagi bobot tulang untuk titik tambahan. Tahap ini juga membentuk lapisan kerah dan menyesuaikan lengkung alis dengan geometri asli untuk mengurangi kedipan detail kecil. Tiga tahap terakhir membaca tanda di metadata GLB untuk mencegah pengolahan dua kali.
+
 ## Karakter MPFB2 v0.30
 
 Game memuat delapan model `npc_*.glb` dan dua model `hero_creator_*.glb`. Model dasar diekspor lewat `build_mpfb_hero.py` dan `build_mpfb_npcs.py` dari Blender dengan MPFB2. Untuk mengulangi tahap akhir, salin ekspor awal dari commit `e7c7cbd` ke `target/mpfb-v029` atau gunakan ekspor Blender baru dengan rig dan nama bagian yang sama. Jalankan dari akar proyek dengan NumPy dan SciPy terpasang.
