@@ -82,6 +82,7 @@ fn capture_debug_frame(
     mut stable: Local<u32>,
     session: Res<GameSession>,
     prepared: Option<Res<creator::Prepared>>,
+    mut replay: Option<ResMut<StrideCapture>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
@@ -100,7 +101,14 @@ fn capture_debug_frame(
     } else {
         280
     };
-    let fire = (*frame >= min_frames && *stable >= 12) || *frame == 1800;
+    let fire = if let Some(s) = replay.as_deref_mut() {
+        if s.frame == 0 && (*stable >= 12 || *frame >= 1500) {
+            s.frame = 1;
+        }
+        s.frame == 91
+    } else {
+        (*frame >= min_frames && *stable >= 12) || *frame == 1800
+    };
     if fire {
         let path = std::env::var_os("INFO_LOKER_CAPTURE").expect("lokasi screenshot");
         commands
@@ -116,33 +124,57 @@ fn capture_debug_frame(
     }
 }
 
-/// Deterministic local playtest through the real input, contacts and animation systems.
+/// Repeat the same walk and run after shader warmup. The simulation clock
+/// is fixed, so measure presentation intervals against the wall clock.
+#[derive(Resource, Default)]
+struct StrideCapture {
+    frame: u32,
+    last: Option<std::time::Instant>,
+    samples: Vec<f32>,
+    lite: bool,
+}
+
 fn stride_capture(
-    mut frame: Local<u32>,
-    mut samples: Local<Vec<f32>>,
+    mut replay: ResMut<StrideCapture>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut camera: Query<&mut world_view::FollowCamera>,
-    real: Res<Time<Real>>,
     session: Res<GameSession>,
     player: Query<&anims::CharAnimState, With<world_view::Player>>,
 ) {
-    *frame += 1;
-    match *frame {
+    if replay.lite {
+        keys.press(KeyCode::F8);
+        replay.lite = false;
+    }
+    if replay.frame == 0 {
+        return;
+    }
+    let now = std::time::Instant::now();
+    if let Some(before) = replay.last.replace(now) {
+        replay.samples.push((now - before).as_secs_f32() * 1000.);
+    }
+    match replay.frame {
         1 => {
-            if std::env::var("INFO_LOKER_DEBUG").as_deref()==Ok("stride_lite") { keys.press(KeyCode::F8); }
-            if let Ok(mut cam)=camera.single_mut(){cam.yaw=-std::f32::consts::FRAC_PI_4;}
-        }
-        213 => {keys.press(KeyCode::KeyW); keys.press(KeyCode::KeyD);}
-        244 => keys.press(KeyCode::ShiftLeft),
-        280 => {
-            samples.sort_by(f32::total_cmp);
-            if let Ok(st)=player.single(){
-                println!("Playtest p50={:.1} ms p95={:.1} ms, {:?}, pos {:?}",samples[44],samples[84],st.desired,session.player_pos);
+            if let Ok(mut cam) = camera.single_mut() {
+                cam.yaw = -std::f32::consts::FRAC_PI_4;
             }
         }
-        _=>{}
+        24 => {
+            keys.press(KeyCode::KeyW);
+            keys.press(KeyCode::KeyD);
+        }
+        63 => keys.press(KeyCode::ShiftLeft),
+        90 => {
+            replay.samples.sort_by(f32::total_cmp);
+            if let Ok(st) = player.single() {
+                println!(
+                    "Playtest p50={:.1} ms p95={:.1} ms, {:?}, pos {:?}",
+                    replay.samples[44], replay.samples[84], st.desired, session.player_pos
+                );
+            }
+        }
+        _ => {}
     }
-    if (190..280).contains(&*frame){ samples.push(real.delta_secs()*1000.); }
+    replay.frame += 1;
 }
 
 fn main() {
@@ -153,9 +185,18 @@ fn main() {
     if std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
         // Deterministic trip checkpoints, independent of shader compilation time.
         let seconds = match std::env::var("INFO_LOKER_DEBUG").as_deref() {
-            Ok("stride" | "stride_lite") => {
-                app.add_systems(Update, stride_capture.before(world_view::toggle_detail).before(ui::handle_game_input));
-                Some(239./60.)
+            Ok(mode @ ("stride" | "stride_lite")) => {
+                app.insert_resource(StrideCapture {
+                    lite: mode == "stride_lite",
+                    ..default()
+                });
+                app.add_systems(
+                    Update,
+                    stride_capture
+                        .before(world_view::toggle_detail)
+                        .before(ui::handle_game_input),
+                );
+                Some(239. / 60.)
             }
             Ok("pelanggan") => Some(3.90),
             Ok("pintu") => Some(13.24),
@@ -169,7 +210,7 @@ fn main() {
         }
     }
     if session.debug_mode && std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
-        app.add_systems(Update, capture_debug_frame);
+        app.add_systems(Update, capture_debug_frame.after(stride_capture));
     }
     app.add_plugins((
         DefaultPlugins
@@ -232,7 +273,11 @@ fn main() {
         (
             anims::link_char_anim_players,
             ui::handle_game_input,
-            (district_theme::sync_district_themes, motion::collect_contacts).chain(),
+            (
+                district_theme::sync_district_themes,
+                motion::collect_contacts,
+            )
+                .chain(),
             (world_view::toggle_detail, world_view::sync_cursor_grab).chain(),
             world_view::move_player_angkot_and_camera,
             world_view::update_traffic_signals,
@@ -250,7 +295,12 @@ fn main() {
                 creator::rebuild_creator_ui,
             )
                 .chain(),
-            (anims::update_char_animations, anims::link_eyes, anims::blink).chain(),
+            (
+                anims::update_char_animations,
+                anims::link_eyes,
+                anims::blink,
+            )
+                .chain(),
             (
                 weather_fx::update_weather_fx,
                 ambulance::update_ambulance_and_pax,

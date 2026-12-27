@@ -1052,7 +1052,8 @@ pub fn sync_hero_appearance(
     }
 
     // Lazy-spawn model preview studio saat pertama kali membuka Ruang Gaya
-    if session.phase == GamePhase::CharCreator && creator_slot_q.is_empty()
+    if session.phase == GamePhase::CharCreator
+        && creator_slot_q.is_empty()
         && cstate.last_gender == Some(appearance.female)
     {
         let key = appearance.model_key();
@@ -1135,15 +1136,25 @@ pub fn sync_hero_appearance(
     // Always retry unresolved bindings and only write actual changes.
     // Terapkan visibilitas part, MorphWeights wajah, dan warna PBR setiap frame saat scene baru masuk / berubah
     let studio = session.phase == GamePhase::CharCreator;
-    for (root, preview) in creator_slot_q.iter().map(|e| (e, true))
+    for (root, preview) in creator_slot_q
+        .iter()
+        .map(|e| (e, true))
         .chain(player_slot_q.iter().map(|e| (e, false)))
     {
         // NoFrustumCulling keeps skinned sleeves visible, so explicitly hide the
         // unused rig. Re-apply its preview choices when it becomes visible.
         if let Ok(mut vis) = vis_q.get_mut(root) {
-            let visible = if studio == preview { Visibility::Inherited } else { Visibility::Hidden };
-            if *vis != visible { *vis = visible; }
-            if visible == Visibility::Hidden { continue; }
+            let visible = if studio == preview {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            if *vis != visible {
+                *vis = visible;
+            }
+            if visible == Visibility::Hidden {
+                continue;
+            }
         }
         for entity in children_q.iter_descendants(root) {
             // 1. Toggle modular meshes by exact Blender node name
@@ -1369,13 +1380,13 @@ pub fn update_creator_camera(
     let look_at = STUDIO + Vec3::new(-0.063 * z, y, 0.);
     let cam_pos = look_at + Vec3::new(0., rise, z);
     // Jump only on entry from the street, never interpolate through the floor.
-    let target = Transform::from_translation(cam_pos).looking_at(look_at,Vec3::Y);
+    let target = Transform::from_translation(cam_pos).looking_at(look_at, Vec3::Y);
     if (ctf.translation.y - STUDIO.y).abs() > 4. {
         *ctf = target;
     } else {
-        let amount = 1.-(-13.*time.delta_secs()).exp();
-        ctf.translation = ctf.translation.lerp(target.translation,amount);
-        ctf.rotation = ctf.rotation.slerp(target.rotation,amount);
+        let amount = 1. - (-13. * time.delta_secs()).exp();
+        ctf.translation = ctf.translation.lerp(target.translation, amount);
+        ctf.rotation = ctf.rotation.slerp(target.rotation, amount);
     }
 }
 

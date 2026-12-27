@@ -147,10 +147,27 @@ pub fn update_weather_fx(
     mut timers: ResMut<WeatherTimers>,
     mut sfx: ResMut<SfxQueue>,
     mut spatial_sfx: ResMut<crate::sfx::SpatialSfxQueue>,
-    cam_q: Query<&Transform, (With<Camera3d>, Without<RainDrop>, Without<RainSplash>, Without<WindLeaf>)>,
-    mut drops_q: Query<(&mut RainDrop, &mut Transform, &mut Visibility), (Without<RainSplash>, Without<WindLeaf>)>,
-    mut splash_q: Query<(&mut RainSplash, &mut Transform, &mut Visibility), (Without<RainDrop>, Without<WindLeaf>)>,
-    mut leaf_q: Query<(&mut WindLeaf, &mut Transform, &mut Visibility), (Without<RainDrop>, Without<RainSplash>)>,
+    cam_q: Query<
+        &Transform,
+        (
+            With<Camera3d>,
+            Without<RainDrop>,
+            Without<RainSplash>,
+            Without<WindLeaf>,
+        ),
+    >,
+    mut drops_q: Query<
+        (&mut RainDrop, &mut Transform, &mut Visibility),
+        (Without<RainSplash>, Without<WindLeaf>),
+    >,
+    mut splash_q: Query<
+        (&mut RainSplash, &mut Transform, &mut Visibility),
+        (Without<RainDrop>, Without<WindLeaf>),
+    >,
+    mut leaf_q: Query<
+        (&mut WindLeaf, &mut Transform, &mut Visibility),
+        (Without<RainDrop>, Without<RainSplash>),
+    >,
 ) {
     let dt = time.delta_secs().min(0.08);
     let t = time.elapsed_secs();
@@ -219,10 +236,11 @@ pub fn update_weather_fx(
         }
     }
 
-    let cam_pos = cam_q
-        .single()
-        .map(|tf| tf.translation)
-        .unwrap_or(Vec3::new(session.player_pos.x, 3.0, session.player_pos.y));
+    let cam_pos = cam_q.single().map(|tf| tf.translation).unwrap_or(Vec3::new(
+        session.player_pos.x,
+        3.0,
+        session.player_pos.y,
+    ));
     let raining = matches!(session.weather, Weather::Rain | Weather::Storm);
     let storm = session.weather == Weather::Storm;
     let slant = if storm { 0.30 } else { 0.16 };
@@ -243,7 +261,11 @@ pub fn update_weather_fx(
         if d.offset.x > 26.0 {
             d.offset.x -= 52.0;
         }
-        tf.translation = Vec3::new(cam_pos.x + d.offset.x, d.offset.y.max(0.1), cam_pos.z + d.offset.z);
+        tf.translation = Vec3::new(
+            cam_pos.x + d.offset.x,
+            d.offset.y.max(0.1),
+            cam_pos.z + d.offset.z,
+        );
         tf.rotation = Quat::from_rotation_z(slant);
     }
 
@@ -260,7 +282,11 @@ pub fn update_weather_fx(
         }
         let u = (sp.age / sp.life).clamp(0.0, 1.0);
         let sc = (0.35 + u * if storm { 1.9 } else { 1.4 }) * (1.0 - (u * u * 0.55));
-        tf.translation = Vec3::new(cam_pos.x + sp.offset.x, ROAD_Y + 0.012, cam_pos.z + sp.offset.y);
+        tf.translation = Vec3::new(
+            cam_pos.x + sp.offset.x,
+            ROAD_Y + 0.012,
+            cam_pos.z + sp.offset.y,
+        );
         tf.scale = Vec3::splat(sc.max(0.05));
     }
 

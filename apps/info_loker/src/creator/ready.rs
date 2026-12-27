@@ -55,7 +55,10 @@ pub fn studio_plugin(app: &mut App) {
     app.insert_resource(flag.clone())
         .init_resource::<VisualBootState>()
         .add_systems(Startup, setup)
-        .add_systems(Update, (update_boot_splash, mask.after(sync_hero_appearance)));
+        .add_systems(
+            Update,
+            (update_boot_splash, mask.after(sync_hero_appearance)),
+        );
     app.sub_app_mut(RenderApp)
         .insert_resource(flag)
         .add_systems(Render, check);
@@ -256,7 +259,10 @@ mod tests {
                 stable: 0,
             })
             .add_systems(Update, update_boot_splash);
-        let splash = app.world_mut().spawn((BootSplash, Visibility::Visible)).id();
+        let splash = app
+            .world_mut()
+            .spawn((BootSplash, Visibility::Visible))
+            .id();
         // While pipelines are still compiling, audio_fade stays 0 and splash stays visible
         for _ in 0..12 {
             app.update();
@@ -264,17 +270,25 @@ mod tests {
         let b = app.world().resource::<VisualBootState>();
         assert!(!b.ready);
         assert_eq!(b.audio_fade, 0.0);
-        assert_eq!(*app.world().get::<Visibility>(splash).unwrap(), Visibility::Visible);
+        assert_eq!(
+            *app.world().get::<Visibility>(splash).unwrap(),
+            Visibility::Visible
+        );
 
         // Once waiting pipelines hit 0 for 4 stable frames, splash hides & audio fades in
         prep.waiting.store(0, Ordering::Release);
         for _ in 0..6 {
-            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(50));
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(50));
             app.update();
         }
         let b = app.world().resource::<VisualBootState>();
         assert!(b.ready);
         assert!(b.audio_fade > 0.0);
-        assert_eq!(*app.world().get::<Visibility>(splash).unwrap(), Visibility::Hidden);
+        assert_eq!(
+            *app.world().get::<Visibility>(splash).unwrap(),
+            Visibility::Hidden
+        );
     }
 }

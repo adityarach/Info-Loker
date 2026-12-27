@@ -250,8 +250,12 @@ impl Trip {
 
 fn wait(m: &mut ParkableMotor, game: &mut GameSession, dt: f32) {
     // Jika pemain sedang bukan tukang parkir, kendaraan KOPDUS parkir sendiri tanpa marah/denda!
-    if !game.is_parking_job() || (game.parked_today >= 3 && !game.overtime()
-        && (game.extra_route || game.extra_paid || game.player_pos.distance(crate::district::PARKING_DUTY_POS) > 13.))
+    if !game.is_parking_job()
+        || (game.parked_today >= 3
+            && !game.overtime()
+            && (game.extra_route
+                || game.extra_paid
+                || game.player_pos.distance(crate::district::PARKING_DUTY_POS) > 13.))
     {
         m.timer += dt;
         if m.timer < 1.8 {
@@ -792,14 +796,22 @@ pub fn helmets(
         let anchor = if m.trip.progress >= 0.475 {
             Transform::IDENTITY
         } else {
-            let Some(head) = sockets.get(m.trip.customer).ok().and_then(|s| transforms.compute_global_transform(s.0).ok()) else {
+            let Some(head) = sockets
+                .get(m.trip.customer)
+                .ok()
+                .and_then(|s| transforms.compute_global_transform(s.0).ok())
+            else {
                 commands.entity(id).insert(Visibility::Hidden);
                 continue;
             };
-            let Ok(vehicle) = transforms.compute_global_transform(bike) else { continue };
+            let Ok(vehicle) = transforms.compute_global_transform(bike) else {
+                continue;
+            };
             head.reparented_to(&vehicle)
         };
-        commands.entity(id).insert((helmet_pose(anchor, m.trip.progress), Visibility::Inherited));
+        commands
+            .entity(id)
+            .insert((helmet_pose(anchor, m.trip.progress), Visibility::Inherited));
     }
 }
 
@@ -813,13 +825,13 @@ mod district_tests {
     };
     #[test]
     fn helmet_tracks_head_and_releases_onto_saddle() {
-        for y in [1.36,1.5,1.57] {
+        for y in [1.36, 1.5, 1.57] {
             let head = Transform::from_xyz(0., y, -0.08).with_rotation(Quat::from_rotation_x(0.2));
-            let helmet = helmet_pose(head,0.);
+            let helmet = helmet_pose(head, 0.);
             let center = helmet.translation + helmet.rotation * Vec3::Y * 0.142;
-            assert!(center.distance(head.translation)<0.001);
-            let parked = helmet_pose(head,1.);
-            assert!(parked.translation.distance(Vec3::new(0.,0.785,0.28))<0.001);
+            assert!(center.distance(head.translation) < 0.001);
+            let parked = helmet_pose(head, 1.);
+            assert!(parked.translation.distance(Vec3::new(0., 0.785, 0.28)) < 0.001);
         }
     }
     #[test]

@@ -67,8 +67,12 @@ pub fn build_env_cubemaps(images: &mut Assets<Image>) -> EnvCubemapSet {
                      sun_peak: f32,
                      cloud_tint: Vec3|
      -> EnvPair {
-        let diff = build_cubemap_image(16, 1, zenith, horizon, ground, sun_dir, sun_col, 0.35, cloud_tint, true);
-        let spec = build_cubemap_image(64, 7, zenith, horizon, ground, sun_dir, sun_col, sun_peak, cloud_tint, false);
+        let diff = build_cubemap_image(
+            16, 1, zenith, horizon, ground, sun_dir, sun_col, 0.35, cloud_tint, true,
+        );
+        let spec = build_cubemap_image(
+            64, 7, zenith, horizon, ground, sun_dir, sun_col, sun_peak, cloud_tint, false,
+        );
         EnvPair {
             diffuse: images.add(diff),
             specular: images.add(spec),
@@ -172,7 +176,10 @@ fn build_cubemap_image(
                         let t = up.powf(0.68);
                         let mut sky = horizon.lerp(zenith, t);
                         // Subtle upper cloud sheen so glossy car paint & puddles pick up realistic horizon breakup!
-                        let cloud = ((dir.x * 3.1 + dir.z * 2.4).sin() * (dir.z * 4.7 - dir.x * 1.9).cos() * 0.5 + 0.5)
+                        let cloud = ((dir.x * 3.1 + dir.z * 2.4).sin()
+                            * (dir.z * 4.7 - dir.x * 1.9).cos()
+                            * 0.5
+                            + 0.5)
                             * (1.0 - rough * 0.85)
                             * (up * (1.0 - up * 0.5)).clamp(0.0, 0.5)
                             * 0.55;
@@ -466,7 +473,8 @@ fn gen_concrete_wall(size: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
             let g = (base + bot_moss * 6.0).clamp(26.0, 178.0) as u8;
             let b = (base - 6.0 - bot_moss * 12.0).clamp(22.0, 168.0) as u8;
             rgba.extend_from_slice(&[r, g, b, 255]);
-            let rv = (0.86 + bot_moss * 0.10 + top_drip * 0.06 + (macro_n - 0.5) * 0.10).clamp(0.68, 0.98);
+            let rv = (0.86 + bot_moss * 0.10 + top_drip * 0.06 + (macro_n - 0.5) * 0.10)
+                .clamp(0.68, 0.98);
             rough.extend_from_slice(&[255, (rv * 255.0) as u8, 0, 255]);
             height.push((0.5 + grain * 0.22 + macro_n * 0.28) * joint);
         }

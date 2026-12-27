@@ -64,7 +64,9 @@ pub fn surface_at_weather(x: f32, z: f32, indoors: bool, wet: bool) -> SurfaceKi
     if indoors {
         return SurfaceKind::Wood;
     }
-    use crate::district::{APRONS, PARKING_MAX, PARKING_MIN, ROAD_HALF_W, SIDEWALK_OUTER, WARUNG_POS};
+    use crate::district::{
+        APRONS, PARKING_MAX, PARKING_MIN, ROAD_HALF_W, SIDEWALK_OUTER, WARUNG_POS,
+    };
     // Panggung / teras kayu Warung Bu Sari
     if (x - WARUNG_POS.x).abs() <= 2.3 && (z - (WARUNG_POS.y + 1.4)).abs() <= 1.5 {
         return SurfaceKind::Wood;
@@ -925,7 +927,11 @@ fn synth_rain_loop(duration_s: f32) -> Vec<u8> {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
         lp += (noise - lp) * 0.24;
-        let patter = if (seed & 0x1FF) == 0 { noise * 0.8 } else { 0.0 };
+        let patter = if (seed & 0x1FF) == 0 {
+            noise * 0.8
+        } else {
+            0.0
+        };
         let mod_amp = 0.90 + 0.10 * (2.0 * PI * t / duration_s * 3.0).cos();
         let v = ((lp * 0.85 + patter) * mod_amp).tanh() * 0.50;
         out.push((v * i16::MAX as f32) as i16);
@@ -1044,7 +1050,8 @@ fn synth_footstep(surface: SurfaceKind, variant: u32) -> Vec<u8> {
                 let tap2 = (lp_hi * 0.70 + (lp_mid - lp_low) * 0.65)
                     * ((t - 0.044).max(0.0) * 320.0).min(1.0)
                     * (-(t - 0.044).max(0.0) * 68.0).exp();
-                let stone_body = (2.0 * PI * 215.0 * pitch_shift * t).sin() * (-t * 110.0).exp() * 0.14;
+                let stone_body =
+                    (2.0 * PI * 215.0 * pitch_shift * t).sin() * (-t * 110.0).exp() * 0.14;
                 (tap1 * 0.85 + tap2 * 0.55 + stone_body) * 0.46
             }
             SurfaceKind::Grass => {

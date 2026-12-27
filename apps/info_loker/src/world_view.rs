@@ -246,7 +246,14 @@ pub fn update_traffic_signals(
     mut signal: ResMut<TrafficSignal>,
     mats: Option<Res<TrafficLightMats>>,
     mut lamps: Query<(&TrafficLamp, &mut MeshMaterial3d<StandardMaterial>)>,
-    mut bars: Query<(&TrafficCountdownBar, &mut Transform, &mut MeshMaterial3d<StandardMaterial>), Without<TrafficLamp>>,
+    mut bars: Query<
+        (
+            &TrafficCountdownBar,
+            &mut Transform,
+            &mut MeshMaterial3d<StandardMaterial>,
+        ),
+        Without<TrafficLamp>,
+    >,
 ) {
     if matches!(
         session.phase,
@@ -362,7 +369,11 @@ impl Routine {
         }
         if let Some(target) = friend {
             self.look = target;
-            self.gesture = if self.rng.chance(0.25) { AnimClip::Wave } else { AnimClip::IdleTalk };
+            self.gesture = if self.rng.chance(0.25) {
+                AnimClip::Wave
+            } else {
+                AnimClip::IdleTalk
+            };
             (next, 2.1 + 1.8 * self.rng.f32())
         } else {
             self.look = p + Vec2::new(dir * self.rng.f32(), p.y.signum() * 2.);
@@ -429,22 +440,48 @@ mod activity_tests {
 
     #[test]
     fn speed_bump_lifts_only_single_road_hump() {
-        assert!((crate::district::speed_bump_lift(SPEED_BUMP_X, 0.0) - SPEED_BUMP_HEIGHT).abs() < 0.001);
-        assert_eq!(crate::district::speed_bump_lift(SPEED_BUMP_X, ROAD_HALF_W), 0.0);
-        assert_eq!(crate::district::speed_bump_lift(SPEED_BUMP_X + 2.0, 0.0), 0.0);
-        let pitch_tf = Body::Van.pose(Vec2::new(SPEED_BUMP_X - 1.32, -1.34), -std::f32::consts::FRAC_PI_2);
+        assert!(
+            (crate::district::speed_bump_lift(SPEED_BUMP_X, 0.0) - SPEED_BUMP_HEIGHT).abs() < 0.001
+        );
+        assert_eq!(
+            crate::district::speed_bump_lift(SPEED_BUMP_X, ROAD_HALF_W),
+            0.0
+        );
+        assert_eq!(
+            crate::district::speed_bump_lift(SPEED_BUMP_X + 2.0, 0.0),
+            0.0
+        );
+        let pitch_tf = Body::Van.pose(
+            Vec2::new(SPEED_BUMP_X - 1.32, -1.34),
+            -std::f32::consts::FRAC_PI_2,
+        );
         let (_, pitch, _) = pitch_tf.rotation.to_euler(EulerRot::YXZ);
-        assert!(pitch.abs() > 0.02, "front axle on hump must pitch vehicle: {pitch}");
+        assert!(
+            pitch.abs() > 0.02,
+            "front axle on hump must pitch vehicle: {pitch}"
+        );
     }
 
     #[test]
     fn footstep_surfaces_distinguish_five_grounds() {
         use crate::sfx::{SurfaceKind, surface_at_weather};
-        assert_eq!(surface_at_weather(10.0, 0.0, false, false), SurfaceKind::Asphalt);
+        assert_eq!(
+            surface_at_weather(10.0, 0.0, false, false),
+            SurfaceKind::Asphalt
+        );
         assert_eq!(surface_at_weather(10.0, 0.0, false, true), SurfaceKind::Wet);
-        assert_eq!(surface_at_weather(10.0, -6.2, false, false), SurfaceKind::Paving);
-        assert_eq!(surface_at_weather(WARUNG_POS.x, WARUNG_POS.y + 1.4, false, false), SurfaceKind::Wood);
-        assert_eq!(surface_at_weather(-45.0, -25.0, false, false), SurfaceKind::Grass);
+        assert_eq!(
+            surface_at_weather(10.0, -6.2, false, false),
+            SurfaceKind::Paving
+        );
+        assert_eq!(
+            surface_at_weather(WARUNG_POS.x, WARUNG_POS.y + 1.4, false, false),
+            SurfaceKind::Wood
+        );
+        assert_eq!(
+            surface_at_weather(-45.0, -25.0, false, false),
+            SurfaceKind::Grass
+        );
     }
 }
 
@@ -578,9 +615,7 @@ pub fn setup_world(
         .iter()
         .copied()
         .filter(|&(k, _)| {
-            k != "hero_ibot"
-                && k != "hero_creator_male"
-                && k != "hero_creator_female"
+            k != "hero_ibot" && k != "hero_creator_male" && k != "hero_creator_female"
         })
         .collect();
     initial_models.push((appearance.model_key(), appearance.model_path()));
@@ -845,7 +880,11 @@ pub fn setup_world(
         (-2.35, 54.0, -5.8, 7, 5),
     ];
     for (idx, (lane_x, z_pos, speed, slot, car_i)) in ns_starts.into_iter().enumerate() {
-        let yaw = if speed > 0.0 { std::f32::consts::PI } else { 0.0 };
+        let yaw = if speed > 0.0 {
+            std::f32::consts::PI
+        } else {
+            0.0
+        };
         commands
             .spawn((
                 Body::Van,
@@ -1044,7 +1083,8 @@ pub fn setup_world(
             crate::parking::ParkScenario::roll(&mut session, is_car)
         };
         if !session.debug_mode && i > 0 && state == ParkState::Arriving {
-            timer = crate::parking::next_arrival_delay(&mut session, is_car) * (0.4 + i as f32 * 0.2);
+            timer =
+                crate::parking::next_arrival_delay(&mut session, is_car) * (0.4 + i as f32 * 0.2);
         }
         let max_countdown = if session.debug_mode {
             60.0
@@ -1139,9 +1179,7 @@ pub fn setup_world(
             root.spawn((
                 crate::creator::PlayerModelSlot,
                 WorldAssetRoot(
-                    asset_server.load(
-                        GltfAssetLabel::Scene(0).from_asset(appearance.model_path()),
-                    ),
+                    asset_server.load(GltfAssetLabel::Scene(0).from_asset(appearance.model_path())),
                 ),
                 Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
             ));
@@ -1250,14 +1288,15 @@ pub fn setup_world(
     ));
 }
 
-fn sun_cascades(full:bool) -> bevy::light::CascadeShadowConfig {
+fn sun_cascades(full: bool) -> bevy::light::CascadeShadowConfig {
     CascadeShadowConfigBuilder {
-        num_cascades: if full {4} else {2},
+        num_cascades: if full { 4 } else { 2 },
         minimum_distance: 0.4,
-        first_cascade_far_bound: if full {10.} else {14.},
-        maximum_distance: if full {95.} else {45.},
+        first_cascade_far_bound: if full { 10. } else { 14. },
+        maximum_distance: if full { 95. } else { 45. },
         overlap_proportion: 0.25,
-    }.build()
+    }
+    .build()
 }
 
 fn detail_passes() -> impl Bundle {
@@ -1267,7 +1306,11 @@ fn detail_passes() -> impl Bundle {
             radius: 0.65,
             constant_object_thickness: 0.25,
         },
-        ContactShadows { linear_steps: 12, thickness: 0.08, length: 0.28 },
+        ContactShadows {
+            linear_steps: 12,
+            thickness: 0.08,
+            length: 0.28,
+        },
     )
 }
 
@@ -1279,11 +1322,19 @@ pub fn toggle_detail(
     camera: Query<(Entity, Has<ContactShadows>), With<FollowCamera>>,
     sun: Query<Entity, With<SunLight>>,
 ) {
-    if !keys.just_pressed(KeyCode::F8) { return; }
-    let Ok((id, high)) = camera.single() else { return; };
-    for entity in &sun { commands.entity(entity).insert(sun_cascades(!high)); }
+    if !keys.just_pressed(KeyCode::F8) {
+        return;
+    }
+    let Ok((id, high)) = camera.single() else {
+        return;
+    };
+    for entity in &sun {
+        commands.entity(entity).insert(sun_cascades(!high));
+    }
     if high {
-        commands.entity(id).remove::<(ScreenSpaceAmbientOcclusion, ContactShadows)>();
+        commands
+            .entity(id)
+            .remove::<(ScreenSpaceAmbientOcclusion, ContactShadows)>();
         session.toast = "Grafis ringan aktif. [F8] untuk detail penuh.".into();
     } else {
         commands.entity(id).insert(detail_passes());
@@ -1488,7 +1539,11 @@ fn spawn_roads_and_ground(
         (-2.5, 8.6, true),
     ] {
         commands.spawn((
-            Mesh3d(if is_ns { stop_ns.clone() } else { stop_ew.clone() }),
+            Mesh3d(if is_ns {
+                stop_ns.clone()
+            } else {
+                stop_ew.clone()
+            }),
             MeshMaterial3d(curb_white.clone()),
             Transform::from_xyz(sx, ROAD_Y + 0.008, sz),
         ));
@@ -2078,8 +2133,20 @@ fn spawn_sculta_district(
     }
     // Kabel melintang menyeberang jalan raya (Utara <-> Selatan) khas Indonesia!
     for &cx in &[-42.0_f32, -24.0, -8.2] {
-        spawn_catenary(Vec3::new(cx, 6.96, -5.5), Vec3::new(cx, 6.96, 5.5), 0.42, 0.022, 6);
-        spawn_catenary(Vec3::new(cx + 0.18, 5.45, -5.5), Vec3::new(cx + 0.18, 5.45, 5.5), 0.48, 0.018, 6);
+        spawn_catenary(
+            Vec3::new(cx, 6.96, -5.5),
+            Vec3::new(cx, 6.96, 5.5),
+            0.42,
+            0.022,
+            6,
+        );
+        spawn_catenary(
+            Vec3::new(cx + 0.18, 5.45, -5.5),
+            Vec3::new(cx + 0.18, 5.45, 5.5),
+            0.48,
+            0.018,
+            6,
+        );
     }
 }
 
@@ -2545,7 +2612,12 @@ fn spawn_signage_and_life_props(
     });
     let bin_mesh = meshes.add(Cylinder::new(0.18, 0.56));
     let bin_lid = meshes.add(Cylinder::new(0.20, 0.08));
-    for &(tx, tz) in &[(-10.2_f32, -5.55_f32), (12.8, -5.55), (-19.2, 5.55), (-30.4, 5.55)] {
+    for &(tx, tz) in &[
+        (-10.2_f32, -5.55_f32),
+        (12.8, -5.55),
+        (-19.2, 5.55),
+        (-30.4, 5.55),
+    ] {
         for (off, mat) in [(-0.22_f32, bin_green.clone()), (0.22, bin_yellow.clone())] {
             commands.spawn((
                 Mesh3d(bin_mesh.clone()),
@@ -2637,8 +2709,7 @@ fn spawn_speed_bump(
             let ang = dx / hw * std::f32::consts::FRAC_PI_2;
             let y = SPEED_BUMP_HEIGHT * ang.cos().powi(2) + lift_eps;
             // Turunan dy/dx = -H * pi / hw * cos(ang) * sin(ang)
-            let dydx = -SPEED_BUMP_HEIGHT * (std::f32::consts::PI / (2.0 * hw))
-                * (2.0 * ang).sin();
+            let dydx = -SPEED_BUMP_HEIGHT * (std::f32::consts::PI / (2.0 * hw)) * (2.0 * ang).sin();
             let n = Vec3::new(-dydx, 1.0, 0.0).normalize();
             positions.push([dx, y, z0]);
             positions.push([dx, y, z1]);
@@ -2648,7 +2719,14 @@ fn spawn_speed_bump(
             uvs.push([u * 0.45, z1 * 0.15]);
             if i < segs_x {
                 let base = (i * 2) as u32;
-                indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+                indices.extend_from_slice(&[
+                    base,
+                    base + 1,
+                    base + 2,
+                    base + 2,
+                    base + 1,
+                    base + 3,
+                ]);
             }
         }
         let mut mesh = Mesh::new(
@@ -2944,7 +3022,8 @@ fn spawn_traffic_light_poles(
                     MeshMaterial3d(housing_mat.clone()),
                     Transform::from_xyz(0.09, 2.38, 0.12),
                 ));
-                for &(dy, aspect) in &[(0.13_f32, SignalAspect::Red), (-0.13, SignalAspect::Green)] {
+                for &(dy, aspect) in &[(0.13_f32, SignalAspect::Red), (-0.13, SignalAspect::Green)]
+                {
                     r.spawn((
                         TrafficLamp {
                             ns_axis,
@@ -3046,21 +3125,93 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
     let mut seeds = il_core::Rng::new(if std::env::var_os("INFO_LOKER_CAPTURE").is_some() {
         93
     } else {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default().as_nanos() as u64
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64
     });
     // 10 pejalan kaki di trotoar Utara & Selatan dengan 10 karakter BERBEDA (nol kembaran!)
     let walk_defs: &[(&str, &str, f32, f32, f32, f32)] = &[
-        ("man_casual", "models/kota/npc_man_casual.glb", -6.3, 1.44, 1.0, 1.01),
-        ("woman_casual", "models/kota/npc_woman_casual.glb", -6.9, 1.30, -1.0, 0.98),
-        ("man_ojol", "models/kota/npc_man_ojol.glb", 6.3, 1.56, 1.0, 1.00),
-        ("woman_batik", "models/kota/npc_woman_batik.glb", 6.8, 1.32, -1.0, 0.97),
-        ("man_flanel", "models/kota/npc_man_flanel.glb", -6.1, 1.48, -1.0, 1.03),
-        ("woman_hijab_muda", "models/kota/npc_woman_hijab_muda.glb", 6.1, 1.38, 1.0, 0.99),
-        ("man_casual2", "models/kota/npc_man_casual2.glb", -6.6, 1.36, 1.0, 1.02),
-        ("woman_worker", "models/kota/npc_woman_worker.glb", 6.6, 1.42, -1.0, 1.00),
-        ("man_suit", "models/kota/npc_man_suit.glb", -6.4, 1.50, 1.0, 1.04),
-        ("woman_pasar", "models/kota/npc_woman_pasar.glb", 6.4, 1.24, -1.0, 0.96),
+        (
+            "man_casual",
+            "models/kota/npc_man_casual.glb",
+            -6.3,
+            1.44,
+            1.0,
+            1.01,
+        ),
+        (
+            "woman_casual",
+            "models/kota/npc_woman_casual.glb",
+            -6.9,
+            1.30,
+            -1.0,
+            0.98,
+        ),
+        (
+            "man_ojol",
+            "models/kota/npc_man_ojol.glb",
+            6.3,
+            1.56,
+            1.0,
+            1.00,
+        ),
+        (
+            "woman_batik",
+            "models/kota/npc_woman_batik.glb",
+            6.8,
+            1.32,
+            -1.0,
+            0.97,
+        ),
+        (
+            "man_flanel",
+            "models/kota/npc_man_flanel.glb",
+            -6.1,
+            1.48,
+            -1.0,
+            1.03,
+        ),
+        (
+            "woman_hijab_muda",
+            "models/kota/npc_woman_hijab_muda.glb",
+            6.1,
+            1.38,
+            1.0,
+            0.99,
+        ),
+        (
+            "man_casual2",
+            "models/kota/npc_man_casual2.glb",
+            -6.6,
+            1.36,
+            1.0,
+            1.02,
+        ),
+        (
+            "woman_worker",
+            "models/kota/npc_woman_worker.glb",
+            6.6,
+            1.42,
+            -1.0,
+            1.00,
+        ),
+        (
+            "man_suit",
+            "models/kota/npc_man_suit.glb",
+            -6.4,
+            1.50,
+            1.0,
+            1.04,
+        ),
+        (
+            "woman_pasar",
+            "models/kota/npc_woman_pasar.glb",
+            6.4,
+            1.24,
+            -1.0,
+            0.96,
+        ),
     ];
     for (i, &(key, path, z, spd, dir, scale)) in walk_defs.iter().enumerate() {
         let start_x = -42.5 + i as f32 * 9.2;
@@ -3200,7 +3351,8 @@ fn spawn_animated_npcs(commands: &mut Commands, asset_server: &AssetServer) {
             // Pedagang berjaga tenang (`Idle`) di samping gerobaknya, tidak mengobrol ke udara kosong!
             (key, path, x, z, yaw, AnimClip::Idle)
         });
-    for (idx, (key, path, x, z, yaw, clip)) in idle_defs.iter().copied().chain(vendors).enumerate() {
+    for (idx, (key, path, x, z, yaw, clip)) in idle_defs.iter().copied().chain(vendors).enumerate()
+    {
         commands
             .spawn((
                 Body::Person,
@@ -3541,7 +3693,8 @@ pub fn move_player_angkot_and_camera(
                     && next.y.abs() <= 7.8
                     && sig.ns_aspect() == SignalAspect::Red;
                 if ran_ew || ran_ns {
-                    session.toast = "Hati-hati! Lampu merah Simpang (nyalakan [G] sirene saat darurat).".into();
+                    session.toast =
+                        "Hati-hati! Lampu merah Simpang (nyalakan [G] sirene saat darurat).".into();
                     *sensors.red_light_cd = 6.0;
                 }
             }
@@ -3599,7 +3752,9 @@ pub fn move_player_angkot_and_camera(
                     && next.y.abs() <= 7.8
                     && sig.ns_aspect() == SignalAspect::Red;
                 if ran_ew || ran_ns {
-                    session.toast = "Hati-hati! Lampu merah Simpang menyala (berhenti sebelum garis putih).".into();
+                    session.toast =
+                        "Hati-hati! Lampu merah Simpang menyala (berhenti sebelum garis putih)."
+                            .into();
                     *sensors.red_light_cd = 6.0;
                 }
             }
@@ -3647,13 +3802,17 @@ pub fn move_player_angkot_and_camera(
                 * if session.has_shoes { 1.15 } else { 1. }
                 * session.vehicle_info().speed_mult;
             let intent = dir.xz().normalize_or_zero();
-            let requested = sensors.footwork.advance(&mut session.player_yaw, intent, speed, dt);
+            let requested = sensors
+                .footwork
+                .advance(&mut session.player_yaw, intent, speed, dt);
             let old = session.player_pos;
             session.wrong_way = false;
             let p = contacts.walk(player_id, old, requested, &colliders.boxes);
             let moved = p - old;
             anim.stride_filtered(moved.length() / dt.max(0.0001), dt);
-            player_tf.rotation = sensors.footwork.resolve(requested, moved, session.player_yaw);
+            player_tf.rotation = sensors
+                .footwork
+                .resolve(requested, moved, session.player_yaw);
             let y = if crate::local::stop(session.active_district).paved(p)
                 && ground_height(p.x, p.y) < 0.025
             {
@@ -3770,17 +3929,19 @@ pub fn move_player_angkot_and_camera(
         } else if session.driving_angkot {
             angkot_tf.translation + Vec3::new(0.0, 1.8, 0.0)
         } else {
-            player_tf.translation + Vec3::new(0.0, 1.29*player_tf.scale.y, 0.0)
+            player_tf.translation + Vec3::new(0.0, 1.29 * player_tf.scale.y, 0.0)
         };
         let dist = if session.driving_angkot || session.driving_ambulans {
             cam.distance.max(9.2)
         } else {
             cam.distance
         };
-        cam.zoom = if cam.zoom <= 0. { dist } else {
-            cam.zoom + (dist-cam.zoom)*(1.-(-12.*dt).exp())
+        cam.zoom = if cam.zoom <= 0. {
+            dist
+        } else {
+            cam.zoom + (dist - cam.zoom) * (1. - (-12. * dt).exp())
         };
-        let dist=cam.zoom;
+        let dist = cam.zoom;
         let offset = Vec3::new(
             cam.yaw.sin() * cam.pitch.cos() * dist,
             cam.pitch.sin() * dist + 0.45,
@@ -4128,12 +4289,23 @@ pub fn update_world_life(
     let mut nearest_walker_pos = Vec2::ZERO;
     let pp = session.player_pos;
     // Keramaian organik di Warung Bu Sari, Kopdus, dan gerobak pasar
-    for spot in [WARUNG_POS, KOPDUS_POS, Vec2::new(32.16, 22.05), Vec2::new(11.48, 21.6)] {
+    for spot in [
+        WARUNG_POS,
+        KOPDUS_POS,
+        Vec2::new(32.16, 22.05),
+        Vec2::new(11.48, 21.6),
+    ] {
         nearest_crowd_d = nearest_crowd_d.min(pp.distance(spot));
     }
     for (m, tf) in &parked {
         let d = pp.distance(tf.translation.xz());
-        let moving = matches!(m.state, ParkState::Arriving | ParkState::MovingIn | ParkState::Leaving | ParkState::WaitingToExit);
+        let moving = matches!(
+            m.state,
+            ParkState::Arriving
+                | ParkState::MovingIn
+                | ParkState::Leaving
+                | ParkState::WaitingToExit
+        );
         let spd = if moving { 4.2 } else { 0.0 };
         if m.is_car {
             if d < nearest_car_d {
@@ -4257,7 +4429,10 @@ pub fn update_world_life(
             tr.velocity = 0.;
         }
     }
-    let rain = matches!(session.weather, crate::state::Weather::Rain | crate::state::Weather::Storm);
+    let rain = matches!(
+        session.weather,
+        crate::state::Weather::Rain | crate::state::Weather::Storm
+    );
     let wet_ground = rain || session.active_district.profile().road_wetness > 0.6;
     // Cocokkan percakapan HANYA antar dua warga berdiri yang berdekatan (0.85..2.05 m),
     // tidak pernah ke warga duduk, tidak pernah ke punggung pemain, dan tidak pernah bicara sendiri!
@@ -4613,7 +4788,11 @@ pub fn update_daylight(
     mut sun_q: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
     mut fill: Query<&mut DirectionalLight, (With<SkyFill>, Without<SunLight>)>,
     mut cam_q: Query<
-        (&mut DistanceFog, &mut ColorGrading, &mut EnvironmentMapLight),
+        (
+            &mut DistanceFog,
+            &mut ColorGrading,
+            &mut EnvironmentMapLight,
+        ),
         With<Camera3d>,
     >,
     mut lamps_q: Query<&mut PointLight, With<NightLampLight>>,
@@ -4664,7 +4843,15 @@ pub fn update_daylight(
     let mut sky = lerp_color(
         [base_s.red, base_s.green, base_s.blue],
         dprof.sky_tint,
-        dprof.sky_mix * if matches!(weather, crate::state::Weather::Rain | crate::state::Weather::Storm) { 0.35 } else { 1.0 },
+        dprof.sky_mix
+            * if matches!(
+                weather,
+                crate::state::Weather::Rain | crate::state::Weather::Storm
+            ) {
+                0.35
+            } else {
+                1.0
+            },
     );
     let (weather_dim, weather_fog_scale, weather_wet_add, weather_temp, weather_sat) = match weather
     {
@@ -4674,14 +4861,26 @@ pub fn update_daylight(
         crate::state::Weather::Storm => (0.50, 0.50, 0.82, -0.036, 0.82),
     };
     let s2 = sky.to_srgba();
-    sky = if matches!(weather, crate::state::Weather::Rain | crate::state::Weather::Storm) {
+    sky = if matches!(
+        weather,
+        crate::state::Weather::Rain | crate::state::Weather::Storm
+    ) {
         // Cool brooding tropical slate-blue rain/storm sky instead of muddy brown.
         let slate = if weather == crate::state::Weather::Storm {
             [0.14, 0.19, 0.26]
         } else {
             [0.24, 0.31, 0.40]
         };
-        let mixed = lerp_color([s2.red * weather_dim, s2.green * weather_dim, s2.blue * weather_dim], slate, 0.72).to_srgba();
+        let mixed = lerp_color(
+            [
+                s2.red * weather_dim,
+                s2.green * weather_dim,
+                s2.blue * weather_dim,
+            ],
+            slate,
+            0.72,
+        )
+        .to_srgba();
         Color::srgb(
             (mixed.red + flash * 0.58).clamp(0.0, 1.0),
             (mixed.green + flash * 0.62).clamp(0.0, 1.0),
@@ -4796,8 +4995,10 @@ pub fn update_daylight(
     }
     if let Ok((mut fog, mut grading, mut env_map)) = cam_q.single_mut() {
         if let Some(es) = env_set {
-            let pair = if matches!(weather, crate::state::Weather::Rain | crate::state::Weather::Storm)
-                || h >= 19.3
+            let pair = if matches!(
+                weather,
+                crate::state::Weather::Rain | crate::state::Weather::Storm
+            ) || h >= 19.3
                 || h < 5.7
             {
                 &es.cool
@@ -4881,7 +5082,11 @@ pub fn update_daylight(
 type AddedStdMatQuery<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static MeshMaterial3d<StandardMaterial>, Option<&'static Name>),
+    (
+        Entity,
+        &'static MeshMaterial3d<StandardMaterial>,
+        Option<&'static Name>,
+    ),
     Added<MeshMaterial3d<StandardMaterial>>,
 >;
 type VehicleRootQuery<'w, 's> =
@@ -4900,14 +5105,19 @@ pub fn upgrade_realistic_materials(
             continue;
         }
         // Jangan sentuh material hero studio (dikelola creator.rs).
-        if parents.iter_ancestors(ent).any(|p| creator_heroes.contains(p)) {
+        if parents
+            .iter_ancestors(ent)
+            .any(|p| creator_heroes.contains(p))
+        {
             continue;
         }
         let is_vehicle = parents.iter_ancestors(ent).any(|p| vehicles.contains(p));
         let Some(mat) = materials.get(&mh.0) else {
             continue;
         };
-        let lower = maybe_name.map(|n| n.as_str().to_ascii_lowercase()).unwrap_or_default();
+        let lower = maybe_name
+            .map(|n| n.as_str().to_ascii_lowercase())
+            .unwrap_or_default();
         if mat.base_color_texture.is_some() && !is_vehicle {
             // Karakter/NPC PBR sudah punya tekstur penuh; beri clearcoat tipis pada mata bila cocok.
             if (lower.contains("eyes") || lower.contains("cornea"))
@@ -4920,10 +5130,13 @@ pub fn upgrade_realistic_materials(
             continue;
         }
         let s = mat.base_color.to_srgba();
-        let is_glass = matches!(mat.alpha_mode, AlphaMode::Blend) && s.alpha < 0.72 && s.alpha > 0.05;
+        let is_glass =
+            matches!(mat.alpha_mode, AlphaMode::Blend) && s.alpha < 0.72 && s.alpha > 0.05;
         let is_dark_rubber = s.red < 0.14 && s.green < 0.15 && s.blue < 0.17 && mat.metallic < 0.2;
-        let is_interior_trim = s.red < 0.28 && s.green < 0.30 && s.blue < 0.34 && mat.metallic < 0.2;
-        let is_green_foliage = s.green > s.red * 1.18 && s.green > s.blue * 1.25 && mat.metallic < 0.1;
+        let is_interior_trim =
+            s.red < 0.28 && s.green < 0.30 && s.blue < 0.34 && mat.metallic < 0.2;
+        let is_green_foliage =
+            s.green > s.red * 1.18 && s.green > s.blue * 1.25 && mat.metallic < 0.1;
 
         if is_glass && is_vehicle {
             if let Some(mut edit) = materials.get_mut(&mh.0) {
@@ -4953,7 +5166,10 @@ pub fn upgrade_realistic_materials(
                 edit.metallic = 0.0;
                 edit.clearcoat = 0.0;
             }
-        } else if is_vehicle && mat.emissive == LinearRgba::BLACK && mat.alpha_mode == AlphaMode::Opaque {
+        } else if is_vehicle
+            && mat.emissive == LinearRgba::BLACK
+            && mat.alpha_mode == AlphaMode::Opaque
+        {
             // Cat otomotif clearcoat terkendali agar warna merah/kuning/hijau tidak pucat di bawah langit terang.
             if let Some(mut edit) = materials.get_mut(&mh.0) {
                 edit.clearcoat = 0.45;

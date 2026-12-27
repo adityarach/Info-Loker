@@ -240,7 +240,9 @@ pub fn setup(
                     ))
                     .with_children(|d| {
                         d.spawn((
-                            WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(drv_path))),
+                            WorldAssetRoot(
+                                assets.load(GltfAssetLabel::Scene(0).from_asset(drv_path)),
+                            ),
                             Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
                         ));
                     });
@@ -274,7 +276,11 @@ pub fn update(
     mut player_q: Query<(&mut Transform, &mut Visibility, &mut CharAnimState), PlayerDriveFilter>,
     mut cars: Query<
         (&mut Flow, &mut Transform),
-        (Without<PlayerAngkot>, Without<Player>, Without<FollowCamera>),
+        (
+            Without<PlayerAngkot>,
+            Without<Player>,
+            Without<FollowCamera>,
+        ),
     >,
     mut camera: Single<&mut Transform, CamFilter>,
     mut labels: Query<&mut Text, With<TripText>>,

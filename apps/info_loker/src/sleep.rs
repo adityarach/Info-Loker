@@ -227,9 +227,26 @@ pub fn animate_room_props(
     session: Res<GameSession>,
     added_names: Query<(Entity, &Name), Added<Name>>,
     mut fan_vis_q: Query<&mut Visibility, With<RoomFanPart>>,
-    mut fan_head_q: Query<&mut Transform, (With<RoomFanHead>, Without<RoomFanBlades>, Without<RoomCurtain>)>,
-    mut fan_blades_q: Query<&mut Transform, (With<RoomFanBlades>, Without<RoomFanHead>, Without<RoomCurtain>)>,
-    mut curtain_q: Query<(&RoomCurtain, &mut Transform), (Without<RoomFanHead>, Without<RoomFanBlades>)>,
+    mut fan_head_q: Query<
+        &mut Transform,
+        (
+            With<RoomFanHead>,
+            Without<RoomFanBlades>,
+            Without<RoomCurtain>,
+        ),
+    >,
+    mut fan_blades_q: Query<
+        &mut Transform,
+        (
+            With<RoomFanBlades>,
+            Without<RoomFanHead>,
+            Without<RoomCurtain>,
+        ),
+    >,
+    mut curtain_q: Query<
+        (&RoomCurtain, &mut Transform),
+        (Without<RoomFanHead>, Without<RoomFanBlades>),
+    >,
 ) {
     for (ent, name) in &added_names {
         match name.as_str() {
@@ -286,7 +303,10 @@ pub fn update_sleep_cutscene(
     mut cam_q: Query<&mut Transform, (With<FollowCamera>, Without<Player>)>,
     mut lamp_q: Query<&mut PointLight, With<RoomLamp>>,
     win_q: Query<&MeshMaterial3d<StandardMaterial>, With<RoomWindow>>,
-    mut overlay_q: Query<(&mut BackgroundColor, &mut Visibility), (With<SleepOverlay>, Without<Player>)>,
+    mut overlay_q: Query<
+        (&mut BackgroundColor, &mut Visibility),
+        (With<SleepOverlay>, Without<Player>),
+    >,
     mut title_q: Query<(&mut Text, &mut TextColor), (With<SleepTitle>, Without<SleepSub>)>,
     mut sub_q: Query<(&mut Text, &mut TextColor), (With<SleepSub>, Without<SleepTitle>)>,
 ) {
@@ -500,7 +520,8 @@ pub fn update_sleep_cutscene(
             anim.set_locomotion(AnimClip::Sit);
         } else {
             ptf.translation = sit_pos.lerp(stand_pos, stand);
-            ptf.rotation = Quat::from_rotation_y(FRAC_PI_2).slerp(Quat::from_rotation_y(0.35), stand);
+            ptf.rotation =
+                Quat::from_rotation_y(FRAC_PI_2).slerp(Quat::from_rotation_y(0.35), stand);
             anim.set_locomotion(AnimClip::Idle);
         }
         let drift = (t - T_DARK_END) * 0.08;

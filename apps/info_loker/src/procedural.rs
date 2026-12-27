@@ -239,8 +239,16 @@ pub fn build_grass_tuft_mesh() -> Mesh {
         let base = pos.len() as u32;
         pos.push([-ca * hw, 0.0, -sa * hw]);
         pos.push([ca * hw, 0.0, sa * hw]);
-        pos.push([-ca * hw * 0.45 + sa * lean * 0.4, h * 0.55, -sa * hw * 0.45 - ca * lean * 0.4]);
-        pos.push([ca * hw * 0.45 + sa * lean * 0.4, h * 0.55, sa * hw * 0.45 - ca * lean * 0.4]);
+        pos.push([
+            -ca * hw * 0.45 + sa * lean * 0.4,
+            h * 0.55,
+            -sa * hw * 0.45 - ca * lean * 0.4,
+        ]);
+        pos.push([
+            ca * hw * 0.45 + sa * lean * 0.4,
+            h * 0.55,
+            sa * hw * 0.45 - ca * lean * 0.4,
+        ]);
         pos.push([sa * lean, h, -ca * lean]);
         for _ in 0..2 {
             norms.push([0.0, 0.92, 0.38]);
@@ -253,11 +261,25 @@ pub fn build_grass_tuft_mesh() -> Mesh {
         norms.push([0.0, 1.0, 0.0]);
         cols.push([0.48, 0.72, 0.26, 1.0]);
         indices.extend_from_slice(&[
-            base, base + 1, base + 2, base + 1, base + 3, base + 2,
-            base + 2, base + 3, base + 4,
+            base,
+            base + 1,
+            base + 2,
+            base + 1,
+            base + 3,
+            base + 2,
+            base + 2,
+            base + 3,
+            base + 4,
             // Back side for double-sided blades.
-            base, base + 2, base + 1, base + 1, base + 2, base + 3,
-            base + 2, base + 4, base + 3,
+            base,
+            base + 2,
+            base + 1,
+            base + 1,
+            base + 2,
+            base + 3,
+            base + 2,
+            base + 4,
+            base + 3,
         ]);
     }
     let mut mesh = Mesh::new(
@@ -344,11 +366,15 @@ pub fn spawn_instanced_foliage(
         }) {
             continue;
         }
-        let p=Vec2::new(x,z);
-        if crate::district::ground_height(x,z)>0. || crate::state::ALL_DISTRICTS.iter().any(|&id| {
-            let place=crate::local::stop(id);
-            place.paved(p) || (p-place.center).abs().cmplt(Vec2::new(3.3,2.45)).all()
-        }) {continue;}
+        let p = Vec2::new(x, z);
+        if crate::district::ground_height(x, z) > 0.
+            || crate::state::ALL_DISTRICTS.iter().any(|&id| {
+                let place = crate::local::stop(id);
+                place.paved(p) || (p - place.center).abs().cmplt(Vec2::new(3.3, 2.45)).all()
+            })
+        {
+            continue;
+        }
         let y = terrain_height(x, z);
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let sc = 0.72 + ((seed >> 16) as f32 / 65535.0) * 0.85;

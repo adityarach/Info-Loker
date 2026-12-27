@@ -1067,7 +1067,10 @@ pub fn update_goal_hud(
     }
     let goal = session.next_active_goal();
     if let Ok(mut t) = goal_q.single_mut() {
-        t.set_if_neq(Text(format!("TARGET: {} · {}", goal.title, goal.reward_text)));
+        t.set_if_neq(Text(format!(
+            "TARGET: {} · {}",
+            goal.title, goal.reward_text
+        )));
     }
     if let Ok(mut n) = fill_q.single_mut() {
         n.width = Val::Percent((goal.progress * 100.0).clamp(0.0, 100.0));
@@ -1087,14 +1090,8 @@ pub fn update_achievement_banner(
     time: Res<Time>,
     mut session: ResMut<GameSession>,
     mut vis_q: Query<&mut Visibility, With<AchievementBanner>>,
-    mut title_q: Query<
-        &mut Text,
-        (With<AchievementBannerTitle>, Without<AchievementBannerSub>),
-    >,
-    mut sub_q: Query<
-        &mut Text,
-        (With<AchievementBannerSub>, Without<AchievementBannerTitle>),
-    >,
+    mut title_q: Query<&mut Text, (With<AchievementBannerTitle>, Without<AchievementBannerSub>)>,
+    mut sub_q: Query<&mut Text, (With<AchievementBannerSub>, Without<AchievementBannerTitle>)>,
 ) {
     session.tick_achievement_toast(time.delta_secs());
     let Ok(mut vis) = vis_q.single_mut() else {
@@ -1181,7 +1178,12 @@ pub fn handle_game_input(
         GamePhase::Sleeping => {}
         GamePhase::Roulette => {
             if keys.just_pressed(KeyCode::Escape) {
-                apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SetPhase(GamePhase::Menu),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {
                 if !session.roulette_settled {
                     session.roulette_settled = true;
@@ -1403,7 +1405,10 @@ pub fn handle_game_input(
                     }
                 }
             } else if keys.just_pressed(KeyCode::KeyU)
-                && session.player_pos.distance(crate::district::HOME_INTERACT_POS) < 5.0
+                && session
+                    .player_pos
+                    .distance(crate::district::HOME_INTERACT_POS)
+                    < 5.0
             {
                 apply_action(
                     UiAction::OpenCreator(crate::creator::CreatorReturn::Playing),
@@ -1412,25 +1417,44 @@ pub fn handle_game_input(
                     &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Tab) {
-                apply_action(UiAction::SetPhase(GamePhase::Phone), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SetPhase(GamePhase::Phone),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if keys.just_pressed(KeyCode::KeyM) {
-                apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SetPhase(GamePhase::Map),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if keys.just_pressed(KeyCode::KeyH) || keys.just_pressed(KeyCode::F1) {
                 apply_action(UiAction::OpenHowTo, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyB) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::BukuNasib),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Escape) {
-                apply_action(UiAction::SetPhase(GamePhase::Pause), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SetPhase(GamePhase::Pause),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             }
         }
         GamePhase::Pause => {
             if keys.just_pressed(KeyCode::Escape) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Playing),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::F5) {
                 apply_action(UiAction::SaveNow, &mut session, &mut cstate, &mut sfx);
@@ -1439,7 +1463,12 @@ pub fn handle_game_input(
             } else if keys.just_pressed(KeyCode::KeyO) {
                 apply_action(UiAction::OpenSettings, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyM) {
-                apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SetPhase(GamePhase::Map),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if keys.just_pressed(KeyCode::KeyU) {
                 apply_action(
                     UiAction::OpenCreator(crate::creator::CreatorReturn::Playing),
@@ -1454,24 +1483,46 @@ pub fn handle_game_input(
             if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::KeyE) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Playing),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if let Some(idx) = pressed_1_to_4(&keys)
                 && idx < count
             {
-                apply_action(UiAction::SelectBoardFlyer(idx), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SelectBoardFlyer(idx),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if count > 0
                 && (keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD))
             {
                 let next = (session.board_selected + 1) % count;
-                apply_action(UiAction::SelectBoardFlyer(next), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SelectBoardFlyer(next),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if count > 0
                 && (keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA))
             {
                 let next = (session.board_selected + count - 1) % count;
-                apply_action(UiAction::SelectBoardFlyer(next), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SelectBoardFlyer(next),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if count > 0 && keys.just_pressed(KeyCode::Enter) {
-                apply_action(UiAction::ApplySelectedListing, &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::ApplySelectedListing,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if count > 0 && keys.just_pressed(KeyCode::KeyC) {
                 apply_action(UiAction::ChatRecruiter, &mut session, &mut cstate, &mut sfx);
             } else if count > 0 && keys.just_pressed(KeyCode::KeyI) {
@@ -1479,49 +1530,70 @@ pub fn handle_game_input(
             } else if count > 0 && keys.just_pressed(KeyCode::KeyQ) {
                 apply_action(UiAction::ReportListing, &mut session, &mut cstate, &mut sfx);
             } else if keys.just_pressed(KeyCode::KeyR) {
-                apply_action(UiAction::RefreshListings, &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::RefreshListings,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             }
         }
         GamePhase::Phone => {
             if keys.just_pressed(KeyCode::Tab) || keys.just_pressed(KeyCode::Escape) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Playing),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::KeyH) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Home),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit1) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Status),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit2) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Karir),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit3) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Toko),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit4) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Target),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit5) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Inbox),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::Digit6) {
                 apply_action(
                     UiAction::SetPhoneTab(PhoneTab::Pinjol),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if session.phone_tab == PhoneTab::Pinjol && keys.just_pressed(KeyCode::KeyP) {
                 apply_action(UiAction::TakePinjol, &mut session, &mut cstate, &mut sfx);
@@ -1533,14 +1605,21 @@ pub fn handle_game_input(
         }
         GamePhase::Jakarta => {
             if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::KeyM) {
-                apply_action(UiAction::SetPhase(GamePhase::Map), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SetPhase(GamePhase::Map),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             }
         }
         GamePhase::Map => {
             if keys.just_pressed(KeyCode::KeyJ) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Jakarta),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             } else if keys.just_pressed(KeyCode::KeyM)
                 || keys.just_pressed(KeyCode::Escape)
@@ -1548,13 +1627,20 @@ pub fn handle_game_input(
             {
                 apply_action(
                     UiAction::SetPhase(GamePhase::Playing),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             }
         }
         GamePhase::Event => {
             if let Some(idx) = pressed_1_to_4(&keys) {
-                apply_action(UiAction::EventChoice(idx), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::EventChoice(idx),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             }
         }
         GamePhase::BukuNasib | GamePhase::Credits => {
@@ -1563,16 +1649,28 @@ pub fn handle_game_input(
                 || keys.just_pressed(KeyCode::KeyK)
                 || keys.just_pressed(KeyCode::Enter)
             {
-                apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SetPhase(GamePhase::Menu),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             }
         }
         GamePhase::Ending => {
             if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {
-                apply_action(UiAction::SetPhase(GamePhase::Menu), &mut session, &mut cstate, &mut sfx);
+                apply_action(
+                    UiAction::SetPhase(GamePhase::Menu),
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
+                );
             } else if keys.just_pressed(KeyCode::KeyB) {
                 apply_action(
                     UiAction::SetPhase(GamePhase::BukuNasib),
-                    &mut session, &mut cstate, &mut sfx,
+                    &mut session,
+                    &mut cstate,
+                    &mut sfx,
                 );
             }
         }
@@ -2526,9 +2624,7 @@ pub fn rebuild_modal_ui(
             | GamePhase::CharCreator
             | GamePhase::Jakarta
             | GamePhase::Opening
-            | GamePhase::Menu => {
-                BackgroundColor(Color::NONE)
-            }
+            | GamePhase::Menu => BackgroundColor(Color::NONE),
             GamePhase::Pause | GamePhase::Settings => {
                 BackgroundColor(Color::srgba(0.03, 0.05, 0.07, 0.54))
             }
@@ -3468,7 +3564,11 @@ fn build_menu_card(root: &mut ChildSpawnerCommands, session: &GameSession, fonts
                             children![(
                                 Text::new(format!("[{}] {short}", i + 1)),
                                 tf(&fonts.bold, 11.0),
-                                TextColor(if sel { Color::srgb(1.0, 0.96, 0.80) } else { C_TEXT })
+                                TextColor(if sel {
+                                    Color::srgb(1.0, 0.96, 0.80)
+                                } else {
+                                    C_TEXT
+                                })
                             )],
                         ));
                     }
@@ -4515,7 +4615,11 @@ fn phone_app_tile(
                 },
                 BackgroundColor(C_RED),
                 BorderColor::all(Color::WHITE),
-                children![(Text::new(txt), tf(&fonts.bold, 9.0), TextColor(Color::WHITE))],
+                children![(
+                    Text::new(txt),
+                    tf(&fonts.bold, 9.0),
+                    TextColor(Color::WHITE)
+                )],
             ));
         }
         tile.spawn((

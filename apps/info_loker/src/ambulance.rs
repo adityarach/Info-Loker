@@ -38,9 +38,8 @@ pub fn setup_ambulance_and_pax(
         .with_children(|r| {
             r.spawn((
                 WorldAssetRoot(
-                    asset_server.load(
-                        GltfAssetLabel::Scene(0).from_asset("models/kota/npc_ibu_hijab.glb"),
-                    ),
+                    asset_server
+                        .load(GltfAssetLabel::Scene(0).from_asset("models/kota/npc_ibu_hijab.glb")),
                 ),
                 Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
             ));

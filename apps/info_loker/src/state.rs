@@ -1171,7 +1171,8 @@ impl GameSession {
                 self.amb_patient_phase = 1;
                 self.amb_patient_timer = 0.85;
                 self.player_pos = self.amb_pos;
-                self.toast = "Pasien berjalan naik ke pintu belakang ambulans (LHT jalur Barat)!".into();
+                self.toast =
+                    "Pasien berjalan naik ke pintu belakang ambulans (LHT jalur Barat)!".into();
                 self.phase = GamePhase::Playing;
             }
             "amb_dropoff" => {
@@ -1186,7 +1187,8 @@ impl GameSession {
                 self.amb_patient_phase = 3;
                 self.amb_patient_timer = 0.95;
                 self.player_pos = self.amb_pos;
-                self.toast = "Pasien turun & berjalan masuk ke IGD Klinik Harapan (LHT jalur Timur)!".into();
+                self.toast =
+                    "Pasien turun & berjalan masuk ke IGD Klinik Harapan (LHT jalur Timur)!".into();
                 self.phase = GamePhase::Playing;
             }
             "menu" => self.phase = GamePhase::Menu,
@@ -1245,9 +1247,27 @@ impl GameSession {
                 };
                 self.phase = GamePhase::Playing;
             }
-            "creator_male" | "creator_preset_tegas" | "creator_preset_lembut" | "creator_preset_oval" | "creator_alt" | "creator_full" | "creator_female" | "creator_sweater" | "creator_shorts" | "studio" | "studio_poor" | "studio_body" | "studio_style" | "studio_face" | "studio_shoes" => {
+            "creator_male"
+            | "creator_preset_tegas"
+            | "creator_preset_lembut"
+            | "creator_preset_oval"
+            | "creator_alt"
+            | "creator_full"
+            | "creator_female"
+            | "creator_sweater"
+            | "creator_shorts"
+            | "studio"
+            | "studio_poor"
+            | "studio_body"
+            | "studio_style"
+            | "studio_face"
+            | "studio_shoes" => {
                 if mode.starts_with("studio") {
-                    self.run.uang = if mode == "studio_poor" { 10_000 } else { 650_000 };
+                    self.run.uang = if mode == "studio_poor" {
+                        10_000
+                    } else {
+                        650_000
+                    };
                 }
                 self.board_seen = true;
                 self.phase = GamePhase::CharCreator;
@@ -1273,7 +1293,8 @@ impl GameSession {
             "pulang" => {
                 self.parked_today = 3;
                 self.shift_cash_earned = 9000;
-                self.toast = "Uang parkir sudah masuk. Tidur di kos untuk melihat rekap hari ini.".into();
+                self.toast =
+                    "Uang parkir sudah masuk. Tidur di kos untuk melihat rekap hari ini.".into();
                 self.player_pos = Vec2::new(12., 8.);
                 self.phase = GamePhase::Playing;
             }
@@ -1341,17 +1362,28 @@ impl GameSession {
     }
 
     pub fn overtime(&self) -> bool {
-        self.is_parking_job() && self.parked_today >= 3 && self.clock_h < 22.
-            && self.run.flag("kopdus_lembur") > 0 && !self.extra_route && !self.extra_paid
+        self.is_parking_job()
+            && self.parked_today >= 3
+            && self.clock_h < 22.
+            && self.run.flag("kopdus_lembur") > 0
+            && !self.extra_route
+            && !self.extra_paid
     }
 
     pub fn toggle_overtime(&mut self) {
-        if self.is_parking_job() && self.parked_today >= 3 && self.clock_h < 22. && !self.extra_paid {
+        if self.is_parking_job() && self.parked_today >= 3 && self.clock_h < 22. && !self.extra_paid
+        {
             let active = !self.overtime();
             self.extra_route = false;
-            self.run.flags.insert("kopdus_lembur".into(), i32::from(active));
-            self.toast = if active { "Lanjut jaga Kopdus. Tekan [Y] untuk selesai." }
-                else { "Jaga selesai. Ikuti rute pulang atau bantu warga." }.into();
+            self.run
+                .flags
+                .insert("kopdus_lembur".into(), i32::from(active));
+            self.toast = if active {
+                "Lanjut jaga Kopdus. Tekan [Y] untuk selesai."
+            } else {
+                "Jaga selesai. Ikuti rute pulang atau bantu warga."
+            }
+            .into();
             self.persist_save();
         }
     }
@@ -1361,11 +1393,20 @@ impl GameSession {
             None
         } else if self.run.flag("sari_cek") > 0 {
             let n = self.run.flag("sari_alamat");
-            Some(if n >= 2 { "Dini · Dua alamat siap untuk rekap hari.".into() }
-                else { format!("Dini · Cek alamat {n}/2 di papan loker [I]") })
+            Some(if n >= 2 {
+                "Dini · Dua alamat siap untuk rekap hari.".into()
+            } else {
+                format!("Dini · Cek alamat {n}/2 di papan loker [I]")
+            })
         } else if self.run.flag("sari_titip") > 0 {
-            Some(if self.run.flag("sari_warga") > 0 { "Dini · Kontak didapat. Tidur di kos." }
-                else { "Dini · Bantu warga setelah shift [T]" }.into())
+            Some(
+                if self.run.flag("sari_warga") > 0 {
+                    "Dini · Kontak didapat. Tidur di kos."
+                } else {
+                    "Dini · Bantu warga setelah shift [T]"
+                }
+                .into(),
+            )
         } else {
             None
         }
@@ -1411,13 +1452,18 @@ impl GameSession {
         if let Some(objective) = self.extra_objective() {
             return objective;
         }
-        if done && !self.overtime() && self.run.flag("sari_cek") > 0
-            && self.run.flag("sari_alamat") < 2 && !self.listings.is_empty() && self.clock_h < 23.65
+        if done
+            && !self.overtime()
+            && self.run.flag("sari_cek") > 0
+            && self.run.flag("sari_alamat") < 2
+            && !self.listings.is_empty()
+            && self.clock_h < 23.65
         {
             let board = crate::district::BOARD_POS + Vec2::Y * 1.2;
             return ObjectiveInfo {
                 title: format!("Bantu Dini · Papan loker{}", dist(board)),
-                hint: "[E] Buka papan · Pilih dua brosur berbeda dan tekan [I] untuk tiap alamat.".into(),
+                hint: "[E] Buka papan · Pilih dua brosur berbeda dan tekan [I] untuk tiap alamat."
+                    .into(),
                 target_pos: Some(board),
             };
         }
@@ -1476,9 +1522,7 @@ impl GameSession {
                     self.parked_today
                 )
             } else if near {
-                format!(
-                    "Tekan [E] memandu {kind}. Uang parkir langsung masuk dompet!{extra}"
-                )
+                format!("Tekan [E] memandu {kind}. Uang parkir langsung masuk dompet!{extra}")
             } else {
                 format!(
                     "Tunai Rp {} · Dekati {kind} bertanda kuning, tekan [E] sebelum kabur.{extra}",
@@ -1488,7 +1532,11 @@ impl GameSession {
             ObjectiveInfo {
                 title: format!(
                     "Kopdus · {}{}",
-                    if done { format!("Lembur · {}", self.parked_today) } else { format!("{}/3 kendaraan", self.parked_today) },
+                    if done {
+                        format!("Lembur · {}", self.parked_today)
+                    } else {
+                        format!("{}/3 kendaraan", self.parked_today)
+                    },
                     dist(target)
                 ),
                 hint,
@@ -1773,8 +1821,7 @@ impl GameSession {
             "Makan paket komplit Warung Bu Sari (+15 mnt, -Rp 20.000, +Energi +Sehat +Waras)."
                 .into()
         } else {
-            "Makan nasi bungkus Warung Bu Sari (+15 mnt, -Rp 10.000, +Energi +Sehat +Waras)."
-                .into()
+            "Makan nasi bungkus Warung Bu Sari (+15 mnt, -Rp 10.000, +Energi +Sehat +Waras).".into()
         };
         self.persist_save();
         true
@@ -1989,7 +2036,15 @@ impl GameSession {
         const SPECS: &[(&str, &str, u8, i64, i64, i32, u8)] = &[
             ("tukang_parkir", "Tukang Parkir", 0, 75_000, 0, 0, 0),
             ("supir_angkot", "Supir Angkot", 1, 135_000, 250_000, 15, 0),
-            ("supir_ambulans", "Supir Ambulans", 2, 215_000, 750_000, 45, 0),
+            (
+                "supir_ambulans",
+                "Supir Ambulans",
+                2,
+                215_000,
+                750_000,
+                45,
+                0,
+            ),
             (
                 "supir_truk_tambang",
                 "Supir Truk Tambang",
@@ -2008,32 +2063,44 @@ impl GameSession {
                 50,
                 2,
             ),
-            ("bos_tambang", "Bos Tambang", 4, 2_200_000, 14_000_000, 65, 3),
+            (
+                "bos_tambang",
+                "Bos Tambang",
+                4,
+                2_200_000,
+                14_000_000,
+                65,
+                3,
+            ),
         ];
         let nama = self.run.stats.nama_baik;
         SPECS
             .iter()
-            .map(|&(id, name, tier, fallback_wage, modal, min_nama, min_veh)| {
-                let wage = self
-                    .content
-                    .job(id)
-                    .map(|j| j.wage)
-                    .unwrap_or(fallback_wage);
-                let is_current = self.run.job_id == id;
-                let unlocked = is_current
-                    || (self.run.uang >= modal && nama >= min_nama && self.vehicle_tier >= min_veh);
-                CareerStep {
-                    job_id: id,
-                    name,
-                    tier,
-                    wage,
-                    min_modal: modal,
-                    min_nama,
-                    min_vehicle: min_veh,
-                    unlocked,
-                    is_current,
-                }
-            })
+            .map(
+                |&(id, name, tier, fallback_wage, modal, min_nama, min_veh)| {
+                    let wage = self
+                        .content
+                        .job(id)
+                        .map(|j| j.wage)
+                        .unwrap_or(fallback_wage);
+                    let is_current = self.run.job_id == id;
+                    let unlocked = is_current
+                        || (self.run.uang >= modal
+                            && nama >= min_nama
+                            && self.vehicle_tier >= min_veh);
+                    CareerStep {
+                        job_id: id,
+                        name,
+                        tier,
+                        wage,
+                        min_modal: modal,
+                        min_nama,
+                        min_vehicle: min_veh,
+                        unlocked,
+                        is_current,
+                    }
+                },
+            )
             .collect()
     }
 
@@ -2082,7 +2149,11 @@ impl GameSession {
         self.run.uang -= info.cost;
         self.vehicle_tier = tier;
         self.run.stats.add(StatKey::NamaBaik, 3);
-        self.toast = format!("Beli {}! Mobilitas +{}%.", info.name, ((info.speed_mult - 1.0) * 100.0).round());
+        self.toast = format!(
+            "Beli {}! Mobilitas +{}%.",
+            info.name,
+            ((info.speed_mult - 1.0) * 100.0).round()
+        );
         self.check_achievements();
         self.persist_save();
         true
@@ -2092,8 +2163,14 @@ impl GameSession {
         let Some(info) = OUTFIT_ITEMS.get(idx).copied() else {
             return false;
         };
-        let previous = (self.run.clone(), self.wardrobe.clone(), self.outfit_mask,
-            self.active_outfit, self.achievements.clone(), self.achievement_toast.clone());
+        let previous = (
+            self.run.clone(),
+            self.wardrobe.clone(),
+            self.outfit_mask,
+            self.active_outfit,
+            self.achievements.clone(),
+            self.achievement_toast.clone(),
+        );
         let bit = 1u8 << (idx.min(7));
         let owned = (self.outfit_mask & bit) != 0;
         if !owned {
@@ -2123,8 +2200,14 @@ impl GameSession {
         self.check_achievements();
         self.persist_save();
         if self.save_failed {
-            (self.run, self.wardrobe, self.outfit_mask, self.active_outfit,
-                self.achievements, self.achievement_toast) = previous;
+            (
+                self.run,
+                self.wardrobe,
+                self.outfit_mask,
+                self.active_outfit,
+                self.achievements,
+                self.achievement_toast,
+            ) = previous;
             self.pending_outfit = None;
             return false;
         }
@@ -2211,8 +2294,11 @@ impl GameSession {
         self.run = sim.start_run(&bg.id);
         let mut start = crate::creator::HeroAppearance::load(&self.storage, self.save_slot);
         start.clear_paid();
-        self.wardrobe.active_set = (start.top_idx == 0 && start.top_color_idx == 1 &&
-            start.bottom_idx == 0 && start.bottom_color_idx == 0).then_some(0);
+        self.wardrobe.active_set = (start.top_idx == 0
+            && start.top_color_idx == 1
+            && start.bottom_idx == 0
+            && start.bottom_color_idx == 0)
+            .then_some(0);
         self.active_outfit = self.wardrobe.active_set.unwrap_or(usize::MAX);
         self.wardrobe.appearance = start.serialize();
         self.reload_look = true;
@@ -2316,9 +2402,9 @@ impl GameSession {
                 }
                 if self.wardrobe.appearance.is_empty() {
                     // Keep the worn pieces from a v0.30 career exactly once.
-                    let prior=crate::creator::HeroAppearance::from_session(self);
-                    self.wardrobe.appearance=prior.serialize();
-                    self.wardrobe.owned=prior.legacy_items();
+                    let prior = crate::creator::HeroAppearance::from_session(self);
+                    self.wardrobe.appearance = prior.serialize();
+                    self.wardrobe.owned = prior.legacy_items();
                 }
                 self.phase = if self.run.is_finished() {
                     GamePhase::Ending
@@ -2327,12 +2413,14 @@ impl GameSession {
                 } else {
                     GamePhase::Playing
                 };
-                if let Ok(Some(raw_d)) =
-                    il_platform::Storage::read_string(&self.storage, &Self::district_key(self.save_slot))
-                {
+                if let Ok(Some(raw_d)) = il_platform::Storage::read_string(
+                    &self.storage,
+                    &Self::district_key(self.save_slot),
+                ) {
                     self.active_district = DistrictId::from_key(&raw_d);
                 } else {
-                    self.active_district = Self::job_district(&self.run.job_id, self.run.day as u64);
+                    self.active_district =
+                        Self::job_district(&self.run.job_id, self.run.day as u64);
                 }
                 self.toast = format!(
                     "Melanjutkan Hari {} sebagai {} di {} ({}).",
@@ -2643,7 +2731,11 @@ impl GameSession {
                         "tip tambahan",
                     )
                 } else {
-                    (0, "Makasih Bang! Tadi udah bayar di depan ya.", "sudah bayar depan")
+                    (
+                        0,
+                        "Makasih Bang! Tadi udah bayar di depan ya.",
+                        "sudah bayar depan",
+                    )
                 }
             }
             (Interact::HelpExitVehicle, ParkScenario::QuickErrand) => {
@@ -2690,7 +2782,11 @@ impl GameSession {
                 (
                     role_mul(base + tip + vest_tip),
                     self.random_park_quote(ParkQuoteKind::HappyExit, is_car),
-                    if tip > 0 { "tunai + tip" } else { "tunai langsung" },
+                    if tip > 0 {
+                        "tunai + tip"
+                    } else {
+                        "tunai langsung"
+                    },
                 )
             }
             _ => (0, "Oke Bang, makasih!", ""),
@@ -3039,11 +3135,17 @@ impl GameSession {
         self.active_event = None;
         self.toast = format!("Pilihanmu: {label}");
         if chapter {
-            self.inbox.insert(0,ChatMsg {
-                sender: "Bu Sari".into(), role: "Kabar Dini".into(),
-                text: self.story_hint().unwrap_or_else(|| format!("Terima kasih sudah bantu Dini! {label}")),
-                time: self.clock_text().replace(':', "."),
-            });
+            self.inbox.insert(
+                0,
+                ChatMsg {
+                    sender: "Bu Sari".into(),
+                    role: "Kabar Dini".into(),
+                    text: self
+                        .story_hint()
+                        .unwrap_or_else(|| format!("Terima kasih sudah bantu Dini! {label}")),
+                    time: self.clock_text().replace(':', "."),
+                },
+            );
             self.inbox.truncate(4);
         }
         self.phase = GamePhase::Playing;
@@ -3300,7 +3402,11 @@ mod tests {
                 assert_eq!(game.run.flag("sari_warga"), 1);
             }
             game.try_sleep();
-            let expected = if branch == 0 { "sari_alamat" } else { "sari_tetangga" };
+            let expected = if branch == 0 {
+                "sari_alamat"
+            } else {
+                "sari_tetangga"
+            };
             assert_eq!(game.active_event.as_ref().unwrap().id, expected);
             let cash = game.run.uang;
             game.choose_event_option(0);
@@ -3699,8 +3805,12 @@ mod tests {
         let mut game = session();
         let before = game.run.uang;
         // PayOnExit: masuk Rp 0, keluar langsung masuk dompet!
-        let (p_in, _) =
-            game.record_parking_scenario(Interact::ParkVehicle, false, ParkScenario::PayOnExit, false);
+        let (p_in, _) = game.record_parking_scenario(
+            Interact::ParkVehicle,
+            false,
+            ParkScenario::PayOnExit,
+            false,
+        );
         assert_eq!(p_in, 0);
         let (p_out, _) = game.record_parking_scenario(
             Interact::HelpExitVehicle,
@@ -3904,12 +4014,8 @@ mod tests {
                 let (p_in, _) =
                     game.record_parking_scenario(Interact::ParkVehicle, is_car, sc, false);
                 total_paid += p_in;
-                let (p_out, _) = game.record_parking_scenario(
-                    Interact::HelpExitVehicle,
-                    is_car,
-                    sc,
-                    p_in > 0,
-                );
+                let (p_out, _) =
+                    game.record_parking_scenario(Interact::HelpExitVehicle, is_car, sc, p_in > 0);
                 total_paid += p_out;
             } else {
                 let (p_out, _) =
@@ -4245,7 +4351,7 @@ mod tests {
                 .add_message::<MouseWheel>()
                 .init_resource::<crate::sfx::SfxQueue>()
                 .init_resource::<Contacts>()
-            .init_resource::<crate::sfx::SpatialAudioState>()
+                .init_resource::<crate::sfx::SpatialAudioState>()
                 .init_resource::<crate::sfx::SpatialSfxQueue>()
                 .init_resource::<crate::world_view::EatingSeq>()
                 .init_resource::<WorldColliders>()
@@ -4357,7 +4463,7 @@ mod tests {
             app.insert_resource(game)
                 .insert_resource(time)
                 .init_resource::<Contacts>()
-            .init_resource::<crate::sfx::SpatialAudioState>()
+                .init_resource::<crate::sfx::SpatialAudioState>()
                 .init_resource::<crate::sfx::SpatialSfxQueue>()
                 .init_resource::<crate::world_view::EatingSeq>()
                 .init_resource::<WorldColliders>()
@@ -4503,8 +4609,16 @@ mod tests {
         // Karier ladder menunjukkan syarat & unlock Supir Angkot
         let ladder = game.career_ladder();
         assert!(ladder.len() == 6);
-        assert!(ladder.iter().any(|s| s.job_id == "bos_tambang" && !s.unlocked));
-        assert!(ladder.iter().any(|s| s.job_id == "tukang_parkir" && s.is_current));
+        assert!(
+            ladder
+                .iter()
+                .any(|s| s.job_id == "bos_tambang" && !s.unlocked)
+        );
+        assert!(
+            ladder
+                .iter()
+                .any(|s| s.job_id == "tukang_parkir" && s.is_current)
+        );
 
         // Pastikan total_parked_all & klaim persist lewat LocalFsStorage
         game.record_parking_cash_vehicle(Interact::ParkVehicle, false);

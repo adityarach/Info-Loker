@@ -191,7 +191,9 @@ impl CharAnimState {
         if self.one_shot_timer <= 0.0 {
             if clip.cycle().is_none() {
                 self.pace = 1.;
-                if !matches!(clip, AnimClip::Idle) { self.gait_speed=0.; }
+                if !matches!(clip, AnimClip::Idle) {
+                    self.gait_speed = 0.;
+                }
             }
             self.desired = clip;
             self.loop_clip = true;
@@ -332,7 +334,9 @@ pub fn update_char_animations(
             st.one_shot_timer = (st.one_shot_timer - dt).max(0.0);
         }
     }
-    if let Some(sync) = hero_sync.as_deref_mut() { sync.active = false; }
+    if let Some(sync) = hero_sync.as_deref_mut() {
+        sync.active = false;
+    }
     for (link, mut player, mut transitions) in &mut players {
         let Ok(mut st) = states.get_mut(link.rig_root) else {
             continue;
@@ -381,10 +385,10 @@ pub fn update_char_animations(
             });
         // Keep both feet in phase for the entire crossfade, not just its first pose.
         if let Some(old) = st.current
-            && let (Some((a,_)),Some((b,_))) = (old.cycle(),st.desired.cycle())
+            && let (Some((a, _)), Some((b, _))) = (old.cycle(), st.desired.cycle())
             && let Some(outgoing) = player.animation_mut(set.nodes[old.index()])
         {
-            outgoing.set_speed(st.pace*a/b);
+            outgoing.set_speed(st.pace * a / b);
         }
         let active = transitions.play(&mut player, node, blend);
         if let Some(t) = seek {
@@ -428,13 +432,15 @@ pub fn blink(
     for (mut clock, mut morph) in &mut faces {
         clock.remaining -= time.delta_secs();
         let weight = if clock.remaining <= 0. {
-            clock.remaining = 2.1 + clock.rng.f32()*4.3;
+            clock.remaining = 2.1 + clock.rng.f32() * 4.3;
             0.
         } else {
-            (clock.remaining/0.125).min((0.20-clock.remaining)/0.075).clamp(0.,1.)
+            (clock.remaining / 0.125)
+                .min((0.20 - clock.remaining) / 0.075)
+                .clamp(0., 1.)
         };
         if let Some(&old) = morph.weights().last()
-            && (old-weight).abs() > 0.001
+            && (old - weight).abs() > 0.001
         {
             *morph.weights_mut().last_mut().unwrap() = weight;
         }
@@ -448,33 +454,55 @@ mod tests {
     fn blink_keeps_creator_controls_and_lashes_in_sync() {
         use bevy::{mesh::morph::MorphWeights, prelude::*};
         let mut app = App::new();
-        app.init_resource::<Time>().add_systems(Update, (super::link_eyes, super::blink).chain());
-        let actor = app.world_mut().spawn(super::CharAnimState::new("hero_creator_male", Idle)).id();
-        let body = app.world_mut().spawn((Name::new("HeroBody"),
-            MorphWeights::new(vec![0.4;11],None).unwrap(),ChildOf(actor))).id();
-        let lashes = app.world_mut().spawn((Name::new("Lashes_Main"),
-            MorphWeights::new(vec![0.],None).unwrap(),ChildOf(actor))).id();
+        app.init_resource::<Time>()
+            .add_systems(Update, (super::link_eyes, super::blink).chain());
+        let actor = app
+            .world_mut()
+            .spawn(super::CharAnimState::new("hero_creator_male", Idle))
+            .id();
+        let body = app
+            .world_mut()
+            .spawn((
+                Name::new("HeroBody"),
+                MorphWeights::new(vec![0.4; 11], None).unwrap(),
+                ChildOf(actor),
+            ))
+            .id();
+        let lashes = app
+            .world_mut()
+            .spawn((
+                Name::new("Lashes_Main"),
+                MorphWeights::new(vec![0.], None).unwrap(),
+                ChildOf(actor),
+            ))
+            .id();
         app.update();
-        for e in [body,lashes] {
-            app.world_mut().get_mut::<super::Blink>(e).unwrap().remaining = 0.125;
+        for e in [body, lashes] {
+            app.world_mut()
+                .get_mut::<super::Blink>(e)
+                .unwrap()
+                .remaining = 0.125;
         }
         app.update();
         let face = app.world().get::<MorphWeights>(body).unwrap().weights();
-        assert_eq!(face[..10],[0.4;10]);
+        assert_eq!(face[..10], [0.4; 10]);
         assert!(face[10] > 0.99);
-        assert_eq!(face[10],app.world().get::<MorphWeights>(lashes).unwrap().weights()[0]);
+        assert_eq!(
+            face[10],
+            app.world().get::<MorphWeights>(lashes).unwrap().weights()[0]
+        );
     }
 
     #[test]
     fn gait_cadence_tracks_travel_and_recovers_after_stopping() {
-        let mut st=super::CharAnimState::new("test",Idle);
-        for (v,clip,rate) in [(1.62,Walk,1.19),(3.,Jog,2.85),(5.65,Sprint,4.8)]{
+        let mut st = super::CharAnimState::new("test", Idle);
+        for (v, clip, rate) in [(1.62, Walk, 1.19), (3., Jog, 2.85), (5.65, Sprint, 4.8)] {
             st.stride(v);
-            assert_eq!(st.desired,clip);
-            assert!((st.pace*rate-v).abs()<0.001);
+            assert_eq!(st.desired, clip);
+            assert!((st.pace * rate - v).abs() < 0.001);
         }
         st.set_locomotion(Idle);
-        assert_eq!(st.pace,1.);
+        assert_eq!(st.pace, 1.);
     }
 
     #[test]

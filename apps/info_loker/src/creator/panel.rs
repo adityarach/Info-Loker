@@ -140,7 +140,11 @@ impl Fonts {
                 } else if matches!(f, Field::HatColor) {
                     Color::linear_rgb(rgb[0], rgb[1], rgb[2])
                 } else {
-                    Color::srgb(rgb[0].clamp(0., 1.), rgb[1].clamp(0., 1.), rgb[2].clamp(0., 1.))
+                    Color::srgb(
+                        rgb[0].clamp(0., 1.),
+                        rgb[1].clamp(0., 1.),
+                        rgb[2].clamp(0., 1.),
+                    )
                 };
                 r.spawn((
                     Button,
