@@ -1,6 +1,10 @@
 //! Geometry generation is worker-only. One draw for a 306 m cell.
-use super::{data::Tile, mvt::Feature, *};
+use super::{data::Tile, materials::Surface, mvt::Feature, *};
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology};
+use bevy::{
+    mesh::{MeshVertexAttribute, VertexAttributeValues},
+    render::render_resource::VertexFormat,
+};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum Lod {
@@ -24,7 +28,8 @@ impl Lod {
 struct Batch {
     lod: Lod,
     pos: Vec<[f32; 3]>,
-    colors: Vec<[f32; 4]>,
+    colors: Vec<[u8; 4]>,
+    uv: Vec<[u16; 2]>,
     norm: Vec<[f32; 3]>,
 }
 fn color(rgb: u32) -> Vec3 {
@@ -38,16 +43,49 @@ fn xyz(p: Vec2, h: f32) -> Vec3 {
     Vec3::new(p.x, h, p.y)
 }
 impl Batch {
-    fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, tint: Vec3) {
+    fn face(&mut self, p: [Vec3; 3], tint: Vec3, surface: Surface) {
+        self.triangle(
+            p,
+            tint,
+            [surface.uv(0., 1.), surface.uv(1., 1.), surface.uv(0.5, 0.)],
+        );
+    }
+    fn rgba(tint: Vec3) -> [u8; 4] {
+        (tint * tint)
+            .extend(1.)
+            .to_array()
+            .map(|v| (v * 255. + 0.5) as u8)
+    }
+    fn triangle(&mut self, [a, b, c]: [Vec3; 3], tint: Vec3, uv: [[u16; 2]; 3]) {
+        self.uv.extend(uv);
         let n = (b - a).cross(c - a).normalize_or_zero();
         let n = if n.y < -0.001 { -n } else { n };
         self.pos.extend([a.to_array(), b.to_array(), c.to_array()]);
         self.norm.extend([n.to_array(); 3]);
-        self.colors.extend([(tint * tint).extend(1.).to_array(); 3]);
+        let color = Self::rgba(tint);
+        self.colors.extend([color; 3]);
     }
     fn quad(&mut self, p: [Vec3; 4], tint: Vec3) {
-        self.tri(p[0], p[1], p[2], tint);
-        self.tri(p[2], p[3], p[0], tint);
+        self.textured(p, tint, Surface::Plain);
+    }
+    // Lower left, upper left, upper right, lower right in the surface plane.
+    fn textured(&mut self, p: [Vec3; 4], tint: Vec3, s: Surface) {
+        self.mapped(
+            p,
+            tint,
+            [s.uv(0., 1.), s.uv(0., 0.), s.uv(1., 0.), s.uv(1., 1.)],
+        );
+    }
+    fn mapped(&mut self, p: [Vec3; 4], tint: Vec3, uv: [[u16; 2]; 4]) {
+        self.triangle([p[0], p[1], p[2]], tint, [uv[0], uv[1], uv[2]]);
+        self.triangle([p[2], p[3], p[0]], tint, [uv[2], uv[3], uv[0]]);
+    }
+    fn facade(&mut self, a: Vec2, b: Vec2, low: f32, high: f32, tint: Vec3, s: Surface) {
+        self.textured(
+            [xyz(a, low), xyz(a, high), xyz(b, high), xyz(b, low)],
+            tint,
+            s,
+        );
     }
     fn panel(&mut self, a: Vec2, b: Vec2, low: f32, high: f32, c: Vec3) {
         self.quad([xyz(a, low), xyz(a, high), xyz(b, high), xyz(b, low)], c);
@@ -59,7 +97,22 @@ impl Batch {
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.norm)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        // Write packed attributes directly, avoiding a second full-size CPU
+        // allocation when the worker hands the mesh to the renderer.
+        .with_inserted_attribute(
+            MeshVertexAttribute {
+                format: VertexFormat::Unorm8x4,
+                ..Mesh::ATTRIBUTE_COLOR
+            },
+            VertexAttributeValues::Unorm8x4(self.colors),
+        )
+        .with_inserted_attribute(
+            MeshVertexAttribute {
+                format: VertexFormat::Unorm16x2,
+                ..Mesh::ATTRIBUTE_UV_0
+            },
+            VertexAttributeValues::Unorm16x2(self.uv),
+        )
     }
 }
 
@@ -99,6 +152,51 @@ fn roof(rings: &[Vec<Vec2>]) -> Vec<[Vec2; 3]> {
         .collect()
 }
 
+#[derive(Default)]
+struct StreetEdges(Vec<(Vec2, Vec2, f32)>);
+
+impl StreetEdges {
+    fn nearest(&self, p: Vec2) -> Option<Vec2> {
+        let mut best = 65_f32.powi(2);
+        let mut result = None;
+        for &(a, b, _) in &self.0 {
+            let d = b - a;
+            let q = a + d * ((p - a).dot(d) / d.length_squared().max(0.001)).clamp(0., 1.);
+            if p.distance_squared(q) < best {
+                best = p.distance_squared(q);
+                result = Some(q);
+            }
+        }
+        result
+    }
+    fn covers(&self, p: Vec2, margin: f32) -> bool {
+        self.0
+            .iter()
+            .any(|&(a, b, w)| distance2(p, a, b) < (w + margin).powi(2))
+    }
+
+    fn frontage(&self, ring: &[Vec2], center: Vec2) -> Option<usize> {
+        let road = self.nearest(center);
+        edges(ring)
+            .enumerate()
+            .filter(|(_, (a, b))| a.distance(*b) >= 2.8)
+            .min_by_key(|(_, (a, b))| {
+                let mid = (*a + *b) * 0.5;
+                let score = if let Some(p) = road {
+                    let facing = -(*b - *a)
+                        .normalize_or_zero()
+                        .perp()
+                        .dot((p - mid).normalize_or_zero());
+                    mid.distance(p) - facing * 12.
+                } else {
+                    -a.distance(*b)
+                };
+                (score * 100.) as i32
+            })
+            .map(|(i, _)| i)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn building(
     buf: &mut Batch,
@@ -108,6 +206,7 @@ fn building(
     center: Vec2,
     monas: Option<Vec2>,
     pois: &[(&str, Vec2)],
+    roads: &StreetEdges,
 ) {
     let ring = &rings[0];
     let mut z = f32::INFINITY;
@@ -155,6 +254,23 @@ fn building(
     } else {
         color([0xb35839, 0x904935, 0xb07148, 0x706761, 0x8a5550][salt % 5])
     };
+    let metal = matches!(
+        f.surface.as_str(),
+        "metal" | "metal_sheet" | "zinc" | "corrugated_metal" | "tin"
+    ) || (f.surface.is_empty()
+        && matches!(f.class.as_str(), "warehouse" | "industrial" | "shed"));
+    let roof_finish = if metal {
+        Surface::Zinc
+    } else if f.surface == "concrete" {
+        Surface::Plaster
+    } else {
+        Surface::Tile
+    };
+    let roof_color = if metal {
+        color([0xa7adae, 0xb8bdb9, 0x95a3ae][salt % 3])
+    } else {
+        roof_color
+    };
     let pitched = f.kind != "flat"
         && !mosque
         && monument.is_none()
@@ -190,85 +306,196 @@ fn building(
         let u = xyz(end_a.lerp(end_b, inset), peak);
         let v = xyz(end_b.lerp(end_a, inset), peak);
         let end = if gable { walls } else { roof_color };
-        buf.tri(xyz(a, top), xyz(b, top), u, end);
-        buf.tri(xyz(c, top), xyz(d, top), v, end);
-        buf.quad([xyz(b, top), xyz(c, top), v, u], roof_color);
-        buf.quad([xyz(d, top), xyz(a, top), u, v], roof_color);
+        let cap = if gable { Surface::Plaster } else { roof_finish };
+        buf.face([xyz(a, top), xyz(b, top), u], end, cap);
+        buf.face([xyz(c, top), xyz(d, top), v], end, cap);
+        let uv = [
+            roof_finish.uv(0., 1.),
+            roof_finish.uv(1., 1.),
+            roof_finish.uv(1. - inset, 0.),
+            roof_finish.uv(inset, 0.),
+        ];
+        buf.mapped([xyz(b, top), xyz(c, top), v, u], roof_color, uv);
+        buf.mapped([xyz(d, top), xyz(a, top), u, v], roof_color, uv);
     }
-    for r in rings {
-        for (a, b) in edges(r) {
+    let front = if buf.lod == Lod::Near && f.base == 0. {
+        roads.frontage(ring, center)
+    } else {
+        None
+    };
+    for (r_index, r) in rings.iter().enumerate() {
+        for (edge, (a, b)) in edges(r).enumerate() {
+            let facing = r_index == 0 && front == Some(edge);
             let len = a.distance(b);
             if len < 0.01 {
                 continue;
             }
             let dir = (b - a) / len;
             let out = -dir.perp();
-            buf.panel(a, b, if f.base > 0. { base } else { z - 0.35 }, top, walls);
+            buf.facade(
+                a,
+                b,
+                if f.base > 0. { base } else { z - 0.35 },
+                top,
+                walls,
+                Surface::Plaster,
+            );
             if pitched && !ridge {
-                buf.tri(xyz(a, top), xyz(b, top), xyz(center, peak), roof_color);
+                buf.face(
+                    [xyz(a, top), xyz(b, top), xyz(center, peak)],
+                    roof_color,
+                    roof_finish,
+                );
             }
             if buf.lod == Lod::Far
                 || monument.is_some()
                 || len < 2.8
-                || top - base < 3.
+                || top - base < 2.65
                 || len > 180.
             {
                 continue;
             }
-            if buf.lod == Lod::Mid {
+            if buf.lod == Lod::Mid && top - base < 3. && !shop {
+                continue;
+            }
+            if buf.lod == Lod::Mid || (!facing && len >= 8.) {
                 // One recessed colour band in place of individual shop fronts.
-                buf.panel(
+                buf.facade(
                     a + dir * 0.5 + out * 0.07,
                     b - dir * 0.5 + out * 0.07,
                     base + 0.7,
                     base + 2.53,
-                    color(0x516c79),
+                    color(0xe4eef5),
+                    Surface::Windows,
                 );
-                continue;
+                if buf.lod == Lod::Mid {
+                    continue;
+                }
             }
-            let bays = (len / 3.4).round().clamp(1., 14.) as usize;
-            let span = len / bays as f32;
+            let bays = if !facing && len >= 8. {
+                0
+            } else {
+                (len / 3.4).round().clamp(1., 14.) as usize
+            };
+            let span = len / bays.max(1) as f32;
             for i in 0..bays {
                 let p = a + dir * (i as f32 * span) + out * 0.055;
-                let door = i == bays / 2;
-                let left = p + dir * (0.17 * span);
-                let right = p + dir * (0.83 * span);
-                buf.panel(
-                    left,
-                    right,
-                    base + if door || shop { 0. } else { 0.84 },
-                    base + 2.53,
-                    color(if door { 0x654936 } else { 0x365460 }),
+                let door = facing && i == bays / 2;
+                let storefront = shop && facing;
+                let width = if storefront {
+                    span * 0.92
+                } else if door {
+                    1.18
+                } else {
+                    (span * 0.58).min(2.4)
+                };
+                let mid = p + dir * span * 0.5;
+                let finish = if storefront {
+                    Surface::Storefront
+                } else if door {
+                    Surface::Door
+                } else {
+                    Surface::Window
+                };
+                let sill = if door || storefront { 0. } else { 0.88 };
+                let shade = if (salt + i).is_multiple_of(3) {
+                    0.86
+                } else {
+                    1.
+                };
+                buf.facade(
+                    mid - dir * width * 0.5,
+                    mid + dir * width * 0.5,
+                    base + sill,
+                    base + 2.38,
+                    Vec3::splat(shade),
+                    finish,
                 );
-                if shop {
-                    buf.quad(
+                if (storefront || door) && top - base >= 2.75 {
+                    let h = base + 2.72;
+                    let depth = if storefront { 0.95 } else { 0.72 };
+                    let left = if storefront { p } else { mid - dir * 0.93 };
+                    let right = if storefront {
+                        p + dir * span
+                    } else {
+                        mid + dir * 0.93
+                    };
+                    let tip = out * depth;
+                    let tint = if storefront { Vec3::ONE } else { roof_color };
+                    let cover = if storefront {
+                        Surface::Awning
+                    } else {
+                        roof_finish
+                    };
+                    buf.textured(
                         [
-                            xyz(p, base + 2.98),
-                            xyz(p + dir * span, base + 2.98),
-                            xyz(p + dir * span + out * 0.8, base + 2.65),
-                            xyz(p + out * 0.8, base + 2.65),
+                            xyz(left + tip, h - 0.21),
+                            xyz(left, h),
+                            xyz(right, h),
+                            xyz(right + tip, h - 0.21),
                         ],
-                        color(if i % 2 == 0 { 0xc2533c } else { 0xeadbb5 }),
+                        tint,
+                        cover,
+                    );
+                    buf.panel(
+                        left + tip,
+                        right + tip,
+                        h - 0.31,
+                        h - 0.21,
+                        if storefront {
+                            color(0x983f32)
+                        } else {
+                            tint * 0.74
+                        },
                     );
                 }
             }
             let floors = ((top - base) / 3.4).round().clamp(1., 28.) as i32;
             for i in 1..floors {
                 let h = base + (top - base) * i as f32 / floors as f32;
-                buf.panel(
-                    a + dir * 0.4 + out * 0.07,
-                    b - dir * 0.4 + out * 0.07,
-                    h + 0.4,
-                    h + 2.25,
-                    color(0x516c79),
-                );
+                let groups = if len > 24. {
+                    (len / 18.).ceil().min(5.) as usize
+                } else {
+                    1
+                };
+                for n in 0..groups {
+                    let inset = if shop || height > 22. { 0.42 } else { 0.78 };
+                    let span = len / groups as f32;
+                    let start = a + dir * (n as f32 * span) + out * 0.07;
+                    let tone = match (salt + n + (i as usize / 3)) % 4 {
+                        0 => 0xc2d3df,
+                        1 => 0xc7d1cb,
+                        2 => 0xf0e4c9,
+                        _ => 0xe4eef5,
+                    };
+                    buf.facade(
+                        start + dir * inset,
+                        start + dir * (span - inset),
+                        h + 0.55,
+                        h + 2.12,
+                        color(tone),
+                        if span < 6. {
+                            Surface::Window
+                        } else {
+                            Surface::Windows
+                        },
+                    );
+                }
             }
         }
     }
     if !pitched {
         for tri in roof(rings) {
             let [a, b, c] = tri.map(|p| xyz(p, top));
-            buf.tri(a, b, c, roof_color)
+            buf.face(
+                [a, b, c],
+                roof_color,
+                if metal {
+                    Surface::Zinc
+                } else {
+                    Surface::Plaster
+                },
+            )
         }
     }
     if mosque && contains(ring, center) && rings.len() == 1 {
@@ -298,12 +525,30 @@ fn building(
         }
     }
 }
-fn strip(t: &Tile, buf: &mut Batch, a: Vec2, b: Vec2, w: f32, h: f32, rgb: u32) {
+fn strip(t: &Tile, buf: &mut Batch, a: Vec2, b: Vec2, w: f32, h: f32, (rgb, s): (u32, Surface)) {
     let side = (b - a).normalize_or_zero().perp() * w;
-    buf.quad(
+    buf.mapped(
         [a - side, a + side, b + side, b - side].map(|p| xyz(p, t.height(p) + h)),
         color(rgb),
+        [s.uv(0., 1.), s.uv(1., 1.), s.uv(1., 0.), s.uv(0., 0.)],
     );
+}
+
+fn paving(f: &Feature, w: f32) -> (u32, Surface) {
+    if f.layer == "waterway" {
+        return (0x388799, Surface::Water);
+    }
+    match f.surface.as_str() {
+        "gravel" | "dirt" | "unpaved" | "ground" | "compacted" | "sand" | "fine_gravel" => {
+            (0xb69775, Surface::Gravel)
+        }
+        "paving_stones" | "cobblestone" => (0xb2a89b, Surface::Paving),
+        "concrete" | "concrete:plates" => (0xb4b0a7, Surface::Asphalt),
+        "asphalt" => (0x5d6065, Surface::Asphalt),
+        _ if f.class == "track" => (0xb79b76, Surface::Gravel),
+        _ if w < 1.5 => (0xaea99c, Surface::Paving),
+        _ => (0x5d6065, Surface::Asphalt),
+    }
 }
 
 #[derive(Default)]
@@ -329,11 +574,10 @@ impl Crossings {
             .any(|&(a, b, w)| distance2(p, a, b) < w * w)
     }
 }
-fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossings) {
-    let river = f.layer == "waterway";
-    let w = if let Some(width) = f.width {
+fn half_width(f: &Feature) -> f32 {
+    if let Some(width) = f.width {
         width * 0.5
-    } else if river {
+    } else if f.layer == "waterway" {
         if f.class == "river" { 5. } else { 1.5 }
     } else {
         match f.class.as_str() {
@@ -347,10 +591,18 @@ fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossin
             "path" | "track" => 0.95,
             "runway" => 17.,
             "taxiway" => 8.,
-            "ferry" | "bridge" => return,
+            "ferry" | "bridge" => 0.,
             _ => 1.6,
         }
-    };
+    }
+}
+fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossings) {
+    let river = f.layer == "waterway";
+    let w = half_width(f);
+    if w <= 0. {
+        return;
+    }
+    let finish = paving(f, w);
     let h = if river {
         0.17
     } else if f.bridge {
@@ -374,19 +626,16 @@ fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossin
             }
             let side = -turn.signum() * incoming.perp() * w;
             let n = (turn.abs() * 4.).ceil() as i32;
-            let tint = color(if river {
-                0x388799
-            } else if w < 1.5 {
-                0x928d82
-            } else {
-                0x50545b
-            });
             let arc = |i: i32| {
                 let v = p + Vec2::from_angle(turn * i as f32 / n as f32).rotate(side);
                 xyz(v, t.height(v) + h)
             };
             for i in 0..n {
-                buf.tri(xyz(p, t.height(p) + h), arc(i), arc(i + 1), tint)
+                buf.face(
+                    [xyz(p, t.height(p) + h), arc(i), arc(i + 1)],
+                    color(finish.0),
+                    finish.1,
+                )
             }
         }
         for pair in path.windows(2) {
@@ -407,29 +656,33 @@ fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossin
                     continue;
                 }
                 let ext = (v - u).normalize_or_zero() * 0.075;
-                if river {
-                    strip(t, buf, u - ext, v + ext, w, h, 0x388799);
-                    continue;
+                if !river && buf.lod != Lod::Far {
+                    strip(
+                        t,
+                        buf,
+                        u - ext,
+                        v + ext,
+                        w + 0.38,
+                        h - 0.07,
+                        (0xb7b2a4, Surface::Gravel),
+                    );
                 }
-                if buf.lod != Lod::Far {
-                    strip(t, buf, u - ext, v + ext, w + 0.38, h - 0.07, 0xb7b2a4);
-                }
-                strip(
-                    t,
-                    buf,
-                    u - ext,
-                    v + ext,
-                    w,
-                    h,
-                    if w < 1.5 { 0x928d82 } else { 0x50545b },
-                );
-                if buf.lod == Lod::Near && (3.5..8.).contains(&w) {
+                strip(t, buf, u - ext, v + ext, w, h, finish);
+                if buf.lod == Lod::Near && finish.1 == Surface::Asphalt && (3.5..8.).contains(&w) {
                     if j % 2 == 0 {
-                        strip(t, buf, u, v, 0.095, h + 0.04, 0xffda76)
+                        strip(t, buf, u, v, 0.095, h + 0.04, (0xffda76, Surface::Plain))
                     }
                     for sign in [-1., 1.] {
                         let offset = ext.normalize_or_zero().perp() * (w - 0.28) * sign;
-                        strip(t, buf, u + offset, v + offset, 0.085, h + 0.045, 0xeee8cd);
+                        strip(
+                            t,
+                            buf,
+                            u + offset,
+                            v + offset,
+                            0.085,
+                            h + 0.045,
+                            (0xeee8cd, Surface::Plain),
+                        );
                     }
                 }
             }
@@ -492,11 +745,19 @@ fn surface(buf: &mut Batch, t: &Tile, rings: &[Vec<Vec2>], lo: Vec2, rgb: u32) {
                     let points = cut(&patch, n, n.dot(origin));
                     let vertex = |v| xyz(v, t.height(v) + z);
                     for i in 2..points.len() {
-                        buf.tri(
-                            vertex(points[0]),
-                            vertex(points[i - 1]),
-                            vertex(points[i]),
+                        let surface = if rgb == 0x398397 {
+                            Surface::Water
+                        } else {
+                            Surface::Asphalt
+                        };
+                        let points = [points[0], points[i - 1], points[i]];
+                        buf.triangle(
+                            points.map(vertex),
                             color(rgb),
+                            points.map(|p| {
+                                let q = ((p - origin) / step).clamp(Vec2::ZERO, Vec2::ONE);
+                                surface.uv(q.x, q.y)
+                            }),
                         );
                     }
                 }
@@ -519,7 +780,20 @@ const STEP: f32 = CELL / N as f32;
 // Retain all full-resolution boundary samples at LOD transitions. Each
 // half of a patch is planar because 1, 2 and 3 divide the six steps per
 // DEM interval and both meshes use the same NW-SE diagonal.
-fn terrain_patch(buf: &mut Batch, t: &Tile, lo: Vec2, i: usize, j: usize, step: usize, tint: Vec3) {
+fn terrain_patch(
+    buf: &mut Batch,
+    t: &Tile,
+    lo: Vec2,
+    i: usize,
+    j: usize,
+    step: usize,
+    paint: &[u32],
+) {
+    let ground = |idx: usize| match paint[idx] {
+        0x398397 | 0x787b7b => color(0x879d69),
+        rgb => color(rgb),
+    };
+    let tint = ground((j + step / 2) * N + i + step / 2);
     let point = |x: usize, y: usize| {
         let p = lo + Vec2::new(x as f32, y as f32) * STEP;
         xyz(p, t.height(p))
@@ -528,27 +802,53 @@ fn terrain_patch(buf: &mut Batch, t: &Tile, lo: Vec2, i: usize, j: usize, step: 
     let b = point(i, j + step);
     let c = point(i + step, j + step);
     let d = point(i + step, j);
+    let surface = if tint.x > tint.y {
+        Surface::Gravel
+    } else {
+        Surface::Grass
+    };
     if step == 1 || (i > 0 && j > 0 && i + step < N && j + step < N) {
-        buf.quad([a, b, c, d], tint);
+        let offset = buf.colors.len();
+        buf.textured([a, b, c, d], tint, surface);
+        // Blend the four neighbouring land-use samples at each grid vertex.
+        // Use shared samples rather than a sharp 6 m staircase at park edges.
+        let corner = |x: usize, y: usize| {
+            let (x0, x1) = (x.saturating_sub(1), x.min(N - 1));
+            let (y0, y1) = (y.saturating_sub(1) * N, y.min(N - 1) * N);
+            Batch::rgba(
+                (ground(y0 + x0) + ground(y0 + x1) + ground(y1 + x0) + ground(y1 + x1)) * 0.25,
+            )
+        };
+        let [a, b, c, d] = [
+            corner(i, j),
+            corner(i, j + step),
+            corner(i + step, j + step),
+            corner(i + step, j),
+        ];
+        buf.colors[offset..].copy_from_slice(&[a, b, c, c, d, a]);
         return;
     }
+    let uv = |v: Vec3| {
+        let q = ((v.xz() - a.xz()) / (STEP * step as f32)).clamp(Vec2::ZERO, Vec2::ONE);
+        surface.uv(q.x, 1. - q.y)
+    };
+    let mut emit = |points: [Vec3; 3]| buf.triangle(points, tint, points.map(uv));
     // The diagonal endpoints are shared. Split only the two outer sides
     // of each triangle, including the corner with two fine edges.
     let mut face = |u: Vec3, v: Vec3, w: Vec3, left: bool, right: bool| {
         if !left && !right {
-            buf.tri(u, v, w, tint);
+            emit([u, v, w]);
             return;
         }
         let mid = (u + v + w) / 3.;
         let mut edge = |p: Vec3, q: Vec3, fine: bool| {
             let n = if fine { step } else { 1 };
             for k in 0..n {
-                buf.tri(
+                emit([
                     p.lerp(q, k as f32 / n as f32),
                     p.lerp(q, (k + 1) as f32 / n as f32),
                     mid,
-                    tint,
-                );
+                ]);
             }
         };
         edge(u, v, left);
@@ -591,6 +891,20 @@ pub(super) fn make_lod(
             .chain(local_features.unwrap_or_default())
             .filter(|f| f.max.cmpge(lo - 100.).all() && f.min.cmple(lo + CELL + 100.).all())
     };
+    let mut roads = StreetEdges::default();
+    for f in features().filter(|f| {
+        f.geom == 2
+            && f.layer == "transportation"
+            && !matches!(f.class.as_str(), "rail" | "transit" | "ferry")
+    }) {
+        let w = half_width(f);
+        for pair in f.paths.iter().flat_map(|path| path.windows(2)) {
+            let (a, b) = (pair[0], pair[1]);
+            if a.max(b).cmpge(lo - 65.).all() && a.min(b).cmple(lo + CELL + 65.).all() {
+                roads.0.push((a, b, w));
+            }
+        }
+    }
     let pois = features()
         .filter(|f| f.layer == "poi")
         .filter_map(|f| {
@@ -641,7 +955,7 @@ pub(super) fn make_lod(
             if f.layer == "building" {
                 let center = (min + max) * 0.5;
                 if owns(center, lo) {
-                    building(&mut buf, t, f, rings, center, Some(monas), &pois);
+                    building(&mut buf, t, f, rings, center, Some(monas), &pois, &roads);
                     if f.base < 2. {
                         blocks.push(rings.to_vec())
                     }
@@ -678,19 +992,37 @@ pub(super) fn make_lod(
             }
         }
     }
+    // Named nodes win over scattered vegetation. A point belongs to one
+    // half-open cell even where neighbouring z14 tiles share a boundary.
+    for f in features().filter(|f| f.layer == "street_object" && f.geom == 1) {
+        let p = f.min;
+        if !owns(p, lo)
+            || blocked(&blocks, p)
+            || submerged(&water, p)
+            || crossings.wet(p)
+            || crossings.bridge(p)
+            || roads.covers(p, -0.3)
+            || trunks.iter().any(|q: &Vec2| q.distance_squared(p) < 0.64)
+        {
+            continue;
+        }
+        let seed = p.x.to_bits() ^ p.y.to_bits().rotate_left(11);
+        match f.class.as_str() {
+            "tree" | "palm" => {
+                tree(&mut buf, t, p, seed, f.class == "palm", f.height);
+            }
+            "lamp" | "pole" => street_post(&mut buf, t, p, f, &roads),
+            _ => continue,
+        }
+        trunks.push(p);
+    }
+    let mapped_count = trunks.len();
     for j in 0..N {
         for i in 0..N {
             let a = lo + Vec2::new(i as f32, j as f32) * STEP;
             let rgb = paint[j * N + i];
             if i % step == 0 && j % step == 0 {
-                let tint = paint[(j + step / 2) * N + i + step / 2];
-                let shade = 0.98 + ((i * 97 + j * 631) % 7) as f32 * 0.004;
-                let color = match tint {
-                    0x398397 => color(0x879d69),
-                    0x787b7b => color(0x879d69) * shade,
-                    _ => color(tint) * shade,
-                };
-                terrain_patch(&mut buf, t, lo, i, j, step, color);
+                terrain_patch(&mut buf, t, lo, i, j, step, &paint);
             }
             // Always scatter trees on the original 48x48 grid.
             let seed = (key.x as u32).wrapping_mul(67321)
@@ -698,12 +1030,24 @@ pub(super) fn make_lod(
                 ^ (i + j * N) as u32;
             if (rgb == 0x447851 && noise(seed) < 0.37) || (rgb == 0x68a25c && noise(seed) < 0.018) {
                 let p = tree_location(a, seed);
-                if !blocked(&blocks, p)
+                if !trunks[..mapped_count]
+                    .iter()
+                    .any(|q| q.distance_squared(p) < 9.)
+                    && !roads.covers(p, 0.65)
+                    && !blocked(&blocks, p)
                     && !submerged(&water, p)
                     && !crossings.wet(p)
                     && !crossings.bridge(p)
                 {
-                    trunks.push(tree(&mut buf, t, p, seed))
+                    tree(
+                        &mut buf,
+                        t,
+                        p,
+                        seed,
+                        noise(seed.wrapping_add(41)) < 0.09,
+                        0.,
+                    );
+                    trunks.push(p)
                 }
             }
         }
@@ -730,23 +1074,162 @@ fn noise(mut s: u32) -> f32 {
 fn tree_location(lo: Vec2, seed: u32) -> Vec2 {
     lo + (Vec2::new(noise(seed.wrapping_add(1)), noise(seed.wrapping_add(2))) * 0.74 + 0.13) * STEP
 }
-fn tree(buf: &mut Batch, t: &Tile, p: Vec2, seed: u32) -> Vec2 {
-    let rand = |i| noise(seed.wrapping_add(i));
-    let h = t.height(p);
-    let tall = 5. + rand(3) * 8.;
-    let size = 2.1 + rand(4) * 2.4;
-    let tint = color([0x315e3e, 0x497838, 0x487c51, 0x326b45, 0x64843c][seed as usize % 5]);
-    for d in [Vec2::X, Vec2::Y] {
-        buf.panel(
-            p - d * 0.23,
-            p + d * 0.23,
-            h - 0.1,
-            h + tall * 0.78,
-            color(0x5c4835),
+fn post(buf: &mut Batch, p: Vec2, h: f32, top: f32, r: f32, finish: Surface) {
+    let sides = match buf.lod {
+        Lod::Near => 6,
+        Lod::Mid => 4,
+        Lod::Far => 3,
+    };
+    let tint = if finish == Surface::Bark {
+        color(0x87674b)
+    } else {
+        color(0xbfc1ba)
+    };
+    for i in 0..sides {
+        let dir = |j| Vec2::from_angle(std::f32::consts::TAU * j as f32 / sides as f32) * r;
+        let (a, b) = (dir(i), dir(i + 1));
+        buf.textured(
+            [
+                xyz(p + a, h - 0.12),
+                xyz(p + a * 0.68, top),
+                xyz(p + b * 0.68, top),
+                xyz(p + b, h - 0.12),
+            ],
+            tint,
+            finish,
         );
     }
+}
+
+fn street_post(buf: &mut Batch, t: &Tile, p: Vec2, f: &Feature, roads: &StreetEdges) {
+    let lamp = f.class == "lamp";
+    let h = t.height(p);
+    let top = h + if f.height > 0. {
+        f.height.clamp(2., 22.)
+    } else if lamp {
+        6.5
+    } else {
+        9.
+    };
+    post(
+        buf,
+        p,
+        h,
+        top,
+        0.14,
+        if lamp {
+            Surface::Zinc
+        } else {
+            Surface::Plaster
+        },
+    );
+    let dir = roads
+        .nearest(p)
+        .and_then(|q| (q - p).try_normalize())
+        .unwrap_or(Vec2::X);
+    let a = if lamp { p } else { p - dir * 1.05 };
+    let b = p + dir * if lamp { 1.55 } else { 1.05 };
+    let side = dir.perp();
+    buf.panel(a, b, top - 0.22, top - 0.09, color(0x4a5154));
+    buf.quad(
+        [
+            xyz(a - side * 0.08, top - 0.09),
+            xyz(a + side * 0.08, top - 0.09),
+            xyz(b + side * 0.08, top - 0.09),
+            xyz(b - side * 0.08, top - 0.09),
+        ],
+        color(0x737e80),
+    );
+    if lamp {
+        let end = b + dir * 0.38;
+        let start = b - dir * 0.38;
+        for (z, rgb) in [(top, 0x626e77), (top - 0.22, 0xffedbd)] {
+            buf.quad(
+                [
+                    xyz(start - side * 0.19, z),
+                    xyz(start + side * 0.19, z),
+                    xyz(end + side * 0.19, z),
+                    xyz(end - side * 0.19, z),
+                ],
+                color(rgb),
+            );
+        }
+        for s in [-0.19, 0.19] {
+            buf.panel(
+                start + side * s,
+                end + side * s,
+                top - 0.22,
+                top,
+                color(0x596260),
+            );
+        }
+    } else if buf.lod == Lod::Near {
+        for u in [-0.88, 0., 0.88] {
+            let q = p + dir * u;
+            buf.panel(
+                q - dir * 0.1,
+                q + dir * 0.1,
+                top - 0.09,
+                top + 0.17,
+                color(0x4d4541),
+            );
+        }
+    }
+}
+
+fn tree(buf: &mut Batch, t: &Tile, p: Vec2, seed: u32, palm: bool, height: f32) {
+    let rand = |i| noise(seed.wrapping_add(i));
+    let h = t.height(p);
+    let tall = if height > 0. {
+        height.clamp(1.5, 42.)
+    } else {
+        5. + rand(3) * 8.
+    };
+    let size = (2.1 + rand(4) * 2.4).min(tall * 0.54);
+    let tint = color([0x315e3e, 0x497838, 0x487c51, 0x326b45, 0x64843c][seed as usize % 5]);
+    if palm {
+        let crown = h + tall * 0.85;
+        post(buf, p, h, crown, 0.19, Surface::Bark);
+        let count = if buf.lod == Lod::Near { 12 } else { 7 };
+        for i in 0..count {
+            let dir = Vec2::from_angle(i as f32 * 2.4 + rand(7) * std::f32::consts::TAU);
+            let span = size * (0.72 + rand(i + 17) * 0.28);
+            let mid = p + dir * span * 0.5;
+            let w = dir.perp() * span * 0.16;
+            let crest = crown + span * 0.29;
+            let tip = xyz(p + dir * span, crown - span * rand(i + 35) * 0.55);
+            let a = xyz(mid - w, crest - 0.19);
+            let b = xyz(mid + w, crest - 0.19);
+            let ridge = xyz(mid, crest);
+            let root = xyz(p, crown);
+            for tri in [
+                [root, a, ridge],
+                [root, ridge, b],
+                [ridge, a, tip],
+                [ridge, tip, b],
+            ] {
+                buf.face(tri, tint * (1.05 + rand(i + 90) * 0.23), Surface::Leaves);
+            }
+        }
+        return;
+    }
+    if buf.lod == Lod::Near {
+        post(buf, p, h, h + tall * 0.74, 0.27, Surface::Bark);
+    } else {
+        for d in [Vec2::X, Vec2::Y] {
+            buf.facade(
+                p - d * 0.23,
+                p + d * 0.23,
+                h - 0.1,
+                h + tall * 0.78,
+                color(0x87674b),
+                Surface::Bark,
+            );
+        }
+    }
+    let canopy_start = buf.pos.len();
     let sides = match buf.lod {
-        Lod::Near => 7,
+        Lod::Near => 9,
         Lod::Mid => 6,
         Lod::Far => 4,
     };
@@ -765,14 +1248,30 @@ fn tree(buf: &mut Batch, t: &Tile, p: Vec2, seed: u32) -> Vec2 {
         if buf.lod == Lod::Near {
             let x = a.lerp(top, 0.55) + (a - top).with_y(0.) * 0.29;
             let y = b.lerp(top, 0.55) + (b - top).with_y(0.) * 0.29;
-            buf.quad([a, b, y, x], tint * 0.9);
-            buf.tri(x, y, top, tint);
+            buf.textured([a, x, y, b], tint * 1.1, Surface::Leaves);
+            buf.face([x, y, top], tint * 1.2, Surface::Leaves);
         } else {
-            buf.tri(a, b, top, tint);
+            buf.face([a, b, top], tint * 1.15, Surface::Leaves);
         }
-        buf.tri(a, b, xyz(p, h + tall * 0.38), tint * 0.64);
+        buf.face(
+            [a, b, xyz(p, h + tall * 0.38)],
+            tint * 0.79,
+            Surface::Leaves,
+        );
     }
-    p
+    // Approximate an ellipsoid normal so adjoining leaf triangles share
+    // lighting without subdividing every canopy or smoothing the trunk.
+    let center = xyz(p, h + tall * 0.69);
+    let vertical = (size / (0.31 * tall)).powi(2);
+    for (pos, normal) in buf.pos[canopy_start..]
+        .iter()
+        .zip(&mut buf.norm[canopy_start..])
+    {
+        let d = Vec3::from_array(*pos) - center;
+        *normal = Vec3::new(d.x, d.y * vertical + 0.35, d.z)
+            .normalize_or_zero()
+            .to_array();
+    }
 }
 pub fn submerged(rings: &[Vec<Vec2>], p: Vec2) -> bool {
     rings
@@ -862,6 +1361,79 @@ mod tests {
     }
 
     #[test]
+    fn shop_front_tracks_street_and_uv_stays_in_its_swatch() {
+        let lot = vec![Vec2::ZERO, Vec2::X * 8., Vec2::new(8., 12.), Vec2::Y * 12.];
+        let roads = StreetEdges(vec![(Vec2::new(13., 0.), Vec2::new(13., 12.), 2.)]);
+        let center = Vec2::new(4., 6.);
+        assert_eq!(roads.frontage(&lot, center), Some(1));
+        let mut batch = Batch::default();
+        let f = Feature {
+            height: 7.,
+            class: "shop".into(),
+            ..default()
+        };
+        building(&mut batch, &plain(), &f, &[lot], center, None, &[], &roads);
+        let mut shop = false;
+        for (uv, points) in batch
+            .uv
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(batch.pos.as_chunks::<3>().0)
+        {
+            let index = |p: [u16; 2]| (p[0] >> 14) as u8 + 4 * (p[1] >> 14) as u8;
+            assert!(uv.iter().all(|p| index(*p) == index(uv[0])));
+            if index(uv[0]) == Surface::Storefront as u8 {
+                shop = true;
+                assert!(points.iter().all(|v| v[0] > 8.));
+            }
+        }
+        assert!(shop);
+        let mesh = batch.finish();
+        assert_eq!(mesh.get_vertex_size(), 32);
+        assert_eq!(
+            mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap().len(),
+            mesh.count_vertices()
+        );
+    }
+
+    #[test]
+    fn street_objects_respect_road_clearance_and_lod() {
+        let mut tile = plain();
+        let road = Feature {
+            layer: "transportation".into(),
+            geom: 2,
+            width: Some(6.),
+            surface: "gravel".into(),
+            paths: vec![vec![Vec2::new(0., 15.), Vec2::new(70., 15.)]],
+            ..default()
+        };
+        assert_eq!(paving(&road, 3.).1, Surface::Gravel);
+        tile.features.push(road);
+        for (class, y) in [
+            ("pole", 8.),
+            ("palm", 15.),
+            ("lamp", 21.),
+            ("tree", 48.),
+            ("palm", 60.),
+        ] {
+            let p = Vec2::new(12., y);
+            tile.features.push(Feature {
+                layer: "street_object".into(),
+                class: class.into(),
+                geom: 1,
+                min: p,
+                max: p,
+                ..default()
+            });
+        }
+        for lod in [Lod::Near, Lod::Mid, Lod::Far] {
+            let built = make_lod(&tile, IVec2::ZERO, None, lod);
+            assert_eq!(built.trunks, [8., 21., 48., 60.].map(|y| Vec2::new(12., y)));
+        }
+    }
+
+    #[test]
     fn ridge_height_includes_roof() {
         let mut batch = Batch::default();
         let ring = vec![Vec2::ZERO, Vec2::X * 6., Vec2::new(6., 14.), Vec2::Y * 14.];
@@ -879,6 +1451,7 @@ mod tests {
             Vec2::new(3., 7.),
             None,
             &[],
+            &StreetEdges::default(),
         );
         assert!(batch.pos.iter().all(|p| p[1] <= 17.01));
         assert!(batch.pos.contains(&[3., 17., 0.]));

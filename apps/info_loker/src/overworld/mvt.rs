@@ -9,6 +9,7 @@ pub struct Feature {
     pub layer: String,
     pub class: String,
     pub kind: String,
+    pub surface: String,
     pub bridge: bool,
     pub height: f32,
     pub roof_height: Option<f32>,
@@ -143,6 +144,7 @@ fn layer(mut bytes: &[u8], out: &mut Vec<Feature>) -> Result<()> {
                         match key {
                             "class" => f.class = v.clone(),
                             "subclass" => f.kind = v.clone(),
+                            "surface" => f.surface = v.clone(),
                             "render_height" => f.height = v.parse().unwrap_or(0.),
                             "render_min_height" => f.base = v.parse().unwrap_or(0.),
                             "brunnel" => {

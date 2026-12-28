@@ -271,7 +271,10 @@ fn partition_budget() {
         }
         println!(
             "{name} {vertices:?} {} bytes {} ms",
-            vertices.iter().sum::<usize>() * 40,
+            chunks
+                .iter()
+                .map(|c| c.mesh.count_vertices() as u64 * c.mesh.get_vertex_size())
+                .sum::<u64>(),
             start.elapsed().as_millis()
         );
         assert_eq!(chunks.len(), 49);

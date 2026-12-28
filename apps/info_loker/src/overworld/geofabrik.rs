@@ -38,7 +38,22 @@ fn classify(r: &Record) -> Option<Feature> {
     };
     let (layer, class) = if r.object.kind == Kind::Node {
         f.geom = 1;
-        if mosque {
+        if tag("natural") == "tree" {
+            f.height = number("height").unwrap_or_default();
+            let palm = matches!(tag("genus"), "Cocos" | "Areca" | "Elaeis" | "Phoenix")
+                || tag("species") == "Cocos nucifera";
+            ("street_object", if palm { "palm" } else { "tree" })
+        } else if tag("highway") == "street_lamp" || tag("power") == "pole" {
+            f.height = number("height").unwrap_or_default();
+            (
+                "street_object",
+                if tag("highway") == "street_lamp" {
+                    "lamp"
+                } else {
+                    "pole"
+                },
+            )
+        } else if mosque {
             f.kind = "muslim".into();
             ("poi", "place_of_worship")
         } else if shop {
@@ -76,6 +91,7 @@ fn classify(r: &Record) -> Option<Feature> {
             .clamp(f.base + 0.2, 800.);
         f.roof_height = number("roof:height");
         f.kind = tag("roof:shape").to_owned();
+        f.surface = tag("roof:material").to_owned();
         (
             "building",
             if mosque {
@@ -103,6 +119,7 @@ fn classify(r: &Record) -> Option<Feature> {
             return None;
         }
         f.bridge = yes("bridge");
+        f.surface = tag("surface").to_owned();
         f.geom = if tag("area") == "yes" { 3 } else { 2 };
         f.width = number("width")
             .filter(|&w| w > 0.0)

@@ -4,6 +4,7 @@ mod data;
 mod geofabrik;
 mod local_index;
 use osm_baker::partition::{self, Cell, RADIUS};
+mod materials;
 mod mesh;
 mod mvt;
 use crate::{
@@ -247,6 +248,7 @@ fn toggle(
     fonts: Res<UiFonts>,
     assets: Res<AssetServer>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     mut ready: Local<bool>,
     mut actions: ResMut<crate::ui::PendingUiActions>,
 ) {
@@ -312,11 +314,9 @@ fn toggle(
     commands.entity(old).insert(IsDefaultUiCamera);
     cursor.grab_mode = CursorGrabMode::None;
     cursor.visible = true;
-    a.material = mats.add(StandardMaterial {
-        cull_mode: None,
-        perceptual_roughness: 0.9,
-        ..default()
-    });
+    if a.material == Handle::default() {
+        a.material = mats.add(materials::material(&mut images));
+    }
     let cam = commands
         .spawn((
             National,

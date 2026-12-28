@@ -1,0 +1,111 @@
+//! A single material for the entire national view, baked by tools/overworld_materials.py.
+use bevy::{
+    asset::RenderAssetUsages,
+    image::ImageSampler,
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum Surface {
+    Plain,
+    Plaster,
+    Tile,
+    Window,
+    Door,
+    Storefront,
+    Awning,
+    Asphalt,
+    Paving,
+    Gravel,
+    Grass,
+    Leaves,
+    Bark,
+    Water,
+    Zinc,
+    Windows,
+}
+
+impl Surface {
+    pub fn uv(self, u: f32, v: f32) -> [u16; 2] {
+        let index = self as u8;
+        let origin = Vec2::new((index % 4) as f32, (index / 4) as f32);
+        ((origin * 256. + 16. + Vec2::new(u, v) * 224.) / 1024.)
+            .to_array()
+            .map(|v| (v * 65535. + 0.5) as u16)
+    }
+}
+
+fn atlas(source: &[u8], format: TextureFormat) -> Image {
+    let mut pixels = image::load_from_memory(source)
+        .expect("embedded overworld atlas")
+        .into_rgba8();
+    let mut img = Image::new_uninit(
+        Extent3d {
+            width: 1024,
+            height: 1024,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        format,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.texture_descriptor.mip_level_count = 5;
+    img.sampler = ImageSampler::linear();
+    let mut data = Vec::with_capacity(5_586_944);
+    data.extend_from_slice(pixels.as_raw());
+    for level in 1..5 {
+        let side = 1024 >> level;
+        pixels =
+            image::imageops::resize(&pixels, side, side, image::imageops::FilterType::Triangle);
+        data.extend_from_slice(pixels.as_raw());
+    }
+    img.data = Some(data);
+    img
+}
+
+pub(super) fn material(images: &mut Assets<Image>) -> StandardMaterial {
+    let color = images.add(atlas(
+        include_bytes!("albedo.png"),
+        TextureFormat::Rgba8UnormSrgb,
+    ));
+    let orm = images.add(atlas(include_bytes!("orm.png"), TextureFormat::Rgba8Unorm));
+    StandardMaterial {
+        base_color_texture: Some(color),
+        metallic_roughness_texture: Some(orm.clone()),
+        occlusion_texture: Some(orm),
+        perceptual_roughness: 1.,
+        metallic: 1.,
+        cull_mode: None,
+        ..default()
+    }
+}
+
+#[test]
+fn packed_atlases_match_bevy_channels_and_mip_sizes() {
+    let mut images = Assets::<Image>::default();
+    let mat = material(&mut images);
+    let orm = mat.metallic_roughness_texture.as_ref().unwrap();
+    assert_eq!(Some(orm), mat.occlusion_texture.as_ref());
+    let linear = images.get(orm).unwrap();
+    let color = images
+        .get(mat.base_color_texture.as_ref().unwrap())
+        .unwrap();
+    assert_eq!(linear.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+    assert_eq!(
+        color.texture_descriptor.format,
+        TextureFormat::Rgba8UnormSrgb
+    );
+    for tex in [linear, color] {
+        assert_eq!(tex.texture_descriptor.mip_level_count, 5);
+        let bytes: usize = (0..5).map(|n| 4 * (1024usize >> n).pow(2)).sum();
+        assert_eq!(tex.data.as_ref().unwrap().len(), bytes);
+    }
+    let sample = |s: Surface, channel: usize| {
+        let [u, v] = s.uv(0.35, 0.51).map(|n| usize::from(n) >> 6);
+        linear.data.as_ref().unwrap()[(v * 1024 + u) * 4 + channel]
+    };
+    assert!(sample(Surface::Window, 1) < sample(Surface::Asphalt, 1));
+    assert!(sample(Surface::Zinc, 2) > sample(Surface::Tile, 2));
+}

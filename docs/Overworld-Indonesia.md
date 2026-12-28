@@ -21,13 +21,21 @@ Terrain memakai format Terrarium dengan elevasi meter = 256R + G + B/256 − 327
 
 Bangunan mengikuti tapak poligon dengan lubang, tinggi tampilan dan ketinggian dasar yang tersedia. Fasad, pintu, bidang jendela, kanopi, atap dan vegetasi merupakan interpretasi prosedural. Toko dan masjid memakai klasifikasi POI yang berada dalam poligon. Acuan bentuk mencakup [studi fasad ruko](https://journal.lppmunindra.ac.id/index.php/Jurnal_Desain/article/download/26349/7478), [Monas dari Kementerian Kebudayaan](https://museum.kemenbud.go.id/museum/profile/monumen%2Bnasional) dan [detail api dari Dinas Kebudayaan Jakarta](https://dinaskebudayaan.jakarta.go.id/cagar-budaya/bangunan/monumen-nasional/). Tinggi dan warna bangunan lain tidak diverifikasi satu per satu.
 
+### Material dan lingkungan
+
+Mode F10 memakai dua atlas 1024 × 1024 yang tertanam di executable. Satu atlas memuat warna sRGB. Atlas linear memuat oklusi ambien, kekasaran dan sifat logam di kanal merah, hijau dan biru. Keduanya dipakai bersama oleh semua petak, termasuk saat offline. Ada 16 bidang tekstur dan lima tingkat resolusi (mipmap). Total data kedua atlas dalam format RGBA8 sekitar 10,7 MiB. Untuk membuat ulang tekstur prosedural dari sumber proyek, jalankan `python tools/overworld_materials.py` dengan NumPy dan Pillow sebelum kompilasi Rust.
+
+* Mode Geofabrik membaca `roof:material` dan `surface` jika tersedia. Contohnya seng, genteng, aspal, paving dan kerikil. Material yang kosong diperkirakan dari jenis bangunan atau jalan. Tekstur ini bukan foto tiap lokasi.
+* Sisi depan rumah dan ruko diperkirakan dari arah jalan terdekat dalam radius 65 m. Jika tidak ada jalan di dekatnya, sisi terpanjang yang memenuhi syarat dipakai sebagai perkiraan. Pintu, kaca, kanopi dan etalase adalah detail visual. Pintu tidak membuka interior.
+* Mode lokal memakai titik OSM `natural=tree`, `power=pole` dan `highway=street_lamp`. Pohon dan tiang mengikuti ketinggian medan dan masuk pemeriksaan tabrakan. Sebagian vegetasi di area hijau dibuat prosedural. Area jalan, bangunan dan air disaring sebelum penempatan. Lampu jalan berupa model fisik tanpa sumber cahaya dinamis.
+
 ### Tingkat detail dan pengujian laptop
 
 Sembilan petak di sekitar pemain memakai permukaan 48 × 48 dan fasad lengkap. Sebanyak 16 petak berikutnya memakai 24 × 24, lalu 24 petak luar memakai 16 × 16. Semua tingkat mengikuti diagonal DEM dan memakai 48 segmen di setiap sisi luar. Petak yang jauh memakai lebih sedikit bidang untuk pohon, marka dan jendela. Tapak, batas air, jembatan dan letak batang tetap sama saat detail berubah.
 
 Jendela data mengikuti pemain saat melewati tepi petak. Pusat detail baru bergeser setelah pemain bergerak sekitar 30 m melewati batas agar gerakan bolak-balik tidak memicu pembangunan ulang berulang kali. Mesh pengganti dipasang saat siap. Satu unggahan pertama dengan setidaknya 32.768 vertex menunda unggahan berikutnya sampai frame selanjutnya.
 
-Uji CPU berikut memerlukan indeks lokal. Jalankan dari akar proyek. Uji pertama memeriksa perpindahan dan jumlah objek di Bevy. Dua perintah pengukuran membandingkan ukuran atribut vertex pada 49 petak yang sama di TB Simatupang, Yogyakarta dan Ambon. Masing-masing vertex berisi posisi, normal dan warna sepanjang 40 byte. Angka ini tidak mencakup seluruh RAM proses, VRAM atau FPS.
+Uji CPU berikut memerlukan indeks lokal. Jalankan dari akar proyek. Uji pertama memeriksa perpindahan dan jumlah objek di Bevy. Dua perintah pengukuran membandingkan ukuran atribut vertex pada 49 petak yang sama di TB Simatupang, Yogyakarta dan Ambon. Setiap vertex memakai 32 byte untuk posisi, normal, warna RGBA8 dan koordinat tekstur UV16. Tes membaca ukuran atribut langsung dari mesh Bevy. Angka ini tidak mencakup seluruh RAM proses, VRAM atau FPS.
 
 ```powershell
 $env:INFO_LOKER_OFFLINE = '1'
