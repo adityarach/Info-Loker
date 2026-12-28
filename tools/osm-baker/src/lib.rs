@@ -5,6 +5,7 @@ pub mod anonymize;
 pub mod baker;
 pub mod collage;
 pub mod model;
+pub mod partition;
 #[cfg(feature = "pbf")]
 pub mod pbf;
 pub mod project;

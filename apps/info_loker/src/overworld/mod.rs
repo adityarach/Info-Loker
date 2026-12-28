@@ -1,6 +1,8 @@
 //! National, player-centred desktop overworld. Coordinates are f64 in units
 //! of eight cells per z14 Web Mercator tile until the final camera transform.
 mod data;
+mod local_index;
+use osm_baker::partition::{self, Cell, RADIUS};
 mod mesh;
 mod mvt;
 use crate::{
@@ -23,14 +25,11 @@ use std::{collections::HashMap, sync::Arc};
 
 const TILE: f32 = 2445.9849;
 const CELL: f32 = TILE / 8.;
-const WORLD: f64 = 131072.;
+const WORLD: f64 = partition::WORLD as f64;
 const OFFSET: DVec2 = DVec2::new(97. * 1024., 61. * 1024.);
 const SIZE: Vec2 = Vec2::new(4608., 2048.);
 fn project(lon: f64, lat: f64) -> DVec2 {
-    DVec2::new(
-        (lon + 180.) / 360.,
-        (1. - lat.to_radians().tan().asinh() / std::f64::consts::PI) * 0.5,
-    ) * WORLD
+    DVec2::from_array(partition::project(lon, lat))
 }
 fn coord(p: DVec2) -> DVec2 {
     DVec2::new(
@@ -70,6 +69,7 @@ struct Visible {
 }
 #[derive(Resource)]
 pub struct Atlas {
+    local: local_index::LocalIndex,
     active: bool,
     map: bool,
     places: Vec<(&'static str, &'static str, DVec2)>,
@@ -98,6 +98,7 @@ impl Default for Atlas {
         let places = data::places();
         let index = places.iter().position(|p| p.1 == "Jakarta").unwrap();
         Self {
+            local: default(),
             active: false,
             map: true,
             pos: places[index].2,
@@ -222,6 +223,7 @@ fn toggle(
             commands.entity(id).despawn();
         }
         a.active = false;
+        a.local = default();
         a.visible.clear();
         a.jobs.clear();
         a.tiles.clear();
@@ -514,6 +516,7 @@ fn stream(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut transforms: Query<&mut Transform, (With<National>, With<Mesh3d>)>,
+    keys: Res<ButtonInput<KeyCode>>,
 ) {
     if a.map {
         return;
@@ -521,7 +524,7 @@ fn stream(
     let a = &mut *a;
     let here = a.pos.as_ivec2();
     let scale = a.scale();
-    let near = |c: IVec2| (c - here).abs().max_element() <= 3;
+    let near = |c: IVec2| (c - here).abs().max_element() <= RADIUS;
     a.visible.retain(|&c, v| {
         if near(c) && a.tiles.contains_key(&(c / 8)) {
             true
@@ -532,13 +535,18 @@ fn stream(
     });
     a.jobs
         .retain(|&c, _| near(c) && a.tiles.contains_key(&(c / 8)));
-    let mut wanted = vec![];
-    for y in -3..=3 {
-        for x in -3..=3 {
-            wanted.push(here + IVec2::new(x, y))
-        }
-    }
-    wanted.sort_by_key(|c| (*c - here).length_squared());
+    let center = Cell {
+        x: here.x as u32,
+        y: here.y as u32,
+    };
+    a.local.update(center, keys.just_pressed(KeyCode::KeyI));
+    let Ok(cells) = center.window(RADIUS) else {
+        return;
+    };
+    let wanted: Vec<_> = cells
+        .into_iter()
+        .map(|c| IVec2::new(c.x as i32, c.y as i32))
+        .collect();
     a.tiles.retain(|k, _| wanted.iter().any(|c| *c / 8 == *k));
     a.loading.retain(|k, task| {
         if let Some(t) = block_on(poll_once(task)) {
@@ -761,7 +769,8 @@ fn draw(
                 ll.y, ll.x, h
             ),
             format!(
-                "{text}\nWASD  gerak     Shift  cepat     Tahan klik kanan  lihat     Q / E  turun / naik     F  jalan / terbang     M  atlas     F10  kembali"
+                "{}{text}\nWASD  gerak     Shift  cepat     Tahan klik kanan  lihat     Q / E  turun / naik     F  jalan / terbang     M  atlas     F10  kembali",
+                a.local.line
             ),
         )
     };

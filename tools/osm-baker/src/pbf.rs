@@ -18,32 +18,28 @@ pub fn read_pbf_aoi(path: &Path, bbox: GeoBbox) -> Result<RawMap, String> {
     let reader1 = ElementReader::from_path(path).map_err(|e| format!("gagal buka PBF: {e}"))?;
     reader1
         .for_each(|el| match el {
-            Element::Node(n) => {
-                if bbox.contains(n.lat(), n.lon()) {
-                    let pos = proj.project(n.lat(), n.lon());
-                    node_coords.insert(n.id(), pos);
-                    let tags = collect_tags(n.tags(), &mut source_names);
-                    if is_interesting_poi(&tags) {
-                        pois.push(RawPoi {
-                            pos,
-                            tags,
-                            fictional_name: None,
-                        });
-                    }
+            Element::Node(n) if bbox.contains(n.lat(), n.lon()) => {
+                let pos = proj.project(n.lat(), n.lon());
+                node_coords.insert(n.id(), pos);
+                let tags = collect_tags(n.tags(), &mut source_names);
+                if is_interesting_poi(&tags) {
+                    pois.push(RawPoi {
+                        pos,
+                        tags,
+                        fictional_name: None,
+                    });
                 }
             }
-            Element::DenseNode(n) => {
-                if bbox.contains(n.lat(), n.lon()) {
-                    let pos = proj.project(n.lat(), n.lon());
-                    node_coords.insert(n.id(), pos);
-                    let tags = collect_tags(n.tags(), &mut source_names);
-                    if is_interesting_poi(&tags) {
-                        pois.push(RawPoi {
-                            pos,
-                            tags,
-                            fictional_name: None,
-                        });
-                    }
+            Element::DenseNode(n) if bbox.contains(n.lat(), n.lon()) => {
+                let pos = proj.project(n.lat(), n.lon());
+                node_coords.insert(n.id(), pos);
+                let tags = collect_tags(n.tags(), &mut source_names);
+                if is_interesting_poi(&tags) {
+                    pois.push(RawPoi {
+                        pos,
+                        tags,
+                        fictional_name: None,
+                    });
                 }
             }
             _ => {}

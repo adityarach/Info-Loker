@@ -17,6 +17,15 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let cmd = args.get(1).map(String::as_str).unwrap_or("");
     let res = match cmd {
+        #[cfg(feature = "pbf")]
+        "index" => {
+            let input = find_arg(&args, "--input").unwrap_or("data/indonesia-latest.osm.pbf");
+            let out = find_arg(&args, "--out").unwrap_or("data/indonesia-z17");
+            osm_baker::partition::build(Path::new(input), Path::new(out))
+                .map(|m| println!("{m:#?}"))
+                .map_err(|e| e.to_string())
+        }
+        "query" => query_index(&args).map_err(|e| e.to_string()),
         "demo-pack" => {
             let out = find_arg(&args, "--out")
                 .map(PathBuf::from)
@@ -51,7 +60,9 @@ fn main() {
                 }
             }
         }
-        _ => Err("Subcommand tersedia: demo-pack | bake-pbf | scan".into()),
+        _ => Err(
+            "Subcommand tersedia: demo-pack | bake-pbf | scan | index (fitur pbf) | query".into(),
+        ),
     };
 
     if let Err(e) = res {
@@ -64,6 +75,57 @@ fn find_arg<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.windows(2)
         .find(|w| w[0] == flag)
         .map(|w| w[1].as_str())
+}
+
+fn query_index(args: &[String]) -> std::io::Result<()> {
+    use osm_baker::partition::{Cell, Index, RADIUS, Window};
+    use std::io::{Error, ErrorKind};
+    let usage = || {
+        Error::new(
+            ErrorKind::InvalidInput,
+            "query [--index DIR] (--lat LAT --lon LON | --places places.tsv) [--radius 0..8] [--dump]",
+        )
+    };
+    let dir = find_arg(args, "--index").unwrap_or("data/indonesia-z17");
+    let mut window = Window::new(Index::open(Path::new(dir))?);
+    let radius = match find_arg(args, "--radius") {
+        Some(r) => r.parse().map_err(|_| usage())?,
+        None => RADIUS,
+    };
+    let mut run = |label: &str, lon: &str, lat: &str| -> std::io::Result<()> {
+        let center = Cell::at(
+            lon.parse().map_err(|_| usage())?,
+            lat.parse().map_err(|_| usage())?,
+        )?;
+        let start = std::time::Instant::now();
+        let stats = window.update(center, radius)?;
+        println!(
+            "{}",
+            serde_json::json!({"name":label,"cell":center,"stats":stats,"ms":start.elapsed().as_millis()})
+        );
+        if args.iter().any(|a| a == "--dump") {
+            for r in window.records() {
+                println!("{}", serde_json::to_string(r)?)
+            }
+        }
+        Ok(())
+    };
+    if let Some(places) = find_arg(args, "--places") {
+        for line in fs::read_to_string(places)?.lines() {
+            let fields: Vec<_> = line.split('\t').collect();
+            if fields.len() != 5 {
+                return Err(usage());
+            }
+            run(fields[2], fields[3], fields[4])?;
+        }
+        Ok(())
+    } else {
+        run(
+            "point",
+            find_arg(args, "--lon").ok_or_else(usage)?,
+            find_arg(args, "--lat").ok_or_else(usage)?,
+        )
+    }
 }
 
 fn run_demo_pack(out_dir: &Path) -> Result<(), String> {
