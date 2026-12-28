@@ -1,5 +1,6 @@
 //! National, player-centred desktop overworld. Coordinates are f64 in units
 //! of eight cells per z14 Web Mercator tile until the final camera transform.
+mod benchmark;
 mod data;
 mod effects;
 mod geofabrik;
@@ -188,6 +189,7 @@ pub fn city(a: Res<Atlas>) -> bool {
 }
 pub fn plugin(app: &mut App) {
     effects::plugin(app);
+    benchmark::plugin(app);
     app.init_resource::<Atlas>()
         .add_systems(PreUpdate, toggle.after(bevy::input::InputSystems))
         .add_systems(
@@ -433,6 +435,9 @@ impl Atlas {
     }
 }
 fn debug_view(view: &str) -> Option<(DVec2, f32, f32, f32)> {
+    parse_view(view, 3.)
+}
+fn parse_view(view: &str, min_altitude: f32) -> Option<(DVec2, f32, f32, f32)> {
     let mut fields = view.split_whitespace();
     let p = parse_point(fields.next()?)?;
     let altitude = fields.next()?.parse::<f32>().ok()?;
@@ -440,7 +445,7 @@ fn debug_view(view: &str) -> Option<(DVec2, f32, f32, f32)> {
     let pitch = fields.next()?.parse::<f32>().ok()?.to_radians();
     (fields.next().is_none()
         && data::inside(p)
-        && (3.0..=450.0).contains(&altitude)
+        && (min_altitude..=450.0).contains(&altitude)
         && yaw.is_finite()
         && (-0.9..=1.53).contains(&pitch))
     .then_some((p, altitude, yaw, pitch))
