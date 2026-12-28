@@ -1,0 +1,4 @@
+profile,run,frames,seconds,median_fps,mean_fps,p95_ms,edge_s,edge_max_ms,max_ms,max_at_s,over_50ms,min_cells,process_peak_gib
+standar,1,3595,60.015,60.03,59.9,17.34,39.682,20.31,40.02,50.14,0,42,6.69
+standar,2,3600,60.015,60.0,59.98,17.44,39.682,17.16,35.58,5.333,0,42,6.69
+standar,3,3598,60.015,59.99,59.95,17.27,39.682,18.54,25.09,44.249,0,42,6.69

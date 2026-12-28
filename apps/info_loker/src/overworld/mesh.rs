@@ -583,13 +583,9 @@ fn terrain_patch(
     } else {
         Surface::Grass
     };
-    if ponds.iter().any(|pond| pond.overlaps(a.xz(), c.xz())) {
-        ground::shore_patch(buf, t, [a, b, c, d], tint, surface, ponds, step);
-        return;
-    }
-    if step == 1 || (i > 0 && j > 0 && i + step < N && j + step < N) {
+    let shore = ponds.iter().any(|pond| pond.overlaps(a.xz(), c.xz()));
+    if shore || step == 1 || (i > 0 && j > 0 && i + step < N && j + step < N) {
         let offset = buf.colors.len();
-        buf.textured([a, b, c, d], tint, surface);
         // Blend the four neighbouring land-use samples at each grid vertex.
         // Use shared samples rather than a sharp 6 m staircase at park edges.
         let corner = |x: usize, y: usize| {
@@ -599,13 +595,33 @@ fn terrain_patch(
                 (ground(y0 + x0) + ground(y0 + x1) + ground(y1 + x0) + ground(y1 + x1)) * 0.25,
             )
         };
-        let [a, b, c, d] = [
+        let [nw, sw, se, ne] = [
             corner(i, j),
             corner(i, j + step),
             corner(i + step, j + step),
             corner(i + step, j),
         ];
-        buf.colors[offset..].copy_from_slice(&[a, b, c, c, d, a]);
+        if shore {
+            ground::shore_patch(buf, t, [a, b, c, d], tint, surface, ponds, step);
+            // Preserve the original terrain's colour gradient at each
+            // new cut vertex, using the same NW-SE triangle diagonal.
+            for (pos, rgba) in buf.pos[offset..].iter().zip(&mut buf.colors[offset..]) {
+                let q = ((Vec2::new(pos[0], pos[2]) - a.xz()) / (c.xz() - a.xz()))
+                    .clamp(Vec2::ZERO, Vec2::ONE);
+                let (side, u, v) = if q.x > q.y {
+                    (ne, q.x, q.y)
+                } else {
+                    (sw, q.y, q.x)
+                };
+                *rgba = std::array::from_fn(|k| {
+                    ((1. - u) * nw[k] as f32 + (u - v) * side[k] as f32 + v * se[k] as f32).round()
+                        as u8
+                });
+            }
+        } else {
+            buf.textured([a, b, c, d], tint, surface);
+            buf.colors[offset..].copy_from_slice(&[nw, sw, se, se, ne, nw]);
+        }
         return;
     }
     let uv = |v: Vec3| {

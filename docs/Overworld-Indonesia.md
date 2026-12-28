@@ -21,6 +21,12 @@ Terrain memakai format Terrarium dengan elevasi meter = 256R + G + B/256 − 327
 
 Bangunan mengikuti tapak poligon dengan lubang, tinggi tampilan dan ketinggian dasar yang tersedia. Fasad, pintu, bidang jendela, kanopi, atap dan vegetasi merupakan interpretasi prosedural. Toko dan masjid memakai klasifikasi POI yang berada dalam poligon. Acuan bentuk mencakup [studi fasad ruko](https://journal.lppmunindra.ac.id/index.php/Jurnal_Desain/article/download/26349/7478), [Monas dari Kementerian Kebudayaan](https://museum.kemenbud.go.id/museum/profile/monumen%2Bnasional) dan [detail api dari Dinas Kebudayaan Jakarta](https://dinaskebudayaan.jakarta.go.id/cagar-budaya/bangunan/monumen-nasional/). Tinggi dan warna bangunan lain tidak diverifikasi satu per satu.
 
+### Tanah dan tapak 7.1.02
+
+[Pemeriksaan Fatmawati dan Yogyakarta](../screenshots/overworld/7.1.02/README.md) membedakan data sumber dan hasil perkiraan. Permukaan jalan dasar dipotong mengikuti segitiga DEM. Jalan selebar maksimal 5,2 m juga dipotong pada pertemuan dengan tapak bangunan dasar. Tepi pendekat dan sambungan trotoar masih perlu diperiksa terpisah. Lantai bangunan memakai elevasi maksimum yang diambil di tepi dan bagian dalam tapak, sedangkan dinding dilanjutkan ke bawah titik terendah.
+
+Pada indeks Geofabrik, `bridge=yes` dan urutan `layer` membedakan jalan layang serta rel MRT di atas jalan bawah. Tinggi dek, ramp, pembatas tepi dan penyangga diperkirakan. Pijakan jalan bawah tetap terpisah dari jalan tol dan rel. Pembatas OSM dengan layer bukan nol tidak dipasang di tanah. Untuk kolam kecil yang seluruh poligonnya berada di satu petak z14, generator dapat memotong tanah dan membentuk bidang air datar. Lihat [batas penerapan](../screenshots/overworld/7.1.02/README.md#sumber-dan-perkiraan).
+
 ### Arsitektur prosedural
 
 Generator mempertahankan tapak OSM, lubang halaman dan batas tabrakan. Pada mode Geofabrik, `building:material`, `building:colour`, `roof:material`, `roof:colour`, `roof:shape`, `building:levels` dan tinggi dipakai bila tersedia. Jumlah lantai visual dibatasi oleh tinggi bersih setelah ruang atap diperhitungkan. Pada masjid sederhana, kubah dimasukkan ke tinggi total. Atap datar eksplisit dan tapak berhalaman tidak diberi kubah otomatis.

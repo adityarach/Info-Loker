@@ -20,7 +20,9 @@ Peta dan minimap mengikuti geometri distrik. Rute angkot dan ambulans memakai la
 
 [Rencana 21 langkah](docs/10-Realisme-Overworld.md#urutan-kerja) · [Progres, bukti dan kekurangan](docs/10-Realisme-Overworld.md#catatan-progres) · [Kriteria selesai](docs/10-Realisme-Overworld.md#aturan-penilaian)
 
-**7.1.01 selesai untuk pengukuran awal.** Lihat [laporan koridor TB Simatupang](screenshots/overworld/7.1.01/README.md), [video 60 detik](screenshots/overworld/7.1.01/jakarta-standar.mp4) dan [hasil sembilan lintasan](screenshots/overworld/7.1.01/hasil.csv). Langkah berikutnya memeriksa geometri tanah dan tapak. Setiap langkah dinilai lewat hasil visual, gerak, performa dan pengujian teknis. Riwayat tersimpan di dokumen progres, termasuk percobaan yang gagal atau perlu revisi.
+**7.1.02 selesai untuk geometri dasar pada sampel.** JORR dan rel MRT kini terpisah dari jalan bawah. Tapak bangunan membatasi paving gang dan kolam kecil mendapat permukaan datar. [Laporan dan 11 pasangan kamera](screenshots/overworld/7.1.02/README.md) · [Denah OSM](screenshots/overworld/7.1.02/denah.svg) · [Video 60 detik](screenshots/overworld/7.1.02/jakarta-standar.mp4). P95 standar 17,34 ms pada Intel Arc. Tinggi dek dan lokasi pilar masih perkiraan. Berikutnya 7.1.03 membahas sambungan jalan, termasuk ujung trotoar Fatmawati dan celah tipis di Malioboro.
+
+**7.1.01** menyimpan [pembanding TB Simatupang](screenshots/overworld/7.1.01/README.md), [video awal](screenshots/overworld/7.1.01/jakarta-standar.mp4) dan [sembilan lintasan awal](screenshots/overworld/7.1.01/hasil.csv).
 
 ## Tahap 7 · Jalan dan pencahayaan di Jelajah Indonesia
 
