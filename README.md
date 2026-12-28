@@ -14,6 +14,14 @@ Peta dan minimap mengikuti geometri distrik. Rute angkot dan ambulans memakai la
 
 (Prototipe peta OSM v0.6 tersimpan aman di branch `archive/v0.6-osm-prototype`. Screenshot terbaru selalu menggantikan versi lama di folder **`screenshots/`**.)
 
+## Tahap 7.1 · Realisme visual Overworld desktop
+
+**Target visual tahap 7 belum tercapai.** Kanstin dan riak air sudah terlihat pada gambar uji. Fasad masih berulang, tajuk pohon bersudut dan langit tampak rata. Kelancaran di rute yang sama serta kualitas malam dan hujan belum terverifikasi.
+
+[Rencana 21 langkah](docs/10-Realisme-Overworld.md#urutan-kerja) · [Progres, bukti dan kekurangan](docs/10-Realisme-Overworld.md#catatan-progres) · [Kriteria selesai](docs/10-Realisme-Overworld.md#aturan-penilaian)
+
+Urutan kerja dimulai dengan merekam kondisi awal di TB Simatupang. Setiap langkah dinilai lewat hasil visual, gerak, performa dan pengujian teknis. Riwayat tersimpan di dokumen progres, termasuk percobaan yang gagal atau perlu revisi.
+
 ## Tahap 7 · Jalan dan pencahayaan di Jelajah Indonesia
 
 **Desktop Windows · 28 Desember 2026.** Tekan **F10**, pilih pusat provinsi dan tekan **Enter**. Untuk mencoba lokasi tertentu, tekan **G**, ketik `-7.79557, 110.36548` lalu tekan **Enter** dua kali. Lihat [trotoar di Malioboro](screenshots/overworld_Malioboro_stage7.png) dan [pantulan air di Yogyakarta](screenshots/overworld_Water_stage7.png). Tahap ini berfokus pada lingkungan 3D di F10. NPC, kendaraan dan alur karier tetap di sesi permainan asal.
@@ -41,7 +49,7 @@ $env:INFO_LOKER_FX = 'standar'
 
 ### Teknik render yang dipakai
 
-Kolom profil menunjukkan tingkat minimum. Efek yang memerlukan objek tertentu atau arah cahaya tertentu hanya terlihat dalam kondisi yang sesuai.
+Tabel ini mencatat implementasi di kode. Dampak visual tiap teknik masih perlu dibuktikan secara terpisah. Kolom profil menunjukkan tingkat minimum. Efek yang memerlukan objek tertentu atau arah cahaya tertentu hanya terlihat dalam kondisi yang sesuai.
 
 | No. | Teknik | Profil | Penerapan di F10 |
 |---|---|---|---|
@@ -234,6 +242,7 @@ Untuk uji render, set `INFO_LOKER_DEBUG` ke `langit`, `langit_senja`, `langit_ma
 | 7 | [Playbook Pengembangan oleh AI](docs/07-AI-Development-Playbook.md) | Pembagian peran AI vs Anda, alur kerja, pagar pengaman, definisi selesai | Semua |
 | 8 | [Kepatuhan, Lisensi & Satir Berani](docs/08-Legal-Compliance-Satire.md) | ODbL, privasi, IGRS, batas merah satir, hak cipta, daftar periksa rilis | Pemilik produk, legal |
 | 9 | [Rencana Spike G0](docs/09-Spike-Plan-G0.md) | Pertanyaan, jadwal, skenario uji, kriteria GO/NO-GO untuk Rust + peta OSM | Engineer / AI |
+| 10 | [Realisme Overworld desktop](docs/10-Realisme-Overworld.md) | Urutan tahap 7.1, perbandingan render, hasil pengukuran dan catatan revisi | Pemilik produk, dev, artis, QA |
 
 ## Keputusan Kunci (ringkas)
 

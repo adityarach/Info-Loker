@@ -7,6 +7,12 @@ Dokumen terkait: [BRD](01-BRD.md) · [PRD](02-PRD.md) · [Blueprint](03-Blueprin
 
 ---
 
+## Prioritas aktif · 28 Desember 2026
+
+Untuk Jelajah Indonesia, ikuti [rencana visual desktop tahap 7.1](10-Realisme-Overworld.md). Nomor tahap ini mengikuti perkembangan Overworld F10 dan terpisah dari penomoran fase produk di bawah. Dahulukan desktop Windows. Jadwal web dan mobile di bagian lama tetap tersimpan sebagai riwayat perencanaan.
+
+Kerjakan satu langkah pada satu waktu. Catat [progres, bukti dan kekurangan](10-Realisme-Overworld.md#catatan-progres) setelah setiap sesi. Hasil tes teknis, kesesuaian visual dan kelancaran dilaporkan terpisah.
+
 ## 0. Catatan: Mode Solo (keputusan terkunci)
 
 Pembuat tunggal berarti **aset 3D, kode, desain, dan musik** semuanya antre di satu orang. Penyesuaian wajib:
@@ -212,6 +218,8 @@ Paket jalur baru (Digital/Kreator, Hiburan, Politik-satir), event musiman (Lebar
 4. Keputusan G0 + perbarui ADR.
 
 ## 5. Definition of Done (per tugas)
+
+Untuk pekerjaan visual F10, terapkan juga [aturan penilaian tahap 7.1](10-Realisme-Overworld.md#aturan-penilaian). Bandingkan gambar dari kamera yang sama, periksa gerak dan laporkan kekurangan yang masih terlihat.
 
 - Memenuhi acceptance criteria yang terkait (PRD).
 - Kode: lint & typecheck lulus; tes relevan hijau; ulasan kode (self-review atau pasangan).
