@@ -29,7 +29,11 @@ fn classify(r: &Record) -> Option<Feature> {
     let tag = |k| r.tag(k).unwrap_or("");
     let yes = |k| !matches!(tag(k), "" | "no" | "false" | "0");
     let number = |k| metres(tag(k));
-    let shop = yes("shop") || matches!(tag("amenity"), "restaurant" | "cafe" | "fast_food");
+    let food = matches!(
+        tag("amenity"),
+        "restaurant" | "cafe" | "fast_food" | "food_court"
+    ) || tag("shop") == "food";
+    let shop = yes("shop") || food;
     let mosque = tag("building") == "mosque"
         || (tag("amenity") == "place_of_worship" && tag("religion") == "muslim");
     let mut f = Feature {
@@ -57,7 +61,7 @@ fn classify(r: &Record) -> Option<Feature> {
             f.kind = "muslim".into();
             ("poi", "place_of_worship")
         } else if shop {
-            ("poi", "shop")
+            ("poi", if food { "food" } else { "shop" })
         } else {
             return None;
         }
@@ -92,12 +96,23 @@ fn classify(r: &Record) -> Option<Feature> {
         f.roof_height = number("roof:height");
         f.kind = tag("roof:shape").to_owned();
         f.surface = tag("roof:material").to_owned();
+        f.wall = tag("building:material").to_owned();
+        let paint = |uk, us| {
+            super::materials::osm_color(tag(uk)).or_else(|| super::materials::osm_color(tag(us)))
+        };
+        f.wall_color = paint("building:colour", "building:color");
+        f.roof_color = paint("roof:colour", "roof:color");
+        f.levels = levels.map(|n| n.round().clamp(1., 120.) as u8);
         (
             "building",
             if mosque {
                 "mosque"
+            } else if food {
+                "food"
             } else if shop || matches!(tag("building"), "retail" | "shop") {
                 "shop"
+            } else if yes("office") && tag("building") == "yes" {
+                "office"
             } else {
                 tag("building")
             },
@@ -407,6 +422,32 @@ mod tests {
                 .collect(),
         }
     }
+    #[test]
+    fn architectural_tags_survive_classification() {
+        let f = classify(&way(&[
+            ("building", "yes"),
+            ("building:material", "brick"),
+            ("building:colour", "#A34"),
+            ("roof:color", "#5094AA"),
+            ("building:levels", "2"),
+            ("amenity", "fast_food"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            (f.wall_color, f.roof_color, f.levels),
+            (Some(0xaa3344), Some(0x5094aa), Some(2))
+        );
+        assert_eq!((f.class.as_str(), f.wall.as_str()), ("food", "brick"));
+        let f = classify(&way(&[
+            ("building", "industrial"),
+            ("building:colour", "invalid"),
+            ("roof:colour", "red"),
+        ]))
+        .unwrap();
+        assert_eq!(f.wall_color, None);
+        assert!(f.roof_color.is_some());
+    }
+
     #[test]
     fn dimensions_and_layers() {
         let b = classify(&way(&[

@@ -2,13 +2,13 @@
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 OUT = Path(__file__).resolve().parents[1] / "apps/info_loker/src/overworld"
 N = 224
 rng = np.random.default_rng(304751)
 y, x = np.indices((N, N))
-atlas = np.zeros((1024, 1024, 3), dtype=np.uint8)
+atlas = np.zeros((1792, 1024, 3), dtype=np.uint8)
 orm = np.zeros_like(atlas)
 
 
@@ -49,9 +49,26 @@ put(2, tile + 22*(v == 14) - 62*(v < 2) - 42*(u == 0), 170+cloud*9, ao=np.where(
 def glazing(k, panes, shop=False):
     frame = (x < 9) | (x >= N-9) | (y < 9) | (y >= N-9) | (abs(y-48)<4)
     frame |= (x % (N//panes)) < (4 if panes > 4 else 7)
-    gleam = np.clip(1.1 - y/200 + cloud*.035 + ((x+y*.54) % 134 < 21) * .17, .2, 1.25)
-    rgb = np.array([117, 158, 174]) * gleam[..., None]
+    # Soft sky, neighbouring eaves and curtains behind individual panes.
+    gleam = np.clip(1.08 - y/235 + cloud*.038, .25, 1.16)
+    rgb = np.array([114, 151, 161]) * gleam[..., None]
+    eaves = y > (114 + noise(15)[0]*6 + 13*np.sin(x/34))
+    rgb[eaves] *= [.69, .72, .67]
+    if panes == 2:
+        curtain = (y>51) & (np.minimum(x,N-x)<(36+13*np.cos(y/34)))
+        folds = .81 + .13*np.sin(x*.63 + y*.04) + grain*.02
+        rgb[curtain] = (np.array([184, 169, 144])*folds[..., None])[curtain]
+        rgb[(x>113) & ~curtain] *= .83
+    if shop:
+        for level in (154, 202):
+            for i in range(18):
+                a = 10 + i*8
+                h = int(rng.integers(10, 32))
+                rgb[level-h:level, a:a+6] = rng.choice([50, 90, 135], size=3)
+            rgb[level:level+4, :163] = [69, 65, 54]
     rgb[frame] = [54, 56, 51]
+    rgb[(x% (N//panes)==5) & frame] = [107, 107, 101]
+    rgb[(y==50) | (y==7)] = [130, 129, 110]
     rgb[(y > 213) & (y < 219)] = [220, 215, 193]
     if panes == 8:
         # Independent bays with recessed mullions, lintels and drawn blinds.
@@ -101,5 +118,119 @@ ripples = noise(24)[(y*3)%N, x//3]
 put(13, 226+14*ripples+cloud*6, 65+ripples*14)
 put(14, 225+grain*4+24*np.sin(2*np.pi*x/8)+cloud*6, 147, 149)
 glazing(15, 8)
+
+# Architectural surfaces. The nominal width is fitted to each facade bay in Rust.
+mortar = (y % 12 < 1) | ((x + 12*(y//12 % 2)) % 24 < 1)
+firing = rng.normal(0, 9, (19, 10))[y//12, (x + 12*(y//12 % 2))//24]
+brick = (222 + firing + grain*9 + cloud*8)[..., None] * np.array([1., .94, .88])
+brick[mortar] = [162, 165, 167]
+put(16, brick, 224, ao=np.where(mortar, 185, 255))
+boards = 225 + grain*6 + 13*noise(43)[y//8, x] + rng.normal(0, 8, 16)[x//14]
+put(17, boards - 89*(x%14 == 0) + 24*(x%14 == 1), 186, ao=np.where(x%14 == 0, 156, 255))
+
+
+def panel(base):
+    im = Image.new("RGB", (N, N), base)
+    return im, ImageDraw.Draw(im)
+
+
+def bake(k, im, rough=169, metal=0):
+    rgb = np.asarray(im).astype(float)
+    # Contact shadow under the lintel and small variations in paint.
+    rgb += (grain*3 + cloud*3 - 32*np.exp(-y/15))[..., None]
+    put(k, rgb, rough, metal, ao=245-54*np.exp(-y/9))
+
+
+def label(draw, text, pos, size, ink):
+    font = ImageFont.truetype(str(OUT.parents[1] / "assets/fonts/Poppins-Bold.ttf"), size)
+    draw.text(pos, text, font=font, fill=ink, anchor="mm")
+
+
+# Timber jalousies with transom, sunlit slats and a deep reveal.
+im, d = panel("#493228")
+for a in [9, 115]:
+    d.rectangle((a, 8, a+99, 214), fill="#291f1b", outline="#ad7950", width=4)
+    for i in range(4):
+        d.rectangle((a+8+i*22, 14, a+25+i*22, 41), fill="#7e9996", outline="#38271f", width=2)
+    for j in range(55, 201, 9):
+        d.rectangle((a+8, j, a+91, j+6), fill="#866044")
+        d.line((a+8, j, a+91, j), fill="#c6966a", width=2)
+    d.rectangle((a+4, 45, a+95, 51), fill="#b48361")
+bake(18, im)
+
+# Punched ventilation blocks with deep openings.
+im, d = panel("#c7b697")
+for j in range(0, N, 56):
+    for i in range(0, N, 56):
+        d.rectangle((i, j, i+55, j+55), outline="#8c7d6a", width=2)
+        for u, v in ((14, 14), (42, 14), (14, 42), (42, 42)):
+            d.ellipse((i+u-10, j+v-10, i+u+10, j+v+10), fill="#382f28", outline="#e7dac6", width=2)
+bake(19, im, 224)
+# Garage/loading bay, galvanized slats and a recessed handle.
+im, d = panel("#343b40")
+for j in range(6, 214, 6):
+    d.rectangle((7, j, 216, j+4), fill="#a2adb1")
+    d.line((7, j, 216, j), fill="#ccd0d1")
+d.rectangle((94, 174, 130, 182), fill="#394448", outline="#cdd1d7")
+bake(20, im, 153, 155)
+
+# Paired arch, carved surround and transom.
+im, d = panel("#f5ecd4")
+for inset, ink in [(1, "#b69b4e"), (6, "#266960"), (12, "#e2cb8e"), (17, "#213d3d")]:
+    d.polygon([(inset, 223), (inset, 85), (inset+8, 62), (inset+30, 42),
+               (112, inset), (193-inset, 42), (215-inset, 62), (223-inset, 85),
+               (223-inset, 223)], fill=ink)
+for i in range(25, 205, 22):
+    d.line((112, 29, i, 94), fill="#caaf62", width=2)
+for a in [20, 114]:
+    d.rectangle((a, 94, a+89, 222), fill="#563c2b", outline="#b18a4e", width=3)
+    d.rectangle((a+8, 102, a+81, 209), outline="#977045", width=3)
+bake(21, im)
+
+# Generic frontage only for a mapped food or retail business.
+for k, name, bg in [(22, "WARUNG", "#a33d20"), (23, "TOKO", "#126166")]:
+    im, d = panel("#38312b")
+    d.rectangle((0, 0, 223, 49), fill=bg, outline="#ffcf67", width=3)
+    label(d, name, (111, 24), 35, "#fff4cf")
+    for j in range(3):
+        top = 82 + j*31
+        for i in range(12):
+            h = int(rng.integers(9, 23))
+            ink = rng.choice(["#a1af95", "#e6c266", "#a3603b", "#e5cdaa", "#618795"])
+            d.rectangle((7+10*i, top-h, 14+10*i, top), fill=ink)
+        d.rectangle((4, top, 130, top+3), fill="#95714d")
+    d.rectangle((4, 150, 132, 222), fill=bg, outline="#c49d68", width=4)
+    for a in (0, 63, 130, 214):
+        d.rectangle((a, 48, a+5, 220), fill="#d9cdb4")
+    for j in range(53, 214, 6):
+        d.rectangle((183, j, 213, j+4), fill="#918e7e")
+    d.rectangle((1, 216, 222, 223), fill="#a7927e")
+    bake(k, im)
+
+# Curtain wall unit for modern offices.
+im, d = panel("#2f3b44")
+for a in (4, 77, 150):
+    for j in range(7, 196):
+        v = int(89 - j*.33 + (a==77)*17 + 13*((j//31)%2))
+        d.line((a, j, a+68, j), fill=(v, v+42, v+61))
+    d.line((a, 8, a, 196), fill="#bccacb", width=2)
+d.rectangle((3, 198, 220, 220), fill="#697b80")
+bake(24, im, np.where(y<197, 63, 145), 25)
+
+# Modern timber door with narrow glass sidelight.
+im, d = panel("#353132")
+for j in range(9, 216, 12):
+    d.rectangle((9, j, 143, j+10), fill="#916045")
+d.rectangle((153, 9, 215, 215), fill="#697d80", outline="#161f23", width=3)
+for j in range(15, 215, 38):
+    d.line((153, j, 215, j), fill="#33332f", width=3)
+d.rectangle((125, 61, 129, 169), fill="#e2dbcb")
+bake(25, im, np.where(x>152, 60, 170))
+
+# Slim masonry courses used on plinths, and painted wall with capped base.
+courses = 220 + rng.normal(0, 14, (29, 9))[y//8, (x+14*(y//8%2))//28]
+put(26, courses + grain*8 - 39*(y%8==0), 225)
+base = 240 + grain*6 + cloud*6 - stain*.35 - 25*np.exp(-y/18)
+put(27, base - 56*(y>184) - 34*(abs(y-184)<2) + 18*(y==181), 218)
 for name, pixels in (("albedo", atlas), ("orm", orm)):
     Image.fromarray(pixels).save(OUT / f"{name}.png")

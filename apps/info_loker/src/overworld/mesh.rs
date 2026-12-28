@@ -197,334 +197,10 @@ impl StreetEdges {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn building(
-    buf: &mut Batch,
-    t: &Tile,
-    f: &Feature,
-    rings: &[Vec<Vec2>],
-    center: Vec2,
-    monas: Option<Vec2>,
-    pois: &[(&str, Vec2)],
-    roads: &StreetEdges,
-) {
-    let ring = &rings[0];
-    let mut z = f32::INFINITY;
-    let mut floor = 0.0_f32;
-    for &p in ring {
-        let h = t.height(p);
-        z = z.min(h);
-        floor = floor.max(h)
-    }
-    let monument = monas.filter(|p| p.distance(center) < 52.);
-    if let Some(p) = monument {
-        floor = t.height(p);
-        if f.height >= 108. {
-            if f.height == 132. {
-                obelisk(buf, p, floor);
-            }
-            return;
-        }
-    }
-    let base = floor + f.base.clamp(0., 700.);
-    let height = if f.height > 0. {
-        f.height.min(800.).max(f.base + 0.2)
-    } else {
-        f.base + 3.6
-    };
-    let peak = floor + height;
-    let salt = (center.x * 39. + center.y * 997.) as usize;
-    let style = pois
-        .iter()
-        .find(|(_, p)| contains(ring, *p) && !rings[1..].iter().any(|r| contains(r, *p)))
-        .map_or("", |e| e.0);
-    let shop = f.class == "shop" || style == "shop";
-    let mosque = f.class == "mosque" || style == "mosque";
-    let walls = if monument.is_some() {
-        color(0xf5eee2)
-    } else {
-        color([0xe1c9a5, 0xe4dfd0, 0xb3cac2, 0xddd5c9, 0xefdbab, 0xbac6ce][salt % 6])
-    };
-    let roof_color = if monument.is_some() {
-        color(0xe2dece)
-    } else if mosque {
-        color(0x399482)
-    } else if height > 11. || shop {
-        color(0xaab5b7)
-    } else {
-        color([0xb35839, 0x904935, 0xb07148, 0x706761, 0x8a5550][salt % 5])
-    };
-    let metal = matches!(
-        f.surface.as_str(),
-        "metal" | "metal_sheet" | "zinc" | "corrugated_metal" | "tin"
-    ) || (f.surface.is_empty()
-        && matches!(f.class.as_str(), "warehouse" | "industrial" | "shed"));
-    let roof_finish = if metal {
-        Surface::Zinc
-    } else if f.surface == "concrete" {
-        Surface::Plaster
-    } else {
-        Surface::Tile
-    };
-    let roof_color = if metal {
-        color([0xa7adae, 0xb8bdb9, 0x95a3ae][salt % 3])
-    } else {
-        roof_color
-    };
-    let pitched = f.kind != "flat"
-        && !mosque
-        && monument.is_none()
-        && f.base == 0.
-        && rings.len() == 1
-        && ring.len() >= 4
-        && ring.len() <= 10
-        && (!shop || matches!(f.kind.as_str(), "gabled" | "hipped"))
-        && (height < 11. || f.roof_height.is_some())
-        && edges(ring).all(|(a, b)| (b - a).perp_dot(center - a) >= 0.);
-    let rise = if pitched {
-        f.roof_height
-            .unwrap_or_else(|| (area(ring).sqrt() * 0.2).clamp(0.85, 3.8))
-            .min((height - 2.8).max(0.))
-    } else {
-        0.
-    };
-    let top = peak - rise;
-    // A ridge between the short ends of a four-sided house avoids a
-    // pyramid roof on every long, narrow Indonesian lot.
-    let ridge = pitched && ring.len() == 4 && f.kind != "pyramidal" && rise > 0.;
-    if ridge {
-        let i = usize::from(ring[0].distance_squared(ring[1]) > ring[1].distance_squared(ring[2]));
-        let [a, b, c, d] = [0, 1, 2, 3].map(|j| ring[(i + j) % 4]);
-        let end_a = (a + b) * 0.5;
-        let end_b = (c + d) * 0.5;
-        let gable = f.kind == "gabled" || (f.kind.is_empty() && salt.is_multiple_of(3));
-        let inset = if gable {
-            0.
-        } else {
-            (a.distance(b) * 0.46 / end_a.distance(end_b).max(0.1)).min(0.48)
-        };
-        let u = xyz(end_a.lerp(end_b, inset), peak);
-        let v = xyz(end_b.lerp(end_a, inset), peak);
-        let end = if gable { walls } else { roof_color };
-        let cap = if gable { Surface::Plaster } else { roof_finish };
-        buf.face([xyz(a, top), xyz(b, top), u], end, cap);
-        buf.face([xyz(c, top), xyz(d, top), v], end, cap);
-        let uv = [
-            roof_finish.uv(0., 1.),
-            roof_finish.uv(1., 1.),
-            roof_finish.uv(1. - inset, 0.),
-            roof_finish.uv(inset, 0.),
-        ];
-        buf.mapped([xyz(b, top), xyz(c, top), v, u], roof_color, uv);
-        buf.mapped([xyz(d, top), xyz(a, top), u, v], roof_color, uv);
-    }
-    let front = if buf.lod == Lod::Near && f.base == 0. {
-        roads.frontage(ring, center)
-    } else {
-        None
-    };
-    for (r_index, r) in rings.iter().enumerate() {
-        for (edge, (a, b)) in edges(r).enumerate() {
-            let facing = r_index == 0 && front == Some(edge);
-            let len = a.distance(b);
-            if len < 0.01 {
-                continue;
-            }
-            let dir = (b - a) / len;
-            let out = -dir.perp();
-            buf.facade(
-                a,
-                b,
-                if f.base > 0. { base } else { z - 0.35 },
-                top,
-                walls,
-                Surface::Plaster,
-            );
-            if pitched && !ridge {
-                buf.face(
-                    [xyz(a, top), xyz(b, top), xyz(center, peak)],
-                    roof_color,
-                    roof_finish,
-                );
-            }
-            if buf.lod == Lod::Far
-                || monument.is_some()
-                || len < 2.8
-                || top - base < 2.65
-                || len > 180.
-            {
-                continue;
-            }
-            if buf.lod == Lod::Mid && top - base < 3. && !shop {
-                continue;
-            }
-            if buf.lod == Lod::Mid || (!facing && len >= 8.) {
-                // One recessed colour band in place of individual shop fronts.
-                buf.facade(
-                    a + dir * 0.5 + out * 0.07,
-                    b - dir * 0.5 + out * 0.07,
-                    base + 0.7,
-                    base + 2.53,
-                    color(0xe4eef5),
-                    Surface::Windows,
-                );
-                if buf.lod == Lod::Mid {
-                    continue;
-                }
-            }
-            let bays = if !facing && len >= 8. {
-                0
-            } else {
-                (len / 3.4).round().clamp(1., 14.) as usize
-            };
-            let span = len / bays.max(1) as f32;
-            for i in 0..bays {
-                let p = a + dir * (i as f32 * span) + out * 0.055;
-                let door = facing && i == bays / 2;
-                let storefront = shop && facing;
-                let width = if storefront {
-                    span * 0.92
-                } else if door {
-                    1.18
-                } else {
-                    (span * 0.58).min(2.4)
-                };
-                let mid = p + dir * span * 0.5;
-                let finish = if storefront {
-                    Surface::Storefront
-                } else if door {
-                    Surface::Door
-                } else {
-                    Surface::Window
-                };
-                let sill = if door || storefront { 0. } else { 0.88 };
-                let shade = if (salt + i).is_multiple_of(3) {
-                    0.86
-                } else {
-                    1.
-                };
-                buf.facade(
-                    mid - dir * width * 0.5,
-                    mid + dir * width * 0.5,
-                    base + sill,
-                    base + 2.38,
-                    Vec3::splat(shade),
-                    finish,
-                );
-                if (storefront || door) && top - base >= 2.75 {
-                    let h = base + 2.72;
-                    let depth = if storefront { 0.95 } else { 0.72 };
-                    let left = if storefront { p } else { mid - dir * 0.93 };
-                    let right = if storefront {
-                        p + dir * span
-                    } else {
-                        mid + dir * 0.93
-                    };
-                    let tip = out * depth;
-                    let tint = if storefront { Vec3::ONE } else { roof_color };
-                    let cover = if storefront {
-                        Surface::Awning
-                    } else {
-                        roof_finish
-                    };
-                    buf.textured(
-                        [
-                            xyz(left + tip, h - 0.21),
-                            xyz(left, h),
-                            xyz(right, h),
-                            xyz(right + tip, h - 0.21),
-                        ],
-                        tint,
-                        cover,
-                    );
-                    buf.panel(
-                        left + tip,
-                        right + tip,
-                        h - 0.31,
-                        h - 0.21,
-                        if storefront {
-                            color(0x983f32)
-                        } else {
-                            tint * 0.74
-                        },
-                    );
-                }
-            }
-            let floors = ((top - base) / 3.4).round().clamp(1., 28.) as i32;
-            for i in 1..floors {
-                let h = base + (top - base) * i as f32 / floors as f32;
-                let groups = if len > 24. {
-                    (len / 18.).ceil().min(5.) as usize
-                } else {
-                    1
-                };
-                for n in 0..groups {
-                    let inset = if shop || height > 22. { 0.42 } else { 0.78 };
-                    let span = len / groups as f32;
-                    let start = a + dir * (n as f32 * span) + out * 0.07;
-                    let tone = match (salt + n + (i as usize / 3)) % 4 {
-                        0 => 0xc2d3df,
-                        1 => 0xc7d1cb,
-                        2 => 0xf0e4c9,
-                        _ => 0xe4eef5,
-                    };
-                    buf.facade(
-                        start + dir * inset,
-                        start + dir * (span - inset),
-                        h + 0.55,
-                        h + 2.12,
-                        color(tone),
-                        if span < 6. {
-                            Surface::Window
-                        } else {
-                            Surface::Windows
-                        },
-                    );
-                }
-            }
-        }
-    }
-    if !pitched {
-        for tri in roof(rings) {
-            let [a, b, c] = tri.map(|p| xyz(p, top));
-            buf.face(
-                [a, b, c],
-                roof_color,
-                if metal {
-                    Surface::Zinc
-                } else {
-                    Surface::Plaster
-                },
-            )
-        }
-    }
-    if mosque && contains(ring, center) && rings.len() == 1 {
-        let radius = edges(ring)
-            .map(|(a, b)| (b - a).normalize_or_zero().perp_dot(center - a).abs())
-            .fold(6., f32::min)
-            * 0.74;
-        for i in 0..16 {
-            let point = |u: f32, v: f32| {
-                xyz(
-                    center + Vec2::from_angle(u * std::f32::consts::TAU / 16.) * radius * v.cos(),
-                    top + radius * (v.sin()),
-                )
-            };
-            for j in 0..5 {
-                let (u, v) = (i as f32, j as f32 * 0.31416);
-                buf.quad(
-                    [
-                        point(u, v),
-                        point(u + 1., v),
-                        point(u + 1., v + 0.31416),
-                        point(u, v + 0.31416),
-                    ],
-                    color(0x3e9f80),
-                )
-            }
-        }
-    }
-}
+#[path = "architecture.rs"]
+mod architecture;
+use architecture::building;
+
 fn strip(t: &Tile, buf: &mut Batch, a: Vec2, b: Vec2, w: f32, h: f32, (rgb, s): (u32, Surface)) {
     let side = (b - a).normalize_or_zero().perp() * w;
     buf.mapped(
@@ -910,7 +586,8 @@ pub(super) fn make_lod(
         .filter_map(|f| {
             let kind = match f.class.as_str() {
                 "place_of_worship" if f.kind == "muslim" => "mosque",
-                "shop" | "restaurant" | "cafe" | "bakery" | "fast_food" => "shop",
+                "food" | "restaurant" | "cafe" | "fast_food" => "food",
+                "shop" | "bakery" => "shop",
                 _ => return None,
             };
             Some((kind, f.min))
@@ -1361,6 +1038,56 @@ mod tests {
     }
 
     #[test]
+    fn distinct_architecture_preserves_roof_and_footprint() {
+        let ring = vec![Vec2::ZERO, Vec2::X * 5., Vec2::new(5., 12.), Vec2::Y * 12.];
+        for (class, surface, height) in [
+            ("house", Surface::Shutters, 4.),
+            ("detached", Surface::ModernDoor, 4.),
+            ("terrace", Surface::Window, 6.8),
+            ("food", Surface::Warung, 4.),
+            ("shop", Surface::Toko, 7.),
+            ("mosque", Surface::Arch, 8.),
+            ("warehouse", Surface::Roller, 7.),
+            ("office", Surface::Curtain, 14.),
+        ] {
+            let f = Feature {
+                height,
+                class: class.into(),
+                layer: "building".into(),
+                geom: 3,
+                paths: vec![ring.clone()],
+                max: ring[2],
+                ..default()
+            };
+            let mut batch = Batch::default();
+            building(
+                &mut batch,
+                &plain(),
+                &f,
+                &f.paths,
+                Vec2::new(2.5, 6.),
+                None,
+                &[],
+                &StreetEdges::default(),
+            );
+            assert!(
+                batch.uv.iter().any(|&[u, v]| (u >> 14) as u8
+                    + 4 * ((u32::from(v) * 7) >> 16) as u8
+                    == surface as u8),
+                "{class}"
+            );
+            assert!(
+                batch.pos.iter().all(|p| p[1] <= 10. + height + 0.01),
+                "{class}"
+            );
+            for lod in [Lod::Near, Lod::Mid, Lod::Far] {
+                let chunk = make_lod(&plain(), IVec2::ZERO, Some(std::slice::from_ref(&f)), lod);
+                assert_eq!(chunk.blocks, std::slice::from_ref(&f.paths));
+            }
+        }
+    }
+
+    #[test]
     fn shop_front_tracks_street_and_uv_stays_in_its_swatch() {
         let lot = vec![Vec2::ZERO, Vec2::X * 8., Vec2::new(8., 12.), Vec2::Y * 12.];
         let roads = StreetEdges(vec![(Vec2::new(13., 0.), Vec2::new(13., 12.), 2.)]);
@@ -1381,8 +1108,17 @@ mod tests {
             .iter()
             .zip(batch.pos.as_chunks::<3>().0)
         {
-            let index = |p: [u16; 2]| (p[0] >> 14) as u8 + 4 * (p[1] >> 14) as u8;
+            let index = |p: [u16; 2]| (p[0] >> 14) as u8 + 4 * ((u32::from(p[1]) * 7) >> 16) as u8;
             assert!(uv.iter().all(|p| index(*p) == index(uv[0])));
+            if index(uv[0]) == Surface::Toko as u8 {
+                // Looking west at the east wall, screen-right is north (-Z).
+                for i in 0..3 {
+                    let j = (i + 1) % 3;
+                    if points[i][2] < points[j][2] {
+                        assert!(uv[i][0] > uv[j][0]);
+                    }
+                }
+            }
             if index(uv[0]) == Surface::Storefront as u8 {
                 shop = true;
                 assert!(points.iter().all(|v| v[0] > 8.));

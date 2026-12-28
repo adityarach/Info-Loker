@@ -309,6 +309,15 @@ fn toggle(
             a.index = i;
             a.pos = a.places[i].2;
         }
+        // Repeatable visual QA from the same street without modifying saves.
+        if let Ok(view) = std::env::var("INFO_LOKER_VIEW")
+            && let Some((p, alt, yaw, pitch)) = debug_view(&view)
+        {
+            a.select(p);
+            a.alt = alt;
+            a.yaw = yaw;
+            a.pitch = pitch;
+        }
     }
     camera.is_active = false;
     commands.entity(old).insert(IsDefaultUiCamera);
@@ -414,6 +423,20 @@ impl Atlas {
         self.notice.clear()
     }
 }
+fn debug_view(view: &str) -> Option<(DVec2, f32, f32, f32)> {
+    let mut fields = view.split_whitespace();
+    let p = parse_point(fields.next()?)?;
+    let altitude = fields.next()?.parse::<f32>().ok()?;
+    let yaw = fields.next()?.parse::<f32>().ok()?.to_radians();
+    let pitch = fields.next()?.parse::<f32>().ok()?.to_radians();
+    (fields.next().is_none()
+        && data::inside(p)
+        && (3.0..=450.0).contains(&altitude)
+        && yaw.is_finite()
+        && (-0.9..=1.53).contains(&pitch))
+    .then_some((p, altitude, yaw, pitch))
+}
+
 fn parse_point(s: &str) -> Option<DVec2> {
     let (lat, lon) = s.split_once(',')?;
     let lat: f64 = lat.trim().parse().ok()?;

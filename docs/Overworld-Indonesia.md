@@ -21,9 +21,19 @@ Terrain memakai format Terrarium dengan elevasi meter = 256R + G + B/256 − 327
 
 Bangunan mengikuti tapak poligon dengan lubang, tinggi tampilan dan ketinggian dasar yang tersedia. Fasad, pintu, bidang jendela, kanopi, atap dan vegetasi merupakan interpretasi prosedural. Toko dan masjid memakai klasifikasi POI yang berada dalam poligon. Acuan bentuk mencakup [studi fasad ruko](https://journal.lppmunindra.ac.id/index.php/Jurnal_Desain/article/download/26349/7478), [Monas dari Kementerian Kebudayaan](https://museum.kemenbud.go.id/museum/profile/monumen%2Bnasional) dan [detail api dari Dinas Kebudayaan Jakarta](https://dinaskebudayaan.jakarta.go.id/cagar-budaya/bangunan/monumen-nasional/). Tinggi dan warna bangunan lain tidak diverifikasi satu per satu.
 
+### Arsitektur prosedural
+
+Generator mempertahankan tapak OSM, lubang halaman dan batas tabrakan. Pada mode Geofabrik, `building:material`, `building:colour`, `roof:material`, `roof:colour`, `roof:shape`, `building:levels` dan tinggi dipakai bila tersedia. Jumlah lantai visual dibatasi oleh tinggi bersih setelah ruang atap diperhitungkan. Pada masjid sederhana, kubah dimasukkan ke tinggi total. Atap datar eksplisit dan tapak berhalaman tidak diberi kubah otomatis.
+
+* Rumah kampung memakai variasi dinding, daun jendela kayu dan ventilasi. Rumah modern memakai pintu dengan kaca samping dan aksen batu. Rumah deret memakai modul pintu dan jendela berulang.
+* Ruko dan warung memakai etalase dan kanopi. Kantor memakai modul kaca, masjid memakai bukaan lengkung dan gudang memakai pintu gulung. Teks TOKO dan WARUNG merupakan penanda jenis generik, bukan nama usaha. Fungsi mengikuti tag bangunan atau titik usaha dan tempat ibadah yang masuk poligon. Kafe dan restoran kecil dapat memakai tampilan warung.
+* Bangunan yang tidak punya klasifikasi detail memakai perkiraan dari ukuran, bentuk atap, tinggi dan lokasi. Bentuknya dapat berbeda dari lapangan. Makin jauh petak, makin sedikit detail fasad yang dibuat. Pintu dan kanopi tidak mengubah area berjalan.
+
+Untuk memeriksa tampilan yang sama di desktop, tetapkan `INFO_LOKER_DEBUG=overworld_Yogyakarta` dan `INFO_LOKER_VIEW=-7.79557,110.36548 3.8 -43 -4` sebelum membuka game. Format tampilan adalah lintang,bujur diikuti ketinggian dalam meter, arah dan kemiringan kamera dalam derajat. Arah nol menghadap utara. Kemiringan positif mengarah ke bawah. Pengaturan ini hanya dipakai saat mode debug Overworld aktif.
+
 ### Material dan lingkungan
 
-Mode F10 memakai dua atlas 1024 × 1024 yang tertanam di executable. Satu atlas memuat warna sRGB. Atlas linear memuat oklusi ambien, kekasaran dan sifat logam di kanal merah, hijau dan biru. Keduanya dipakai bersama oleh semua petak, termasuk saat offline. Ada 16 bidang tekstur dan lima tingkat resolusi (mipmap). Total data kedua atlas dalam format RGBA8 sekitar 10,7 MiB. Untuk membuat ulang tekstur prosedural dari sumber proyek, jalankan `python tools/overworld_materials.py` dengan NumPy dan Pillow sebelum kompilasi Rust.
+Mode F10 memakai dua atlas 1024 × 1792 yang tertanam di executable. Satu atlas memuat warna sRGB. Atlas linear memuat oklusi ambien, kekasaran dan sifat logam di kanal merah, hijau dan biru. Keduanya dipakai bersama oleh semua petak, termasuk saat offline. Ada 28 bidang tekstur dan lima tingkat resolusi (mipmap). Total data kedua atlas dalam format RGBA8 sekitar 18,6 MiB. Untuk membuat ulang tekstur prosedural dari sumber proyek, jalankan `python tools/overworld_materials.py` dengan NumPy dan Pillow sebelum kompilasi Rust.
 
 * Mode Geofabrik membaca `roof:material` dan `surface` jika tersedia. Contohnya seng, genteng, aspal, paving dan kerikil. Material yang kosong diperkirakan dari jenis bangunan atau jalan. Tekstur ini bukan foto tiap lokasi.
 * Sisi depan rumah dan ruko diperkirakan dari arah jalan terdekat dalam radius 65 m. Jika tidak ada jalan di dekatnya, sisi terpanjang yang memenuhi syarat dipakai sebagai perkiraan. Pintu, kaca, kanopi dan etalase adalah detail visual. Pintu tidak membuka interior.

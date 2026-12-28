@@ -10,6 +10,10 @@ pub struct Feature {
     pub class: String,
     pub kind: String,
     pub surface: String,
+    pub wall: String,
+    pub wall_color: Option<u32>,
+    pub roof_color: Option<u32>,
+    pub levels: Option<u8>,
     pub bridge: bool,
     pub height: f32,
     pub roof_height: Option<f32>,
@@ -144,7 +148,15 @@ fn layer(mut bytes: &[u8], out: &mut Vec<Feature>) -> Result<()> {
                         match key {
                             "class" => f.class = v.clone(),
                             "subclass" => f.kind = v.clone(),
-                            "surface" => f.surface = v.clone(),
+                            "surface" | "roof:material" => f.surface = v.clone(),
+                            "building:material" => f.wall = v.clone(),
+                            "building:colour" | "building:color" => {
+                                f.wall_color = super::materials::osm_color(v)
+                            }
+                            "roof:colour" | "roof:color" => {
+                                f.roof_color = super::materials::osm_color(v)
+                            }
+                            "building:levels" => f.levels = v.parse::<u8>().ok().filter(|n| *n > 0),
                             "render_height" => f.height = v.parse().unwrap_or(0.),
                             "render_min_height" => f.base = v.parse().unwrap_or(0.),
                             "brunnel" => {
