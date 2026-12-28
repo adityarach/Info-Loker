@@ -16,11 +16,11 @@ Peta dan minimap mengikuti geometri distrik. Rute angkot dan ambulans memakai la
 
 ## Tahap 7.1 · Realisme visual Overworld desktop
 
-**Target visual tahap 7 belum tercapai.** Kanstin dan riak air sudah terlihat pada gambar uji. Fasad masih berulang, tajuk pohon bersudut dan langit tampak rata. Kelancaran di rute yang sama serta kualitas malam dan hujan belum terverifikasi.
+**Target visual tahap 7 belum tercapai.** Kanstin dan riak air sudah terlihat pada gambar uji. Fasad masih berulang, tajuk pohon bersudut dan langit tampak rata. Waktu frame siang kering sudah diukur di Intel Arc terintegrasi. Kualitas malam dan hujan belum terverifikasi.
 
 [Rencana 21 langkah](docs/10-Realisme-Overworld.md#urutan-kerja) · [Progres, bukti dan kekurangan](docs/10-Realisme-Overworld.md#catatan-progres) · [Kriteria selesai](docs/10-Realisme-Overworld.md#aturan-penilaian)
 
-Urutan kerja dimulai dengan merekam kondisi awal di TB Simatupang. Setiap langkah dinilai lewat hasil visual, gerak, performa dan pengujian teknis. Riwayat tersimpan di dokumen progres, termasuk percobaan yang gagal atau perlu revisi.
+**7.1.01 selesai untuk pengukuran awal.** Lihat [laporan koridor TB Simatupang](screenshots/overworld/7.1.01/README.md), [video 60 detik](screenshots/overworld/7.1.01/jakarta-standar.mp4) dan [hasil sembilan lintasan](screenshots/overworld/7.1.01/hasil.csv). Langkah berikutnya memeriksa geometri tanah dan tapak. Setiap langkah dinilai lewat hasil visual, gerak, performa dan pengujian teknis. Riwayat tersimpan di dokumen progres, termasuk percobaan yang gagal atau perlu revisi.
 
 ## Tahap 7 · Jalan dan pencahayaan di Jelajah Indonesia
 
@@ -94,7 +94,7 @@ cargo clippy --locked --manifest-path apps/info_loker/Cargo.toml --all-targets -
 python tools/package_playtest.py
 ```
 
-Pada pengujian tahap 7 dengan indeks lokal, atribut vertex mesh utama untuk 49 petak memakai 36,5 MiB di TB Simatupang, 65,7 MiB di Yogyakarta dan 41,3 MiB di Ambon. Ukuran ini tidak mencakup objek tambahan, tekstur dan buffer kamera. Pengujian render memakai Intel Arc terintegrasi lewat Vulkan. Performa FPS jangka panjang dan RX 6600 belum diukur. Lihat [cara mengulangi pengukuran](docs/Overworld-Indonesia.md#tingkat-detail-dan-pengujian-laptop).
+Pada pengujian tahap 7 dengan indeks lokal, atribut vertex mesh utama untuk 49 petak memakai 36,5 MiB di TB Simatupang, 65,7 MiB di Yogyakarta dan 41,3 MiB di Ambon. Ukuran ini tidak mencakup objek tambahan, tekstur dan buffer kamera. Pengujian render memakai Intel Arc terintegrasi lewat Vulkan. Uji 7.1.01 mencakup tiga lintasan 60 detik per profil. Performa jangka panjang dan RX 6600 belum diukur. Lihat [cara mengulangi pengukuran](docs/Overworld-Indonesia.md#tingkat-detail-dan-pengujian-laptop).
 
 Untuk menyimpan satu gambar lalu keluar, jalankan contoh ini dalam sesi PowerShell baru. Format kamera adalah lintang,bujur lalu ketinggian dalam meter, arah dari utara dan kemiringan ke bawah dalam derajat. Untuk tampilan air gunakan `tinggi` dan `-7.80068,110.36551 4 4 9`. Tutup sesi ini setelah pengujian agar variabel debug tidak terbawa saat bermain.
 

@@ -2,7 +2,7 @@
 
 **Tahap 7.1 · 28 Desember 2026 · Windows, Rust dan Bevy · mode F10**
 
-**Langkah berikutnya adalah 7.1.01, merekam kondisi awal.** Belum ada langkah peningkatan visual 7.1 yang dinyatakan selesai. Tahap 7 menyediakan versi pembanding. [Catatan progres](#catatan-progres) menyimpan hasil dan kekurangannya.
+**Langkah berikutnya adalah 7.1.02, memeriksa geometri tanah dan tapak.** [Pembanding Jakarta 7.1.01](../screenshots/overworld/7.1.01/README.md) sudah direkam. Kualitas visual masih di bawah sasaran. [Catatan progres](#catatan-progres) menyimpan hasil dan kekurangannya.
 
 Tujuannya agar pemain mengenali lingkungan Indonesia saat berjalan, melihat ke seberang jalan dan terbang di atas kota. Bentuk, ukuran, material dan cahaya harus tetap meyakinkan saat kamera bergerak. Gunakan koridor TB Simatupang sebagai lokasi kerja pertama. Malioboro dan perairan Yogyakarta menjadi tempat pemeriksaan silang. Perluasan nasional dilakukan setelah aturan pembentukannya terbukti di beberapa jenis wilayah.
 
@@ -95,7 +95,7 @@ Urutan ini mengunci skala sebelum pencahayaan, cahaya sebelum penilaian material
 
 ## Catatan progres
 
-**Posisi pada 28 Desember 2026** — rencana tersedia. **0 dari 21 langkah 7.1 selesai.** Langkah 7.1.01 siap dimulai. Langkah 7.1.02–7.1.21 belum dimulai. Belum ada perubahan game atau pengambilan render baru untuk 7.1.
+**Posisi pada 28 Desember 2026** — **1 dari 21 langkah selesai.** Langkah 01 menghasilkan [empat sudut kamera, pengulangan, video dan data waktu frame](../screenshots/overworld/7.1.01/README.md). Tidak ada perbaikan visual pada langkah pengukuran. Langkah 02–21 belum dimulai. RX 6600 belum diuji.
 
 ### Bukti awal tahap 7
 
@@ -114,6 +114,7 @@ Versi pembanding [a364939](https://github.com/adityarach/Info-Loker/commit/a3649
 | Tanggal | Langkah | Teknis | Visual | Gerak dan performa | Keputusan dan tindak lanjut |
 |---|---|---|---|---|---|
 | 28 Des 2026 | 7.1.01 | Belum diuji | Belum dinilai | Belum diukur | Belum dimulai. Validasi titik TB Simatupang dan simpan kamera pertama. |
+| 28 Des 2026 | [7.1.01](../screenshots/overworld/7.1.01/README.md) | 105 tes lokal dan Clippy lulus, uji jaringan dilewati | Belum sesuai. Kusen datar, fasad seragam, trotoar terputus dan langit rata. | 3 × 60 detik per profil. P95 hemat 17,05 ms, standar 17,39 ms, tinggi 25,06 ms. Tujuh jeda di atas 50 ms pada tinggi. | Selesai untuk pengukuran awal Intel Arc. Berikutnya periksa tanah, pemisahan jalan bertingkat dan tapak pada rute yang sama. |
 
 Setelah setiap sesi, perbarui posisi di atas, tambahkan baris riwayat dan tautkan catatan rinci. Pertahankan baris lama agar revisi dan kemunduran tetap bisa ditelusuri. Salin format berikut untuk setiap percobaan, termasuk yang gagal.
 
