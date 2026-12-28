@@ -38,6 +38,7 @@ fn classify(r: &Record) -> Option<Feature> {
         || (tag("amenity") == "place_of_worship" && tag("religion") == "muslim");
     let mut f = Feature {
         geom: 3,
+        osm_layer: tag("layer").trim().parse().unwrap_or(0),
         ..default()
     };
     let (layer, class) = if r.object.kind == Kind::Node {
@@ -141,6 +142,7 @@ fn classify(r: &Record) -> Option<Feature> {
     } else if yes("waterway")
         || yes("highway")
         || matches!(tag("railway"), "rail" | "light_rail" | "tram")
+        || (tag("railway") == "subway" && yes("bridge"))
         || matches!(tag("aeroway"), "taxiway" | "runway")
     {
         if yes("tunnel")
@@ -150,6 +152,9 @@ fn classify(r: &Record) -> Option<Feature> {
             return None;
         }
         f.bridge = yes("bridge");
+        if f.bridge {
+            f.deck_width = number("est_width").filter(|w| (1.0..=60.).contains(w));
+        }
         f.surface = tag("surface").to_owned();
         f.geom = if tag("area") == "yes" { 3 } else { 2 };
         f.width = number("width")
@@ -475,6 +480,25 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
         }
+    }
+    #[test]
+    fn elevated_rail_is_distinct_from_a_tunnel() {
+        let f = classify(&way(&[
+            ("railway", "subway"),
+            ("bridge", "yes"),
+            ("layer", "3"),
+        ]))
+        .unwrap();
+        assert!(f.bridge && f.osm_layer == 3 && f.class == "rail");
+        assert!(classify(&way(&[("railway", "subway"), ("tunnel", "yes")])).is_none());
+        let f = classify(&way(&[
+            ("highway", "motorway"),
+            ("bridge", "yes"),
+            ("width", "9.5"),
+            ("est_width", "14"),
+        ]))
+        .unwrap();
+        assert_eq!((f.width, f.deck_width), (Some(9.5), Some(14.)));
     }
     #[test]
     fn architectural_tags_survive_classification() {

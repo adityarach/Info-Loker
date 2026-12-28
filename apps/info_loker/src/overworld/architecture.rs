@@ -531,13 +531,7 @@ pub(super) fn building(
     roads: &StreetEdges,
 ) {
     let ring = &rings[0];
-    let mut z = f32::INFINITY;
-    let mut floor = 0.0_f32;
-    for &p in ring {
-        let h = t.height(p);
-        z = z.min(h);
-        floor = floor.max(h)
-    }
+    let (z, mut floor) = ground::range(t, rings);
     let monument = monas.filter(|p| p.distance(center) < 52.);
     if let Some(p) = monument {
         floor = t.height(p);

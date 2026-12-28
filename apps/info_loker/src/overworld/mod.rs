@@ -412,7 +412,7 @@ impl Atlas {
         }
         let cell = &self.visible[&k];
         let pt = local(p, k / 8);
-        if (!cell.crossings.bridge(pt)
+        if (!cell.crossings.footbridge(pt)
             && (mesh::submerged(&cell.water, pt) || cell.crossings.wet(pt)))
             || cell.crossings.obstructed(pt)
             || cell.posts.iter().any(|v| v.distance_squared(pt) < 0.13)

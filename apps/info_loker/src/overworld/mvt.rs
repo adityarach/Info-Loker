@@ -20,6 +20,8 @@ pub struct Feature {
     pub roof_color: Option<u32>,
     pub levels: Option<u8>,
     pub bridge: bool,
+    pub osm_layer: i8,
+    pub deck_width: Option<f32>,
     pub height: f32,
     pub roof_height: Option<f32>,
     pub width: Option<f32>,

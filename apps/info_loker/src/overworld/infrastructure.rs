@@ -2,14 +2,25 @@
 use super::*;
 
 impl StreetEdges<'_> {
+    // Include footprints owned by the next cell, without duplicating
+    // their rendered walls or their collision polygons.
+    pub(super) fn on_lot(&self, p: Vec2) -> bool {
+        self.1.iter().any(|f| {
+            p.cmpge(f.min - 0.4).all()
+                && p.cmple(f.max + 0.4).all()
+                && (submerged(f.paths, p)
+                    || f.paths
+                        .iter()
+                        .any(|r| edges(r).any(|(a, b)| distance2(p, a, b) < 0.16)))
+        })
+    }
+
     // Reject a curb where actual mapped frontage leaves too little room.
-    fn built_over(&self, a: Vec2, b: Vec2) -> bool {
+    pub(super) fn built_over(&self, a: Vec2, b: Vec2) -> bool {
         self.1.iter().any(|f| {
             f.min.cmple(a.max(b)).all()
                 && f.max.cmpge(a.min(b)).all()
-                && [a, (a + b) * 0.5, b]
-                    .iter()
-                    .any(|p| submerged(&f.paths, *p))
+                && [a, (a + b) * 0.5, b].iter().any(|p| submerged(f.paths, *p))
         })
     }
 

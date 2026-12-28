@@ -27,7 +27,7 @@ const ROUTE: &[(f64, f64, f64, f32)] = &[
     (60., -61., -166., -83.),
 ];
 
-fn pose(seconds: f64) -> (DVec2, f32) {
+pub(super) fn pose(seconds: f64) -> (DVec2, f32) {
     let i = ROUTE
         .partition_point(|p| p.0 < seconds)
         .clamp(1, ROUTE.len() - 1);
