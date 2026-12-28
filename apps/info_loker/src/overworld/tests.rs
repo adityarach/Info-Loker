@@ -63,7 +63,7 @@ fn invalid_coordinates_and_truncated_data_do_not_spawn() {
     }
     assert!(data::inside(parse_point("-6.1754, 106.8272").unwrap()));
     for bytes in [&[26, 2, 0][..], &[255; 14], &[26, 1, 255]] {
-        assert!(mvt::decode(bytes).is_err())
+        assert!(mvt::decode(bytes, false).is_err())
     }
 }
 #[test]
@@ -228,4 +228,167 @@ fn local_mesh_national() {
     }
     println!("total {counts:?}");
     assert!(counts[0] > 200 && counts[1] > 100 && counts[2] > 10 && counts[3] == 40);
+}
+
+#[test]
+#[ignore = "requires local national index and offline mode"]
+fn partition_budget() {
+    use osm_baker::partition::{Index, Window};
+    assert!(std::env::var_os("INFO_LOKER_OFFLINE").is_some());
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/indonesia-z17");
+    let mut w = Window::new(Index::open(&root).unwrap());
+    let full = std::env::var_os("INFO_LOKER_TEST_FULL_DETAIL").is_some();
+    for (name, p) in [
+        ("Jakarta", project(106.7953, -6.29194)),
+        ("Yogyakarta", project(110.365, -7.8)),
+        ("Ambon", project(128.181, -3.695)),
+    ] {
+        let start = std::time::Instant::now();
+        let c = p.as_ivec2();
+        let center = Cell {
+            x: c.x as u32,
+            y: c.y as u32,
+        };
+        w.update(center, RADIUS).unwrap();
+        let scene = geofabrik::scene(&mut w, center).unwrap();
+        let mut tiles = HashMap::new();
+        let mut chunks = Vec::new();
+        let mut vertices = [0usize; 3];
+        for cell in center.window(RADIUS).unwrap() {
+            let k = IVec2::new(cell.x as i32, cell.y as i32);
+            let tile = tiles
+                .entry(k / 8)
+                .or_insert_with(|| data::Tile::load_for(k / 8, true));
+            let lod = if full {
+                mesh::Lod::Near
+            } else {
+                mesh::Lod::at(k, c)
+            };
+            let chunk = mesh::make_lod(tile, k, Some(&scene[&(k / 8)]), lod);
+            vertices[((k - c).abs().max_element() as usize).saturating_sub(1)] +=
+                chunk.mesh.count_vertices();
+            chunks.push(chunk);
+        }
+        println!(
+            "{name} {vertices:?} {} bytes {} ms",
+            vertices.iter().sum::<usize>() * 40,
+            start.elapsed().as_millis()
+        );
+        assert_eq!(chunks.len(), 49);
+    }
+}
+
+#[test]
+fn lod_plan_stays_stable_at_a_cell_boundary() {
+    let mut plan = StreamPlan::default();
+    let start = IVec2::new(104400, 67760);
+    let p = start.as_dvec2() + 0.5;
+    plan.update(p);
+    let mut counts = [0; 3];
+    for &k in &plan.cells {
+        counts[mesh::Lod::at(k, plan.anchor) as usize] += 1;
+    }
+    assert_eq!(counts, [9, 16, 24]);
+    for dx in [0.51, 0.49, 0.58] {
+        plan.update(p + DVec2::X * dx);
+        assert_eq!(plan.anchor, start);
+        assert_eq!(plan.cells[0], (p + DVec2::X * dx).as_ivec2());
+    }
+    plan.update(p + DVec2::X * 0.65);
+    assert_eq!(plan.anchor, start + IVec2::X);
+    plan.update(p + DVec2::X * 0.47);
+    assert_eq!(plan.anchor, start + IVec2::X);
+    plan.update(project(128.18, -3.7));
+    assert_eq!(plan.anchor, plan.cells[0]);
+}
+
+#[test]
+fn lod_keeps_collisions_and_reduces_vertices() {
+    let mut total = [0; 3];
+    for (_, name, p) in data::places() {
+        if !matches!(name, "Jakarta" | "Ambon" | "Yogyakarta") {
+            continue;
+        }
+        let key = p.as_ivec2();
+        let tile = data::Tile::load(key / 8);
+        let near = mesh::make(&tile, key, None);
+        let mut last = near.mesh.count_vertices();
+        total[0] += last;
+        for lod in [mesh::Lod::Mid, mesh::Lod::Far] {
+            let built = mesh::make_lod(&tile, key, None, lod);
+            assert_eq!(near.blocks, built.blocks);
+            assert_eq!(near.water, built.water);
+            assert_eq!(near.trunks, built.trunks);
+            assert_eq!(near.streets, built.streets);
+            assert_eq!(near.crossings, built.crossings);
+            let count = built.mesh.count_vertices();
+            assert!(count < last);
+            last = count;
+            total[lod as usize] += count;
+        }
+    }
+    assert!(total[2] < total[0] / 2);
+}
+
+#[test]
+fn ocean_mask_matches_standard_tiles() {
+    let mut oceans = 0;
+    for (_, _, p) in data::places() {
+        let key = p.as_ivec2() / 8;
+        let full = data::Tile::load(key);
+        let mask = data::Tile::load_for(key, true);
+        let original = full
+            .features
+            .iter()
+            .filter(|f| f.layer == "water" && f.class == "ocean")
+            .map(|f| &f.paths);
+        assert!(original.eq(mask.features.iter().map(|f| &f.paths)));
+        oceans += mask.features.len();
+    }
+    assert!(oceans > 0);
+}
+
+#[test]
+#[ignore = "requires offline mode and national index"]
+fn headless_lod_stream() {
+    assert!(std::env::var_os("INFO_LOKER_OFFLINE").is_some());
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_resource::<Atlas>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(Update, stream);
+    let p = project(106.7953, -6.29194).floor() + 0.5;
+    app.world_mut().resource_mut::<Atlas>().enter();
+    for (pos, overlap) in [
+        (p, 0),
+        (p + DVec2::X * 0.52, 42),
+        (p + DVec2::X, 49),
+        (p, 42),
+        (project(128.181, -3.695), 0),
+    ] {
+        app.world_mut().resource_mut::<Atlas>().pos = pos;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            app.update();
+            let a = app.world().resource::<Atlas>();
+            assert!(a.visible.len() >= overlap && a.visible.len() <= 49);
+            assert!(a.jobs.len() <= 3 && a.loading.len() <= 4 && a.tiles.len() <= 4);
+            assert!(a.visible.keys().all(|k| a.plan.cells.contains(k)));
+            if a.plan.settled && a.local.ready() {
+                assert!(a.local.active());
+                assert_eq!(a.visible.len(), 49);
+                assert!(
+                    a.visible
+                        .iter()
+                        .all(|(k, v)| v.lod == mesh::Lod::at(*k, a.plan.anchor))
+                );
+                let w = app.world_mut();
+                assert_eq!(w.query::<&Mesh3d>().iter(w).count(), 49);
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
 }

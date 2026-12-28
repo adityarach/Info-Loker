@@ -207,15 +207,7 @@ impl Tile {
         let features = read(
             format!("14-{x}-{y}.mvt"),
             || if indexed { None } else { vector_url(x, y) },
-            |bytes| {
-                let mut list = mvt::decode(bytes).ok()?;
-                // A coastline way alone cannot tell which side of a whole tile
-                // is ocean. Keep only the cached ocean mask, never duplicate ways.
-                if indexed {
-                    list.retain(|f| f.layer == "water" && f.class == "ocean");
-                }
-                Some(list)
-            },
+            |bytes| mvt::decode(bytes, indexed).ok(),
         );
         let (a, b) = (x / 4, y / 4);
         let dem = read(

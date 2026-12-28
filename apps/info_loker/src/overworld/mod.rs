@@ -61,7 +61,52 @@ struct Credit;
 struct Reticle;
 
 type TileTask = Task<Arc<data::Tile>>;
+struct MeshJob {
+    lod: mesh::Lod,
+    task: Task<mesh::Chunk>,
+}
+
+#[derive(Default)]
+struct StreamPlan {
+    center: Option<IVec2>,
+    anchor: IVec2,
+    cells: Vec<IVec2>,
+    settled: bool,
+}
+
+impl StreamPlan {
+    fn update(&mut self, pos: DVec2) {
+        let center = pos.as_ivec2();
+        // Move the LOD bands only after crossing the boundary by ~30 m.
+        // The data window always follows the player's actual cell.
+        let mut anchor = self.anchor;
+        for axis in 0..2 {
+            if self.center.is_none() || (pos[axis] - (anchor[axis] as f64 + 0.5)).abs() > 0.6 {
+                anchor[axis] = center[axis];
+            }
+        }
+        if self.center != Some(center) || self.anchor != anchor {
+            self.settled = false;
+        }
+        if self.center != Some(center) {
+            let cell = Cell {
+                x: center.x as u32,
+                y: center.y as u32,
+            };
+            self.cells = cell
+                .window(RADIUS)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|k| IVec2::new(k.x as i32, k.y as i32))
+                .collect();
+            self.center = Some(center);
+        }
+        self.anchor = anchor;
+    }
+}
+
 struct Visible {
+    lod: mesh::Lod,
     water: Vec<Vec<Vec2>>,
     trunks: Vec<Vec2>,
     entity: Entity,
@@ -84,7 +129,8 @@ pub struct Atlas {
     notice: String,
     tiles: HashMap<IVec2, Arc<data::Tile>>,
     loading: HashMap<IVec2, TileTask>,
-    jobs: HashMap<IVec2, Task<mesh::Chunk>>,
+    plan: StreamPlan,
+    jobs: HashMap<IVec2, MeshJob>,
     visible: HashMap<IVec2, Visible>,
     material: Handle<StandardMaterial>,
     yaw: f32,
@@ -114,6 +160,7 @@ impl Default for Atlas {
             notice: String::new(),
             tiles: default(),
             loading: default(),
+            plan: default(),
             jobs: default(),
             visible: default(),
             material: default(),
@@ -228,6 +275,7 @@ fn toggle(
         }
         a.active = false;
         a.local = default();
+        a.plan = default();
         a.visible.clear();
         a.jobs.clear();
         a.tiles.clear();
@@ -528,6 +576,8 @@ fn stream(
     }
     let a = &mut *a;
     let here = a.pos.as_ivec2();
+    a.plan.update(a.pos);
+    let anchor = a.plan.anchor;
     let scale = a.scale();
     let near = |c: IVec2| (c - here).abs().max_element() <= RADIUS;
     a.visible.retain(|&c, v| {
@@ -538,8 +588,9 @@ fn stream(
             false
         }
     });
-    a.jobs
-        .retain(|&c, _| near(c) && a.tiles.contains_key(&(c / 8)));
+    a.jobs.retain(|&c, job| {
+        near(c) && a.tiles.contains_key(&(c / 8)) && job.lod == mesh::Lod::at(c, anchor)
+    });
     let center = Cell {
         x: here.x as u32,
         y: here.y as u32,
@@ -556,15 +607,14 @@ fn stream(
             commands.entity(v.entity).despawn();
         }
     }
-    let Ok(cells) = center.window(RADIUS) else {
-        return;
-    };
-    let wanted: Vec<_> = cells
-        .into_iter()
-        .map(|c| IVec2::new(c.x as i32, c.y as i32))
-        .collect();
-    a.tiles.retain(|k, _| wanted.iter().any(|c| *c / 8 == *k));
+    let min = (here - RADIUS) / 8;
+    let max = (here + RADIUS) / 8;
+    let wanted_tile = |k: IVec2| k.cmpge(min).all() && k.cmple(max).all();
+    a.tiles.retain(|k, _| wanted_tile(*k));
     a.loading.retain(|k, task| {
+        if !wanted_tile(*k) {
+            return false;
+        }
         if let Some(t) = block_on(poll_once(task)) {
             a.tiles.insert(*k, t);
             false
@@ -582,14 +632,20 @@ fn stream(
         }
     }
     let mut uploads = 0;
-    a.jobs.retain(|&c, task| {
-        if uploads >= 2 {
+    let mut vertices = 0;
+    a.jobs.retain(|&c, job| {
+        // A dense cell gets a frame to itself. Always let the first one through.
+        if uploads >= 2 || vertices >= 32768 {
             return true;
         }
-        let Some(chunk) = block_on(poll_once(task)) else {
+        let Some(chunk) = block_on(poll_once(&mut job.task)) else {
             return true;
         };
         uploads += 1;
+        vertices += chunk.mesh.count_vertices();
+        if let Some(old) = a.visible.remove(&c) {
+            commands.entity(old.entity).despawn();
+        }
         let entity = commands
             .spawn((
                 National,
@@ -602,6 +658,7 @@ fn stream(
         a.visible.insert(
             c,
             Visible {
+                lod: job.lod,
                 entity,
                 blocks: chunk.blocks,
                 crossings: chunk.crossings,
@@ -612,10 +669,10 @@ fn stream(
         );
         false
     });
-    if !ready {
+    if !ready || (a.plan.settled && a.visible.len() == a.plan.cells.len()) {
         return;
     }
-    for c in wanted {
+    for &c in &a.plan.cells {
         let key = c / 8;
         if !a.tiles.contains_key(&key) && !a.loading.contains_key(&key) && a.loading.len() < 4 {
             a.loading.insert(
@@ -624,21 +681,34 @@ fn stream(
                     .spawn(async move { Arc::new(data::Tile::load_for(key, indexed)) }),
             );
         }
-        if a.jobs.len() < 3
-            && !a.visible.contains_key(&c)
-            && !a.jobs.contains_key(&c)
-            && let Some(tile) = a.tiles.get(&key)
-        {
-            let t = tile.clone();
+    }
+    // Keep the previous mesh and collision data until the replacement is ready.
+    // Fill holes and promote nearby cells before spending workers on reductions.
+    for downgrade in [false, true] {
+        for &c in &a.plan.cells {
+            if a.jobs.len() >= 3 {
+                return;
+            }
+            let lod = mesh::Lod::at(c, anchor);
+            let current = a.visible.get(&c).map(|v| v.lod);
+            if current == Some(lod)
+                || current.is_some_and(|old| old < lod) != downgrade
+                || a.jobs.contains_key(&c)
+            {
+                continue;
+            }
+            let key = c / 8;
+            let Some(t) = a.tiles.get(&key).cloned() else {
+                continue;
+            };
             let geometry = a.local.features(key);
-            a.jobs.insert(
-                c,
-                AsyncComputeTaskPool::get().spawn(async move {
-                    mesh::make(&t, c, geometry.as_deref().map(Vec::as_slice))
-                }),
-            );
+            let task = AsyncComputeTaskPool::get().spawn(async move {
+                mesh::make_lod(&t, c, geometry.as_deref().map(Vec::as_slice), lod)
+            });
+            a.jobs.insert(c, MeshJob { lod, task });
         }
     }
+    a.plan.settled = a.jobs.is_empty() && a.visible.len() == a.plan.cells.len();
 }
 #[allow(clippy::type_complexity)]
 fn draw(

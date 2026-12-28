@@ -167,13 +167,30 @@ fn layer(mut bytes: &[u8], out: &mut Vec<Feature>) -> Result<()> {
     Ok(())
 }
 
-pub fn decode(mut data: &[u8]) -> Result<Vec<Feature>> {
+// The national index supplies all geometry except the coastline mask.
+// MVT fields are unordered. Inspect the layer name before allocating tag
+// tables or decoding potentially thousands of unrelated building outlines.
+fn water_layer(mut bytes: &[u8]) -> Result<bool> {
+    while !bytes.is_empty() {
+        let (k, _, b) = field(&mut bytes)?;
+        if k == 1 {
+            return Ok(b == b"water");
+        }
+    }
+    Ok(false)
+}
+
+pub fn decode(mut data: &[u8], ocean_only: bool) -> Result<Vec<Feature>> {
     let mut out = Vec::new();
     while !data.is_empty() {
         let (k, _, b) = field(&mut data)?;
-        if k == 3 {
+        if k == 3 && (!ocean_only || water_layer(b)?) {
             layer(b, &mut out)?;
         }
+    }
+    if ocean_only {
+        out.retain(|f| f.class == "ocean");
+        return Ok(out);
     }
     out.sort_by_key(|f| match f.layer.as_str() {
         "landuse" | "landcover" | "park" => 0,

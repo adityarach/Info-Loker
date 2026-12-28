@@ -2,8 +2,27 @@
 use super::{data::Tile, mvt::Feature, *};
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology};
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) enum Lod {
+    #[default]
+    Near,
+    Mid,
+    Far,
+}
+
+impl Lod {
+    pub(super) fn at(key: IVec2, center: IVec2) -> Self {
+        match (key - center).abs().max_element() {
+            0 | 1 => Self::Near,
+            2 => Self::Mid,
+            _ => Self::Far,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Batch {
+    lod: Lod,
     pos: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
     norm: Vec<[f32; 3]>,
@@ -188,7 +207,23 @@ fn building(
             if pitched && !ridge {
                 buf.tri(xyz(a, top), xyz(b, top), xyz(center, peak), roof_color);
             }
-            if monument.is_some() || len < 2.8 || top - base < 3. || len > 180. {
+            if buf.lod == Lod::Far
+                || monument.is_some()
+                || len < 2.8
+                || top - base < 3.
+                || len > 180.
+            {
+                continue;
+            }
+            if buf.lod == Lod::Mid {
+                // One recessed colour band in place of individual shop fronts.
+                buf.panel(
+                    a + dir * 0.5 + out * 0.07,
+                    b - dir * 0.5 + out * 0.07,
+                    base + 0.7,
+                    base + 2.53,
+                    color(0x516c79),
+                );
                 continue;
             }
             let bays = (len / 3.4).round().clamp(1., 14.) as usize;
@@ -272,6 +307,7 @@ fn strip(t: &Tile, buf: &mut Batch, a: Vec2, b: Vec2, w: f32, h: f32, rgb: u32) 
 }
 
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Crossings {
     rivers: Vec<(Vec2, Vec2, f32)>,
     bridges: Vec<(Vec2, Vec2, f32)>,
@@ -375,7 +411,9 @@ fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossin
                     strip(t, buf, u - ext, v + ext, w, h, 0x388799);
                     continue;
                 }
-                strip(t, buf, u - ext, v + ext, w + 0.38, h - 0.07, 0xb7b2a4);
+                if buf.lod != Lod::Far {
+                    strip(t, buf, u - ext, v + ext, w + 0.38, h - 0.07, 0xb7b2a4);
+                }
                 strip(
                     t,
                     buf,
@@ -385,7 +423,7 @@ fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossin
                     h,
                     if w < 1.5 { 0x928d82 } else { 0x50545b },
                 );
-                if (3.5..8.).contains(&w) {
+                if buf.lod == Lod::Near && (3.5..8.).contains(&w) {
                     if j % 2 == 0 {
                         strip(t, buf, u, v, 0.095, h + 0.04, 0xffda76)
                     }
@@ -478,11 +516,69 @@ pub struct Chunk {
 }
 const N: usize = 48;
 const STEP: f32 = CELL / N as f32;
+// Retain all full-resolution boundary samples at LOD transitions. Each
+// half of a patch is planar because 1, 2 and 3 divide the six steps per
+// DEM interval and both meshes use the same NW-SE diagonal.
+fn terrain_patch(buf: &mut Batch, t: &Tile, lo: Vec2, i: usize, j: usize, step: usize, tint: Vec3) {
+    let point = |x: usize, y: usize| {
+        let p = lo + Vec2::new(x as f32, y as f32) * STEP;
+        xyz(p, t.height(p))
+    };
+    let a = point(i, j);
+    let b = point(i, j + step);
+    let c = point(i + step, j + step);
+    let d = point(i + step, j);
+    if step == 1 || (i > 0 && j > 0 && i + step < N && j + step < N) {
+        buf.quad([a, b, c, d], tint);
+        return;
+    }
+    // The diagonal endpoints are shared. Split only the two outer sides
+    // of each triangle, including the corner with two fine edges.
+    let mut face = |u: Vec3, v: Vec3, w: Vec3, left: bool, right: bool| {
+        if !left && !right {
+            buf.tri(u, v, w, tint);
+            return;
+        }
+        let mid = (u + v + w) / 3.;
+        let mut edge = |p: Vec3, q: Vec3, fine: bool| {
+            let n = if fine { step } else { 1 };
+            for k in 0..n {
+                buf.tri(
+                    p.lerp(q, k as f32 / n as f32),
+                    p.lerp(q, (k + 1) as f32 / n as f32),
+                    mid,
+                    tint,
+                );
+            }
+        };
+        edge(u, v, left);
+        edge(v, w, right);
+        edge(w, u, false);
+    };
+    face(a, b, c, i == 0, j + step == N);
+    face(c, d, a, i + step == N, j == 0);
+}
+
+#[cfg(test)]
 pub fn make(tile: &Tile, key: IVec2, local_features: Option<&[Feature]>) -> Chunk {
+    make_lod(tile, key, local_features, Lod::Near)
+}
+
+pub(super) fn make_lod(
+    tile: &Tile,
+    key: IVec2,
+    local_features: Option<&[Feature]>,
+    lod: Lod,
+) -> Chunk {
     let mut crossings = Crossings::default();
     let t = tile;
     let lo = (key % 8).as_vec2() * CELL;
-    let mut buf = Batch::default();
+    let mut buf = Batch { lod, ..default() };
+    let step = match lod {
+        Lod::Near => 1,
+        Lod::Mid => 2,
+        Lod::Far => 3,
+    };
     let mut blocks = vec![];
     let mut water = vec![];
     let mut trunks = vec![];
@@ -586,19 +682,17 @@ pub fn make(tile: &Tile, key: IVec2, local_features: Option<&[Feature]>) -> Chun
         for i in 0..N {
             let a = lo + Vec2::new(i as f32, j as f32) * STEP;
             let rgb = paint[j * N + i];
-            let shade = if rgb == 0x398397 {
-                1.
-            } else {
-                0.98 + ((i * 97 + j * 631) % 7) as f32 * 0.004
-            };
-            buf.quad(
-                [a, a + Vec2::Y * STEP, a + STEP, a + Vec2::X * STEP].map(|p| xyz(p, t.height(p))),
-                color(if rgb == 0x398397 || rgb == 0x787b7b {
-                    0x879d69
-                } else {
-                    rgb
-                }) * shade,
-            );
+            if i % step == 0 && j % step == 0 {
+                let tint = paint[(j + step / 2) * N + i + step / 2];
+                let shade = 0.98 + ((i * 97 + j * 631) % 7) as f32 * 0.004;
+                let color = match tint {
+                    0x398397 => color(0x879d69),
+                    0x787b7b => color(0x879d69) * shade,
+                    _ => color(tint) * shade,
+                };
+                terrain_patch(&mut buf, t, lo, i, j, step, color);
+            }
+            // Always scatter trees on the original 48x48 grid.
             let seed = (key.x as u32).wrapping_mul(67321)
                 ^ (key.y as u32).wrapping_mul(13743)
                 ^ (i + j * N) as u32;
@@ -651,22 +745,31 @@ fn tree(buf: &mut Batch, t: &Tile, p: Vec2, seed: u32) -> Vec2 {
             color(0x5c4835),
         );
     }
-    for i in 0..7 {
+    let sides = match buf.lod {
+        Lod::Near => 7,
+        Lod::Mid => 6,
+        Lod::Far => 4,
+    };
+    for i in 0..sides {
         let leaf = |k: u32| {
             xyz(
-                p + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 7. + rand(6))
+                p + Vec2::from_angle(k as f32 * std::f32::consts::TAU / sides as f32 + rand(6))
                     * size
-                    * (0.75 + rand(9 + k % 7) * 0.4),
-                h + tall * (0.63 + rand(17 + k % 7) * 0.14),
+                    * (0.75 + rand(9 + k % sides) * 0.4),
+                h + tall * (0.63 + rand(17 + k % sides) * 0.14),
             )
         };
         let a = leaf(i);
         let b = leaf(i + 1);
         let top = xyz(p + Vec2::splat(rand(7) - 0.5), h + tall);
-        let x = a.lerp(top, 0.55) + (a - top).with_y(0.) * 0.29;
-        let y = b.lerp(top, 0.55) + (b - top).with_y(0.) * 0.29;
-        buf.quad([a, b, y, x], tint * 0.9);
-        buf.tri(x, y, top, tint);
+        if buf.lod == Lod::Near {
+            let x = a.lerp(top, 0.55) + (a - top).with_y(0.) * 0.29;
+            let y = b.lerp(top, 0.55) + (b - top).with_y(0.) * 0.29;
+            buf.quad([a, b, y, x], tint * 0.9);
+            buf.tri(x, y, top, tint);
+        } else {
+            buf.tri(a, b, top, tint);
+        }
         buf.tri(a, b, xyz(p, h + tall * 0.38), tint * 0.64);
     }
     p
