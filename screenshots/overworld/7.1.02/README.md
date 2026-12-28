@@ -2,7 +2,27 @@
 
 28 Desember 2026 · [Rencana](../../../docs/10-Realisme-Overworld.md) · [Pembanding 7.1.01](../7.1.01/README.md) · Kode `3e6bf32` · Penilai internal Codex
 
-**Sesuai pada sampel untuk geometri dasar.** Ruang di bawah JORR kini terbaca dari jalan. Dua titik ukur pada jalur barat memberi jarak aspal–bawah dek 5,63 m dan 5,65 m. Keduanya adalah hasil model. Tinggi fisik JORR di lokasi ini belum tersedia dalam data yang diperiksa.
+**Status terbaru 28 Desember 2026 — 7.1.02 REVISI.** Penilaian visual sebagian. Keputusan ini menggantikan kesimpulan internal di akhir laporan. Langkah 7.1.03 ditunda.
+
+## Temuan eyeballing pengguna
+
+Pengguna melaporkan masalah berulang saat memeriksa tampilan secara manual.
+
+| Temuan | Yang perlu dibuktikan saat revisi |
+|---|---|
+| Banyak gedung tampak tenggelam. Tanah terlihat menembus bangunan. | Periksa keempat sisi bangunan, terutama sisi menanjak. Tanah tidak boleh menutupi pintu, jendela atau lantai dasar yang seharusnya terlihat. Periksa juga sisi menurun agar fondasi tidak melayang. |
+| Banyak gundukan menyerupai bukit di tengah kota. | Bandingkan profil tanah hasil render dengan data elevasi di jalan dan di seluruh tapak. Periksa juga batas petak. Pertahankan lereng yang didukung data. Di wilayah tinggi sekalipun, bangunan harus berpijak wajar. |
+| Jalan dan bangunan tampak saling menembus. Pengguna juga melihat tumpang tindih lain. | Telusuri seluruh lebar jalan hingga tepinya, termasuk tikungan dan gang. Periksa perpotongan permukaan jalan dengan dinding dan tapak pada ketinggian yang sama. Bedakan dari lintasan bertingkat yang sah. Catat benturan lain secara terpisah. |
+
+**Batas bukti.** Lokasi persis, sudut kamera dan tangkapan layar dari pemeriksaan pengguna belum tersedia. Penyebab belum dipastikan. Ini temuan visual. Perilaku tabrakan pemain belum diuji. Jarak minimum 0,52 m pada rute kamera hanya mengukur lintasan tersebut. Angka itu tidak menjamin seluruh permukaan jalan bebas dari bangunan.
+
+**Tindakan pertama untuk akun berikutnya.** Reproduksi contoh terburuk sebelum menyunting kode. Mulai dari sampel lama Fatmawati–Banjarsari IV dan Malioboro, lalu periksa blok di luar rute kamera. Keduanya titik awal pencarian, lokasi temuan pengguna belum diketahui. Simpan koordinat, arah, tinggi kamera, profil dan gambar dari jalan serta udara. Jika belum terulang, catat cakupan pencarian dan biarkan temuan terbuka.
+
+**Sebelum menutup 7.1.02**, bandingkan tiap kasus dari kamera yang sama sebelum dan sesudah revisi, termasuk rekaman bergerak dan sudut terburuk. Catat hasil per kasus, uji teknis yang relevan dan biaya frame. Periksa kembali kolong JORR dan MRT agar perbaikan lama tetap berfungsi. Selama masalah utama masih terlihat, pertahankan status Revisi.
+
+## Hasil pengujian awal sebelum umpan balik
+
+**Penilaian awal pada sampel geometri dasar.** Ruang di bawah JORR kini terbaca dari jalan. Dua titik ukur pada jalur barat memberi jarak aspal–bawah dek 5,63 m dan 5,65 m. Keduanya adalah hasil model. Tinggi fisik JORR di lokasi ini belum tersedia dalam data yang diperiksa.
 
 | Dari selatan, sebelum | Posisi sama, sesudah |
 |---|---|
@@ -110,4 +130,4 @@ Semua lintasan baru melintasi batas di detik 39,682 dengan minimum 42 dari 49 pe
 
 **Rekaman.** FFprobe membaca seluruh 1.200 frame pada 1280 × 720, 20 fps dan durasi 60 detik. Perbandingan kedua video mencakup frame 0, 330, 785, 796, 820, 920, 1020 dan 1196. Pada detik 0 dan 16,5 terlihat rel serta pilar di atas koridor. Di detik 39,25 dan 39,80 tidak tampak tanah terbuka menembus aspal saat petak berganti. Di detik 41 dan 46 terlihat ujung jalur pemandu dan trotoar yang terputus. Detik 51 dan 59,8 memperlihatkan dinding kiri dekat kamera dan paving yang menyempit. Sampel ini belum menyingkirkan kemungkinan kedipan singkat di frame lain.
 
-**Keputusan internal.** Selesai untuk pemeriksaan geometri dasar pada sampel 7.1.02. Kesesuaian visual keseluruhan masih sebagian. Belum ada persetujuan pengguna. Langkah 03 belum dimulai. Tindakan berikutnya adalah mengikuti sambungan di mulut Banjarsari IV dari dua arah dan membandingkan celah aspal–area pejalan kaki di Malioboro.
+**Keputusan internal awal, digantikan oleh temuan pengguna di atas.** Selesai untuk pemeriksaan geometri dasar pada sampel 7.1.02. Kesesuaian visual keseluruhan masih sebagian. Belum ada persetujuan pengguna. Langkah 03 belum dimulai. Tindakan berikutnya adalah mengikuti sambungan di mulut Banjarsari IV dari dua arah dan membandingkan celah aspal–area pejalan kaki di Malioboro.

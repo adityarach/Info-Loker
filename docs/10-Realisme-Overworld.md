@@ -2,7 +2,7 @@
 
 **Tahap 7.1 · 28 Desember 2026 · Windows, Rust dan Bevy · mode F10**
 
-**Berikutnya 7.1.03, sambungan jalan.** [Geometri tanah dan tapak 7.1.02](../screenshots/overworld/7.1.02/README.md) sudah dibandingkan dengan [kondisi awal](../screenshots/overworld/7.1.01/README.md). Kualitas visual keseluruhan masih di bawah sasaran. Lihat [catatan progres](#catatan-progres).
+**Aktif — 7.1.02 Revisi.** [Temuan eyeballing pengguna](../screenshots/overworld/7.1.02/README.md#temuan-eyeballing-pengguna) menunjukkan bangunan tenggelam, bukit di tengah kota yang perlu diperiksa dan jalan yang menembus bangunan. Tunda 7.1.03. Lihat [catatan progres](#catatan-progres).
 
 Tujuannya agar pemain mengenali lingkungan Indonesia saat berjalan, melihat ke seberang jalan dan terbang di atas kota. Bentuk, ukuran, material dan cahaya harus tetap meyakinkan saat kamera bergerak. Gunakan koridor TB Simatupang sebagai lokasi kerja pertama. Malioboro dan perairan Yogyakarta menjadi tempat pemeriksaan silang. Perluasan nasional dilakukan setelah aturan pembentukannya terbukti di beberapa jenis wilayah.
 
@@ -95,7 +95,7 @@ Urutan ini mengunci skala sebelum pencahayaan, cahaya sebelum penilaian material
 
 ## Catatan progres
 
-**Posisi pada 28 Desember 2026** — **2 dari 21 langkah selesai.** Langkah 01 menetapkan [pembanding](../screenshots/overworld/7.1.01/README.md). Langkah 02 memeriksa [geometri pada sampel Jakarta dan Yogyakarta](../screenshots/overworld/7.1.02/README.md). Status ini adalah penilaian internal. Langkah 03–21 belum dimulai. RX 6600 belum diuji.
+**Posisi pada 28 Desember 2026** — **1 dari 21 langkah selesai**, yaitu [7.1.01](../screenshots/overworld/7.1.01/README.md). **7.1.02 dalam revisi** setelah pemeriksaan manual pengguna. Langkah 03–21 belum dimulai. RX 6600 belum diuji.
 
 ### Bukti awal tahap 7
 
@@ -117,6 +117,7 @@ Versi pembanding [a364939](https://github.com/adityarach/Info-Loker/commit/a3649
 | 28 Des 2026 | [7.1.01](../screenshots/overworld/7.1.01/README.md) | 105 tes lokal dan Clippy lulus, uji jaringan dilewati | Belum sesuai. Kusen datar, fasad seragam, trotoar terputus dan langit rata. | 3 × 60 detik per profil. P95 hemat 17,05 ms, standar 17,39 ms, tinggi 25,06 ms. Tujuh jeda di atas 50 ms pada tinggi. | Selesai untuk pengukuran awal Intel Arc. Berikutnya periksa tanah, pemisahan jalan bertingkat dan tapak pada rute yang sama. |
 | 28 Des 2026 | 7.1.02 uji awal | Uji kolam perlu koreksi acuan. Uji atlas macet pada poligon berkelompok. | Sebagian. Kolong terlihat, tetapi rumput tampak di tepi aspal Malioboro dan warna tepian kolam berkotak. | Belum diukur pada percobaan awal. | Revisi pemisahan tapak, tepi aspal dan warna tanah di tepi air. |
 | 28 Des 2026 | [7.1.02](../screenshots/overworld/7.1.02/README.md) | 112 tes lokal dan Clippy lulus. Uji jaringan dilewati. | Sesuai pada sampel geometri dasar. Ruang bawah JORR 5,63–5,65 m dalam model. Tapak, lereng, batas petak dan air diperiksa. Elevasi dek masih perkiraan. | Stabil. Standar 3 × 60 detik, P95 17,34 ms, terburuk di batas 20,31 ms. | Selesai untuk sampel. Berikutnya periksa sambungan dua arah di mulut Banjarsari IV dan garis rumput tipis di Malioboro. |
+| 28 Des 2026 | [7.1.02 eyeballing pengguna](../screenshots/overworld/7.1.02/README.md#temuan-eyeballing-pengguna) | Belum direproduksi. Hasil uji sebelumnya tetap menjadi pembanding. | Sebagian. Banyak bangunan tenggelam, gundukan di tengah kota dan perpotongan jalan dengan bangunan. | Belum diukur ulang. | **Revisi.** Rekam kasus terburuk dari jalan dan udara sebelum memperbaiki geometri. Tunda 7.1.03. |
 
 Setelah setiap sesi, perbarui posisi di atas, tambahkan baris riwayat dan tautkan catatan rinci. Pertahankan baris lama agar revisi dan kemunduran tetap bisa ditelusuri. Salin format berikut untuk setiap percobaan, termasuk yang gagal.
 
