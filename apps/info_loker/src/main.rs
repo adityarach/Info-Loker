@@ -248,6 +248,9 @@ fn main() {
     .init_resource::<sleep::SleepSeq>()
     .init_resource::<world_view::EatingSeq>()
     .init_resource::<world_view::TrafficSignal>()
+    .init_resource::<world_view::PoliceIncident>()
+    .init_resource::<ambulance::AngkotPaxState>()
+    .init_resource::<ambulance::LiveSpeechBubbles>()
     .init_resource::<anims::HeroStepSync>()
     .init_resource::<creator::HeroAppearance>()
     .init_resource::<creator::CreatorState>()
@@ -283,6 +286,7 @@ fn main() {
             (world_view::toggle_detail, world_view::sync_cursor_grab).chain(),
             world_view::move_player_angkot_and_camera,
             world_view::update_traffic_signals,
+            world_view::update_police_patrol,
             world_view::update_world_life,
             world_view::upgrade_realistic_materials,
             parking::update,
@@ -306,6 +310,7 @@ fn main() {
             (
                 weather_fx::update_weather_fx,
                 ambulance::update_ambulance_and_pax,
+                world_view::update_street_speech,
                 procedural::update_foliage_and_puddles,
                 world_view::update_daylight,
             )
@@ -313,6 +318,7 @@ fn main() {
             (navigation::update, ui::update_minimap_dots, ui::route_dots).chain(),
             (
                 ui::update_park_bubbles,
+                ui::update_world_speech_bubbles,
                 ui::update_opening_ui,
                 ui::update_hud,
                 ui::update_goal_hud,

@@ -235,7 +235,9 @@ pub fn setup(
                     // Pengemudi RHD terlihat jelas di balik kaca transparan lalu lintas koridor!
                     car.spawn((
                         CharAnimState::new(drv_key, AnimClip::Drive),
-                        Transform::from_translation(crate::parking::CAR_SEAT),
+                        Transform::from_translation(crate::parking::car_seat_for_variant(
+                            i % FLEET.len(),
+                        )),
                         Visibility::Inherited,
                     ))
                     .with_children(|d| {

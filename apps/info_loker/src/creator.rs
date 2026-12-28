@@ -1136,6 +1136,9 @@ pub fn sync_hero_appearance(
     // Always retry unresolved bindings and only write actual changes.
     // Terapkan visibilitas part, MorphWeights wajah, dan warna PBR setiap frame saat scene baru masuk / berubah
     let studio = session.phase == GamePhase::CharCreator;
+    let marshaling = player_q
+        .single()
+        .is_ok_and(|(_, anim, _)| anim.desired == AnimClip::Marshal);
     for (root, preview) in creator_slot_q
         .iter()
         .map(|e| (e, true))
@@ -1160,7 +1163,9 @@ pub fn sync_hero_appearance(
             // 1. Toggle modular meshes by exact Blender node name
             if let Ok(name) = names_q.get(entity) {
                 let n = name.as_str();
-                let show = if n == "BareLegs" {
+                let show = if n == "Prop_Whistle" {
+                    Some(!preview && marshaling)
+                } else if n == "BareLegs" {
                     Some(matches!(appearance.bottom_idx, 2 | 3))
                 } else if n == "BareArms" {
                     Some(!matches!(appearance.top_idx, 2 | 4))

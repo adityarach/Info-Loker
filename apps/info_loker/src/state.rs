@@ -775,6 +775,7 @@ pub struct GameSession {
     pub roulette_settled: bool,
     pub help_return: GamePhase,
     pub settings_return: GamePhase,
+    pub police_pullover_timer: f32,
     pub debug_mode: bool,
 }
 
@@ -885,6 +886,7 @@ impl GameSession {
             roulette_settled: false,
             help_return: GamePhase::Playing,
             settings_return: GamePhase::Menu,
+            police_pullover_timer: 0.0,
             debug_mode,
         }
     }
@@ -938,6 +940,7 @@ impl GameSession {
         self.parking_target = None;
         self.parking_started = false;
         self.run.flags.remove("kopdus_lembur");
+        self.run.flags.remove("angkot_lembur");
         self.park_complaints = 0;
         self.park_tips = 0;
         self.worked_today = false;
@@ -1221,7 +1224,126 @@ impl GameSession {
                 self.board_seen = true;
                 self.player_pos = Vec2::new(-10.5, -6.4);
                 self.toast =
-                    "Persimpangan APILL 4 arah: lampu merah/hijau aktif, zebra cross & lalu lintas 2 sumbu."
+                    "Persimpangan APILL 50 detik (Permenhub): hitung mundur LED angka detik & zebra cross."
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
+            "angkot_board" => {
+                self.run.job_id = "supir_angkot".into();
+                self.active_district = DistrictId::SimpangKemakmuran;
+                self.clock_h = 9.4;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.driving_angkot = true;
+                self.angkot_target_stop = 1;
+                self.angkot_stops_today = 1;
+                self.angkot_passengers = 2;
+                self.angkot_pos = Vec2::new(82.0, -3.55);
+                self.angkot_yaw = AMB_BAY_YAW;
+                self.angkot_speed = 0.0;
+                self.boarding_time = 0.85;
+                self.player_pos = self.angkot_pos;
+                self.toast = "Penumpang turun bayar & bilang makasih, penumpang baru naik di Halte Masjid Agung!".into();
+                self.phase = GamePhase::Playing;
+            }
+            "city_landmarks" => {
+                self.active_district = DistrictId::SimpangKemakmuran;
+                self.clock_h = 9.8;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.player_pos = Vec2::new(46.0, 6.2);
+                self.toast = "Koridor Timur Kota Gemah Ripah: SPBU 34.101, Masjid Agung Al-Ikhlas, SMK Negeri 1 & CBD Timur Laut.".into();
+                self.phase = GamePhase::Playing;
+            }
+            "city_gateway" => {
+                self.active_district = DistrictId::SimpangKemakmuran;
+                self.clock_h = 9.6;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.player_pos = Vec2::new(104.0, -6.3);
+                self.toast = "Gerbang Batas Kota Gemah Ripah (±126,5 m) — bebas barrier oranye & bukit polos!".into();
+                self.phase = GamePhase::Playing;
+            }
+            "marshal" => {
+                self.active_district = DistrictId::PasarManggaMuda;
+                self.clock_h = 9.4;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.reset_parking = false;
+                self.player_pos = Vec2::new(23.8, 10.6);
+                self.player_yaw = -1.25;
+                self.toast =
+                    "Juru Parkir KOPDUS: tangan kiri tiup peluit, tangan kanan aba-aba terus / op!"
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
+            "hero_back" => {
+                self.active_district = DistrictId::GangSempitHarapan;
+                self.clock_h = 9.2;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.player_pos = Vec2::new(-14.8, -6.3);
+                self.player_yaw = -std::f32::consts::FRAC_PI_2;
+                self.toast =
+                    "Verifikasi punggung kaus hero & langkah jalan biomekanis (bebas sobek, langkah ramping)."
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
+            "bakso" => {
+                self.active_district = DistrictId::GangSempitHarapan;
+                self.clock_h = 9.5;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.player_pos = Vec2::new(-18.2, 6.4);
+                self.player_yaw = 1.1;
+                self.toast =
+                    "Verifikasi pedagang Gerobak Bakso SW (bebas jalan di tempat / tabrak gerobak)."
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
+            "flyover" => {
+                self.active_district = DistrictId::GangSempitHarapan;
+                self.clock_h = 13.75;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.player_pos = Vec2::new(-6.2, 36.2);
+                self.player_yaw = -2.35;
+                self.toast =
+                    "Kolong Jalan Layang Kemakmuran: bentang bersih melintasi jalan NS tanpa pilar di aspal & bebas tembus rumah."
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
+            "polisi" => {
+                self.active_district = DistrictId::SimpangKemakmuran;
+                self.clock_h = 9.5;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.player_pos = Vec2::new(8.5, -6.4);
+                self.toast =
+                    "TILANG POLANTAS! Pelanggar lampu merah dihentikan petugas di Simpang (Denda Rp 50.000)."
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
+            "malam_kopdus" => {
+                self.active_district = DistrictId::PasarManggaMuda;
+                self.clock_h = 21.5;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.reset_parking = false;
+                self.player_pos = Vec2::new(19.5, 9.2);
+                self.toast =
+                    "Shift malam KOPDUS (21:30): lampu sorot LED parkiran & kanopi terang benderang!"
+                        .into();
+                self.phase = GamePhase::Playing;
+            }
+            "malam_warung" => {
+                self.active_district = DistrictId::GangSempitHarapan;
+                self.clock_h = 21.5;
+                self.weather = Weather::Clear;
+                self.board_seen = true;
+                self.player_pos = Vec2::new(-14.5, -6.2);
+                self.toast =
+                    "Malam di Warung Bu Sari & Kos Putra (21:30): lampu jalan & warung terang, warga sebagian pulang."
                         .into();
                 self.phase = GamePhase::Playing;
             }
@@ -1370,6 +1492,15 @@ impl GameSession {
             && !self.extra_paid
     }
 
+    pub fn angkot_overtime(&self) -> bool {
+        self.is_angkot_job()
+            && self.angkot_stops_today >= 3
+            && self.clock_h < 22.
+            && self.run.flag("angkot_lembur") > 0
+            && !self.extra_route
+            && !self.extra_paid
+    }
+
     pub fn toggle_overtime(&mut self) {
         if self.is_parking_job() && self.parked_today >= 3 && self.clock_h < 22. && !self.extra_paid
         {
@@ -1382,6 +1513,23 @@ impl GameSession {
                 "Lanjut jaga Kopdus. Tekan [Y] untuk selesai."
             } else {
                 "Jaga selesai. Ikuti rute pulang atau bantu warga."
+            }
+            .into();
+            self.persist_save();
+        } else if self.is_angkot_job()
+            && self.angkot_stops_today >= 3
+            && self.clock_h < 22.
+            && !self.extra_paid
+        {
+            let active = !self.angkot_overtime();
+            self.extra_route = false;
+            self.run
+                .flags
+                .insert("angkot_lembur".into(), i32::from(active));
+            self.toast = if active {
+                "Lanjut narik lembur keliling 6 halte Kota Gemah Ripah! Tekan [Y] bila selesai."
+            } else {
+                "Lembur angkot selesai. Pulang ke Kos Putra atau [T] bantu warga."
             }
             .into();
             self.persist_save();
@@ -1431,12 +1579,19 @@ impl GameSession {
                     ),
                 }
             } else if self.boarding_time > 0. {
-                "Penumpang sedang naik".into()
+                "Penumpang turun & naik di halte".into()
+            } else if self.angkot_overtime() {
+                format!(
+                    "Lembur · {} ({} pnp)",
+                    crate::district::ANGKOT_STOPS[self.angkot_target_stop].1,
+                    self.angkot_passengers
+                )
             } else {
                 format!(
-                    "Halte {}/3 · {}",
+                    "Halte {}/3 · {} ({} pnp)",
                     (self.angkot_stops_today + 1).min(3),
-                    crate::district::ANGKOT_STOPS[self.angkot_target_stop].1
+                    crate::district::ANGKOT_STOPS[self.angkot_target_stop].1,
+                    self.angkot_passengers
                 )
             };
             return ObjectiveInfo {
@@ -2223,6 +2378,34 @@ impl GameSession {
         self.persist_save();
     }
 
+    pub fn apply_red_light_fine(&mut self) {
+        const FINE: i64 = 50_000;
+        if self.run.uang >= FINE {
+            self.run.uang -= FINE;
+        } else {
+            let rem = FINE - self.run.uang.max(0);
+            self.run.uang = 0;
+            self.run.utang += rem;
+        }
+        self.run.stats.add(StatKey::NamaBaik, -3);
+        self.police_pullover_timer = 3.2;
+        self.angkot_speed = 0.0;
+        self.amb_speed = 0.0;
+        self.toast = "TILANG POLANTAS! Terobos lampu merah — Denda Rp 50.000!".into();
+        self.inbox.insert(
+            0,
+            ChatMsg {
+                sender: "E-Tilang Polantas".into(),
+                role: "Satlantas Kota Gemah Ripah".into(),
+                text: "Pelanggaran menerobos lampu merah APILL Simpang. Denda Rp 50.000 dipotong otomatis.".into(),
+                time: self.clock_text().replace(':', "."),
+            },
+        );
+        self.inbox.truncate(4);
+        self.check_ending();
+        self.persist_save();
+    }
+
     pub fn complete_ambulans_delivery(&mut self) {
         self.amb_has_patient = false;
         self.amb_patient_phase = 0;
@@ -2565,6 +2748,7 @@ impl GameSession {
                 self.parking_target = None;
                 self.parking_started = false;
                 self.run.flags.remove("kopdus_lembur");
+        self.run.flags.remove("angkot_lembur");
                 self.angkot_stops_today = 0;
                 self.angkot_target_stop = 1;
                 self.boarding_time = 0.;
@@ -3044,6 +3228,7 @@ impl GameSession {
         self.parking_target = None;
         self.parking_started = false;
         self.run.flags.remove("kopdus_lembur");
+        self.run.flags.remove("angkot_lembur");
         self.park_complaints = 0;
         self.park_tips = 0;
         self.angkot_stops_today = 0;
@@ -3531,6 +3716,9 @@ mod tests {
                 min_x: -204.,
                 max_x: 204.,
                 horn_cd: 0.0,
+                is_minibus: false,
+                red_runner: false,
+                pulled_over: false,
             },
         ));
         // Include the entrance bystander and opposing foot traffic at the kerb.
@@ -4405,6 +4593,9 @@ mod tests {
                         min_x: -204.,
                         max_x: 204.,
                         horn_cd: 0.0,
+                        is_minibus: false,
+                        red_runner: false,
+                        pulled_over: false,
                     },
                     DistrictTraffic { slot },
                     DistrictHidden(false),

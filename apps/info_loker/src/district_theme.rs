@@ -11,23 +11,24 @@ use bevy::prelude::*;
 #[derive(Component)]
 pub struct DistrictThemeProp(pub DistrictId);
 
-const TENTS: &[(f32, f32)] = &[
+pub(crate) const TENTS: &[(f32, f32)] = &[
     (-16.5_f32, 9.2_f32),
-    (-34.8, 8.95),
-    (-30.5, 9.2),
+    (-29.2, 9.2),
+    (-38.8, 9.2),
     (15.2, -9.2),
     (20.5, -9.2),
-    (24.4, -9.0),
-    (39.9, 9.2),
-    (44.2, 9.2),
+    (24.0, -9.0),
+    (41.8, 9.2),
+    (46.0, 9.2),
 ];
 const BRIDGE_X: f32 = -30.9;
 const SEPARATORS: [f32; 6] = [-44., -32., -20., 22., 34., 46.];
 const BOLLARDS: [f32; 4] = [28.5, 31.8, 43.8, 46.8];
-const TOWERS: [(f32, f32, f32, f32, f32); 3] = [
-    (-52., -34., 18., 14., 46.),
-    (54., -34., 16., 16., 52.),
-    (-50., 36., 20., 15., 42.),
+/// Klaster menara perkantoran CBD Timur Laut (terpusat di kawasan komersial, tidak acak di kampung/bukit).
+pub(crate) const TOWERS: [(f32, f32, f32, f32, f32); 3] = [
+    (28., -112., 14., 12., 48.),
+    (52., -116., 15., 12., 56.),
+    (78., -112., 14., 12., 46.),
 ];
 
 pub fn district_boxes(id: DistrictId) -> Vec<il_world::ColliderBox> {
@@ -277,26 +278,48 @@ pub fn setup_district_themes(
                 Transform::from_xyz(0.0, 5.72, 0.0),
             ));
         });
-    // Tali jemuran warna-warni melintang di depan kos/rumah
+    // Tali jemuran warna-warni bertiang bambu/kayu di tepi halaman kampung (bebas gapura -25.8 & pohon -35.5!)
     let cloth_mats = [
         materials.add(Color::srgb(0.92, 0.36, 0.42)),
         materials.add(Color::srgb(0.28, 0.68, 0.92)),
         materials.add(Color::srgb(0.96, 0.84, 0.24)),
         materials.add(Color::srgb(0.96, 0.96, 0.96)),
     ];
-    let cloth_mesh = meshes.add(Cuboid::new(0.68, 0.92, 0.05));
-    for (i, cx) in [-26.0_f32, -27.2, -28.4, -29.6, -30.8]
-        .into_iter()
-        .enumerate()
-    {
-        commands.spawn((
+    let jemuran_pole_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.42, 0.30, 0.18),
+        perceptual_roughness: 0.88,
+        ..default()
+    });
+    let jemuran_rope_mat = materials.add(Color::srgb(0.18, 0.17, 0.16));
+    let cloth_mesh = meshes.add(Cuboid::new(0.64, 0.84, 0.05));
+    commands
+        .spawn((
             DistrictThemeProp(DistrictId::GangSempitHarapan),
-            Mesh3d(cloth_mesh.clone()),
-            MeshMaterial3d(cloth_mats[i % 4].clone()),
-            Transform::from_xyz(cx, 2.35, -9.2),
+            Transform::from_xyz(-30.6, SIDEWALK_Y, -9.65),
             Visibility::Hidden,
-        ));
-    }
+        ))
+        .with_children(|r| {
+            for px in [-2.05_f32, 2.05] {
+                r.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(0.045, 2.55))),
+                    MeshMaterial3d(jemuran_pole_mat.clone()),
+                    Transform::from_xyz(px, 1.275, 0.0),
+                ));
+            }
+            r.spawn((
+                Mesh3d(meshes.add(Cylinder::new(0.015, 4.15))),
+                MeshMaterial3d(jemuran_rope_mat),
+                Transform::from_xyz(0.0, 2.42, 0.0)
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+            ));
+            for (i, lx) in [-1.38_f32, -0.46, 0.46, 1.38].into_iter().enumerate() {
+                r.spawn((
+                    Mesh3d(cloth_mesh.clone()),
+                    MeshMaterial3d(cloth_mats[i % 4].clone()),
+                    Transform::from_xyz(lx, 1.98, 0.0),
+                ));
+            }
+        });
 
     // === 4. ARTERI MEDIKA JAYA (Portico IGD 24 JAM + bollard merah-putih + rambu medis neon) ===
     let med_red = materials.add(StandardMaterial {

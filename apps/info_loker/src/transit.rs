@@ -8,7 +8,7 @@ use crate::{
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
-pub const TURN_X: f32 = 51.;
+pub const TURN_X: f32 = 96.;
 pub const LANE: f32 = -AMB_BAY_POS.y;
 const HALF: f32 = TURN_X * 2. + PI * LANE;
 
@@ -79,14 +79,14 @@ pub fn assist(p: Vec2, yaw: f32, speed: f32, goal: Vec2, dt: f32) -> (f32, f32) 
     let aim = centerline(s + 2.1) - p;
     let turn = -direction(yaw).perp_dot(aim) * 2. / aim.length_squared().max(0.1);
     let slow = (TURN_X - p.x.abs()).min(remaining(p, goal));
-    let limit = (2. + (slow - 3.).max(0.) * 0.65).min(10.);
+    let limit = (2.4 + (slow - 3.).max(0.) * 0.78).min(13.8);
     let v = speed.min(limit.max(speed - 20. * dt));
     ((turn / curvature(v)).clamp(-1., 1.), v)
 }
 
 impl GameSession {
     pub fn transport_goal(&self) -> Vec2 {
-        if self.shift_work_fraction() >= 1. {
+        if self.shift_work_fraction() >= 1. && !self.angkot_overtime() {
             berth(HOME_INTERACT_POS)
         } else if self.driving_ambulans {
             if self.amb_has_patient {
@@ -119,6 +119,9 @@ impl GameSession {
             (self.angkot_pos, self.angkot_yaw)
         };
         let goal = self.transport_goal();
+        if self.police_pullover_timer > 0. {
+            return "Dihentikan Polantas! Terobos lampu merah — Denda Rp 50.000.".into();
+        }
         if self.transferring() {
             return "Tunggu sampai pintu bebas. Rem terkunci otomatis.".into();
         }
@@ -126,14 +129,15 @@ impl GameSession {
             return "BBM habis. [F] turun, isi BBM di pangkalan angkot.".into();
         }
         if aligned(p, yaw, goal) {
-            return if self.shift_work_fraction() >= 1. {
-                "[Spasi] rem, [F] turun, lalu [E] di kos untuk gajian.".into()
+            return if self.shift_work_fraction() >= 1. && !self.angkot_overtime() {
+                "[Spasi] rem, [F] turun, lalu [E] di kos untuk gajian (atau [Y] narik lembur!)."
+                    .into()
             } else {
-                "Tahan [Spasi] sampai berhenti. Tunggu proses naik atau turun.".into()
+                "Tahan [Spasi] sampai berhenti. Tunggu penumpang turun & naik.".into()
             };
         }
-        if self.shift_work_fraction() >= 1. && remaining(p, goal) > 10. {
-            return "Pulang lewat rute kuning [W] + [R], atau berhenti dan turun [F] untuk jalan kaki.".into();
+        if self.shift_work_fraction() >= 1. && !self.angkot_overtime() && remaining(p, goal) > 10. {
+            return "Target 3 halte tercapai! Pulang lewat rute kuning [W]+[R], atau tekan [Y] lanjut narik 6 halte.".into();
         }
         if self.wrong_way {
             return "Kembali ke lajur kiri mengikuti panah kuning.".into();
@@ -149,7 +153,7 @@ impl GameSession {
 }
 
 pub fn controls(game: &GameSession, keys: &ButtonInput<KeyCode>, dt: f32) -> (f32, f32) {
-    if game.transferring() {
+    if game.transferring() || game.police_pullover_timer > 0. {
         return (0., 0.);
     }
     let (p, yaw, v, gas, reverse, limit) = if game.driving_ambulans {

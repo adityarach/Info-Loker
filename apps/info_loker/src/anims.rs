@@ -2,7 +2,7 @@
 //! pemain dan seluruh NPC manusia hasil retarget `UAL1.glb` di Blender 5.3 headless.
 //!
 //! Urutan klip di setiap `*_anim.glb`:
-//! 0 Idle, 1 IdleTalk, 2 Walk, 3 Jog, 4 Sprint, 5 Interact, 6 Give, 7 Wave, 8 Drive, 9 Sit, 10 Ride.
+//! 0 Idle, 1 IdleTalk, 2 Walk, 3 Jog, 4 Sprint, 5 Interact, 6 Give, 7 Wave, 8 Drive, 9 Sit, 10 Ride, 11 Marshal.
 
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
@@ -22,10 +22,11 @@ pub enum AnimClip {
     Drive,
     Sit,
     Ride,
+    Marshal,
 }
 
 impl AnimClip {
-    pub const ALL: [AnimClip; 11] = [
+    pub const ALL: [AnimClip; 12] = [
         AnimClip::Idle,
         AnimClip::IdleTalk,
         AnimClip::Walk,
@@ -37,6 +38,7 @@ impl AnimClip {
         AnimClip::Drive,
         AnimClip::Sit,
         AnimClip::Ride,
+        AnimClip::Marshal,
     ];
 
     // Duration and phase of the leading left heel strike (0.00 L, 0.50 R) in our biomechanical clips.
@@ -65,7 +67,7 @@ impl AnimClip {
 #[derive(Clone)]
 pub struct CharAnimSet {
     pub graph: Handle<AnimationGraph>,
-    pub nodes: [AnimationNodeIndex; 11],
+    pub nodes: [AnimationNodeIndex; 12],
 }
 
 #[derive(Resource, Default)]
@@ -90,8 +92,8 @@ impl CharAnimBank {
             .collect();
         let (graph, nodes) = AnimationGraph::from_clips(clips);
         let handle = graphs.add(graph);
-        let mut arr = [nodes[0]; 11];
-        for (i, n) in nodes.into_iter().enumerate().take(11) {
+        let mut arr = [nodes[0]; 12];
+        for (i, n) in nodes.into_iter().enumerate().take(12) {
             arr[i] = n;
         }
         self.sets.insert(
@@ -147,8 +149,8 @@ impl CharAnimState {
         if self.one_shot_timer > 0. {
             return;
         }
-        // Grounded shoe travel measured over the Walk contact interval.
-        let walk_rate = 1.19;
+        // Grounded shoe travel matched to our calm biomechanical Walk stride (1.18 m/s at 1.0x, matching plant_feet.py).
+        let walk_rate = 1.18;
         let threshold = match self.desired {
             AnimClip::Idle => 0.20,
             _ => 0.08,
@@ -221,8 +223,8 @@ pub fn load_char_anim_bank(
             .collect();
         let (graph, nodes) = AnimationGraph::from_clips(clips);
         let handle = graphs.add(graph);
-        let mut arr = [nodes[0]; 11];
-        for (i, n) in nodes.into_iter().enumerate().take(11) {
+        let mut arr = [nodes[0]; 12];
+        for (i, n) in nodes.into_iter().enumerate().take(12) {
             arr[i] = n;
         }
         sets.insert(
@@ -496,7 +498,7 @@ mod tests {
     #[test]
     fn gait_cadence_tracks_travel_and_recovers_after_stopping() {
         let mut st = super::CharAnimState::new("test", Idle);
-        for (v, clip, rate) in [(1.62, Walk, 1.19), (3., Jog, 2.85), (5.65, Sprint, 4.8)] {
+        for (v, clip, rate) in [(1.62, Walk, 1.18), (3., Jog, 2.85), (5.65, Sprint, 4.8)] {
             st.stride(v);
             assert_eq!(st.desired, clip);
             assert!((st.pace * rate - v).abs() < 0.001);

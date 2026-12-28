@@ -42,7 +42,7 @@ PREVIEW_DIR = ROOT / "target/mpfb"
 
 ANIM_NAMES = [
     "Idle", "IdleTalk", "Walk", "Jog", "Sprint",
-    "Interact", "Give", "Wave", "Drive", "Sit", "Ride",
+    "Interact", "Give", "Wave", "Drive", "Sit", "Ride", "Marshal",
 ]
 
 # UAL1 (man_casual_anim.glb) -> MPFB2 `game_engine` bone map
@@ -296,89 +296,414 @@ def _set_world_bone_rot(dst_rig, db_name, target_world_rot, dst_mw_rot, dst_mw_r
     bpy.context.view_layer.update()
 
 
-def _relax_fingers(dst_rig, frame, curl_scale=1.0):
-    """Apply natural relaxed finger curvature so walking/idle hands never look like splayed robot claws."""
+def _relax_fingers(dst_rig, frame, curl_scale=1.0, sides=("l", "r"), thumb_curl=16.0):
+    """Apply natural relaxed finger curvature around each phalanx's true anatomical hinge
+    axis (local +X on MPFB2 game_engine rig) so hands never look like splayed robot claws."""
     specs = [
-        ("index", (16.0, 22.0, 14.0)),
-        ("middle", (20.0, 26.0, 16.0)),
-        ("ring", (25.0, 30.0, 18.0)),
-        ("pinky", (30.0, 34.0, 20.0)),
+        ("index", (14.0, 22.0, 14.0)),
+        ("middle", (18.0, 26.0, 16.0)),
+        ("ring", (22.0, 30.0, 18.0)),
+        ("pinky", (26.0, 34.0, 20.0)),
     ]
-    for side in ("l", "r"):
+    for side in sides:
         for fname, degs in specs:
             for seg_i, deg in enumerate(degs, 1):
                 pb = dst_rig.pose.bones.get(f"{fname}_0{seg_i}_{side}")
                 if pb is None:
                     continue
                 pb.rotation_mode = "QUATERNION"
-                pb.rotation_quaternion = Quaternion((0.0, 0.0, 1.0), math.radians(deg * curl_scale))
+                pb.rotation_quaternion = Quaternion((1.0, 0.0, 0.0), math.radians(deg * curl_scale))
                 pb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
-        tb = dst_rig.pose.bones.get(f"thumb_02_{side}")
-        if tb is not None:
-            tb.rotation_mode = "QUATERNION"
-            tb.rotation_quaternion = Quaternion((0.0, 0.0, 1.0), math.radians(14.0 * curl_scale))
-            tb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+        for tseg, tdeg in (("thumb_01", 8.0), ("thumb_02", thumb_curl), ("thumb_03", 10.0)):
+            tb = dst_rig.pose.bones.get(f"{tseg}_{side}")
+            if tb is not None:
+                tb.rotation_mode = "QUATERNION"
+                tb.rotation_quaternion = Quaternion((1.0, 0.0, 0.0), math.radians(tdeg * curl_scale))
+                tb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
 
 
-def _synthesize_locomotion_clip(dst_rig, name, n_frames, dst_mw_rot, dst_mw_rot_inv, dst_mw_inv):
-    """Synthesize biomechanically grounded, silky-smooth human Walk / Jog / Sprint directly
-    on MPFB2 game_engine rig. Phase 0.00 = Left heel strike, Phase 0.50 = Right heel strike."""
-    # Precompute orthonormal rest world rotation for every target bone + aligned straight hanging arm bases
+def _compute_anatomical_bases(dst_rig, dst_mw_rot):
+    """Build zero-twist world-space standing bases on MPFB2 game_engine rig:
+    - `rest_w`: exact orthonormal world rotation of every bone in rest pose.
+    - `arm_base`: pure coronal drop (world Y) + pure elbow-hinge unbend (world X) so arms
+      hang naturally beside hips with palms facing inward toward thighs (ZERO axial twist!).
+    - `leg_base`: pure coronal adduction (world Y) removing MPFB2's +6°/-6° splayed A-pose
+      thighs/calves so feet stand/walk on a natural ~16 cm anatomical track beneath hips."""
     rest_w = {}
     for b in dst_rig.data.bones:
         rest_w[b.name] = (dst_mw_rot @ b.matrix_local.to_3x3()).to_quaternion().to_matrix()
 
-    # Align hanging arms straight downward along -Z with palms inward (removes MPFB2 A-pose & 43° elbow rest!)
     arm_base = {}
+    leg_base = {}
     for side, sgn in (("l", 1.0), ("r", -1.0)):
         ub = dst_rig.data.bones[f"upperarm_{side}"]
         lb = dst_rig.data.bones[f"lowerarm_{side}"]
-        hb = dst_rig.data.bones[f"hand_{side}"]
         u_dir = (dst_mw_rot @ (ub.tail_local - ub.head_local)).normalized()
         l_dir = (dst_mw_rot @ (lb.tail_local - lb.head_local)).normalized()
-        h_dir = (dst_mw_rot @ (hb.tail_local - hb.head_local)).normalized()
-        hang_dir = Vector((sgn * 0.12, 0.02, -0.99)).normalized()
-        q_u = u_dir.rotation_difference(hang_dir).to_matrix()
-        q_l = l_dir.rotation_difference(hang_dir).to_matrix()
-        q_h = h_dir.rotation_difference(hang_dir).to_matrix()
-        # Gently pronate forearm/hand slightly so palms naturally face the thighs
-        pron = Matrix.Rotation(math.radians(sgn * -16.0), 3, "Z")
-        arm_base[f"upperarm_{side}"] = q_u @ rest_w[f"upperarm_{side}"]
-        arm_base[f"lowerarm_{side}"] = pron @ q_l @ rest_w[f"lowerarm_{side}"]
-        arm_base[f"hand_{side}"] = pron @ q_h @ rest_w[f"hand_{side}"]
+        # Measure exact coronal splay of upperarm from vertical (-Z) and drop to ~6° relaxed hang
+        splay_deg = math.degrees(math.atan2(sgn * u_dir.x, max(-u_dir.z, 1e-4)))
+        drop_deg = max(0.0, splay_deg - 6.2)
+        q_drop = Matrix.Rotation(math.radians(sgn * drop_deg), 3, "Y")
+        # Measure exact sagittal elbow bend after coronal drop and unbend purely around world X
+        l_dropped = q_drop @ l_dir
+        elbow_rest_deg = math.degrees(math.atan2(-l_dropped.y, max(-l_dropped.z, 1e-4)))
+        q_unbend = Matrix.Rotation(math.radians(elbow_rest_deg), 3, "X")
+        arm_base[f"upperarm_{side}"] = q_drop @ rest_w[f"upperarm_{side}"]
+        arm_base[f"lowerarm_{side}"] = q_unbend @ q_drop @ rest_w[f"lowerarm_{side}"]
+        arm_base[f"hand_{side}"] = q_unbend @ q_drop @ rest_w[f"hand_{side}"]
+
+        # Measure & remove MPFB2's outward A-pose thigh/calf splay (was ~+6° each -> 36cm apart!)
+        tb = dst_rig.data.bones[f"thigh_{side}"]
+        cb = dst_rig.data.bones[f"calf_{side}"]
+        t_dir = (dst_mw_rot @ (tb.tail_local - tb.head_local)).normalized()
+        c_dir = (dst_mw_rot @ (cb.tail_local - cb.head_local)).normalized()
+        t_splay = math.degrees(math.atan2(sgn * t_dir.x, max(-t_dir.z, 1e-4)))
+        t_fwd = math.degrees(math.atan2(-t_dir.y, max(-t_dir.z, 1e-4)))
+        c_splay = math.degrees(math.atan2(sgn * c_dir.x, max(-c_dir.z, 1e-4)))
+        c_fwd = math.degrees(math.atan2(-c_dir.y, max(-c_dir.z, 1e-4)))
+        # Adduct thigh slightly past vertical (-1.2° inward) so foot lands directly under hip center
+        q_thigh = (
+            Matrix.Rotation(math.radians(sgn * (t_splay + 1.2)), 3, "Y")
+            @ Matrix.Rotation(math.radians(t_fwd), 3, "X")
+        )
+        q_calf = (
+            Matrix.Rotation(math.radians(sgn * (c_splay + 0.4)), 3, "Y")
+            @ Matrix.Rotation(math.radians(c_fwd), 3, "X")
+        )
+        q_foot = Matrix.Rotation(math.radians(sgn * (c_splay * 0.45)), 3, "Y")
+        leg_base[f"thigh_{side}"] = q_thigh @ rest_w[f"thigh_{side}"]
+        leg_base[f"calf_{side}"] = q_calf @ rest_w[f"calf_{side}"]
+        leg_base[f"foot_{side}"] = q_foot @ rest_w[f"foot_{side}"]
+        if f"ball_{side}" in rest_w:
+            leg_base[f"ball_{side}"] = q_foot @ rest_w[f"ball_{side}"]
+
+    return rest_w, arm_base, leg_base
+
+
+def _solve_2bone_ik_world(shoulder, a_len, b_len, target, pole_hint):
+    """Exact 2-bone analytical IK in world space returning elbow position."""
+    to_t = target - shoulder
+    dist = to_t.length
+    max_reach = max(a_len + b_len - 0.004, 0.05)
+    min_reach = abs(a_len - b_len) + 0.01
+    d = max(min_reach, min(dist, max_reach))
+    axis = to_t.normalized() if dist > 1e-5 else Vector((0.0, -1.0, 0.0))
+    along = (a_len * a_len - b_len * b_len + d * d) / (2.0 * d)
+    bend = math.sqrt(max(a_len * a_len - along * along, 0.0))
+    pole = pole_hint - axis * pole_hint.dot(axis)
+    if pole.length < 1e-4:
+        pole = Vector((0.0, 0.0, -1.0)) - axis * (-axis.z)
+    pole.normalize()
+    return shoulder + axis * along + pole * bend
+
+
+def _synthesize_idle_clip(dst_rig, n_frames, dst_mw_rot, dst_mw_rot_inv, dst_mw_inv):
+    """Synthesize calm, grounded, anatomically natural standing Idle with relaxed hanging arms
+    (palms facing inward toward thighs, NEVER supinated outward!), narrow balanced stance,
+    gentle chest breathing, and subtle organic weight shift & head glance."""
+    rest_w, arm_base, leg_base = _compute_anatomical_bases(dst_rig, dst_mw_rot)
+
+    act = bpy.data.actions.new(name="Idle")
+    act.use_fake_user = True
+    dst_rig.animation_data.action = act
+    if hasattr(act, "slots") and len(act.slots) > 0:
+        dst_rig.animation_data.action_slot = act.slots[0]
+
+    d_pelvis = dst_rig.pose.bones["pelvis"]
+    d_rest_w = dst_rig.matrix_world @ d_pelvis.bone.head_local
+
+    for fi in range(n_frames + 1):
+        frame = fi + 1
+        p = fi / float(n_frames)
+        ang = p * 2.0 * math.pi
+        breath = math.sin(ang)
+        sway = math.sin(ang * 0.5) if fi < n_frames else 0.0
+        # Periodic weight sway over full cycle
+        w_sway = math.sin(ang)
+
+        # Gentle grounded pelvis micro-shift
+        dz = -0.008 + 0.0025 * breath
+        dx = 0.008 * w_sway
+        target_arm = dst_mw_inv @ (d_rest_w + Vector((dx, 0.0, dz)))
+        d_pelvis.location = d_pelvis.bone.matrix_local.inverted() @ target_arm
+        d_pelvis.keyframe_insert(data_path="location", frame=frame)
+
+        # Upright natural human posture
+        q_pelv = Matrix.Rotation(math.radians(1.2 * w_sway), 3, "Y") @ Matrix.Rotation(math.radians(-1.0), 3, "X")
+        _set_world_bone_rot(dst_rig, "pelvis", q_pelv @ rest_w["pelvis"], dst_mw_rot, dst_mw_rot_inv, frame)
+        for bname, p_deg, r_deg, y_deg in [
+            ("spine_01", 0.5, -0.5 * w_sway, 0.0),
+            ("spine_02", 0.8 + 0.9 * breath, -0.6 * w_sway, 0.0),
+            ("spine_03", 1.1 + 1.2 * breath, -0.4 * w_sway, 1.0 * math.sin(ang)),
+            ("neck_01", -0.5, 0.0, 1.4 * math.sin(ang)),
+            ("head", -0.8 + 0.7 * math.sin(ang * 2.0), 0.6 * math.cos(ang), 3.0 * math.sin(ang)),
+        ]:
+            if bname not in rest_w:
+                continue
+            q_s = (
+                Matrix.Rotation(math.radians(y_deg), 3, "Z")
+                @ Matrix.Rotation(math.radians(r_deg), 3, "Y")
+                @ Matrix.Rotation(math.radians(p_deg), 3, "X")
+            )
+            _set_world_bone_rot(dst_rig, bname, q_s @ rest_w[bname], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # Relaxed arms hanging close to sides with soft 11° elbow bend & inward-facing palms!
+        for side, sgn in (("l", 1.0), ("r", -1.0)):
+            cname = f"clavicle_{side}"
+            if cname in rest_w:
+                q_cl = Matrix.Rotation(math.radians(sgn * (-1.2 + 0.5 * breath)), 3, "Y")
+                _set_world_bone_rot(dst_rig, cname, q_cl @ rest_w[cname], dst_mw_rot, dst_mw_rot_inv, frame)
+            # Small comfortable clearance from hips (-2.5° outward) & relaxed 2° forward hang
+            q_ua = (
+                Matrix.Rotation(math.radians(-1.5 + 0.8 * breath), 3, "X")
+                @ Matrix.Rotation(math.radians(sgn * -2.8), 3, "Y")
+            )
+            _set_world_bone_rot(dst_rig, f"upperarm_{side}", q_ua @ arm_base[f"upperarm_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            q_la = q_ua @ Matrix.Rotation(math.radians(-(11.5 + 1.2 * breath)), 3, "X")
+            _set_world_bone_rot(dst_rig, f"lowerarm_{side}", q_la @ arm_base[f"lowerarm_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            # Subtle wrist relaxation keeping palms facing thighs
+            q_ha = q_la @ Matrix.Rotation(math.radians(3.0), 3, "X")
+            _set_world_bone_rot(dst_rig, f"hand_{side}", q_ha @ arm_base[f"hand_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # Balanced, natural street stance (feet ~19 cm apart, relaxed slightly unlocked knees)
+        for side, sgn in (("l", 1.0), ("r", -1.0)):
+            out_splay = sgn * -1.8  # comfortable ~2° natural stance width (NOT wide A-pose!)
+            q_th = Matrix.Rotation(math.radians(out_splay), 3, "Y") @ Matrix.Rotation(math.radians(-2.5), 3, "X")
+            q_ca = Matrix.Rotation(math.radians(out_splay), 3, "Y") @ Matrix.Rotation(math.radians(3.0), 3, "X")
+            q_ft = Matrix.Rotation(math.radians(sgn * 4.0), 3, "Z") @ Matrix.Rotation(math.radians(-0.5), 3, "X")
+            _set_world_bone_rot(dst_rig, f"thigh_{side}", q_th @ leg_base[f"thigh_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            _set_world_bone_rot(dst_rig, f"calf_{side}", q_ca @ leg_base[f"calf_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            _set_world_bone_rot(dst_rig, f"foot_{side}", q_ft @ leg_base[f"foot_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            if f"ball_{side}" in leg_base:
+                _set_world_bone_rot(dst_rig, f"ball_{side}", q_ft @ leg_base[f"ball_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        _relax_fingers(dst_rig, frame, curl_scale=0.68)
+
+    track = dst_rig.animation_data.nla_tracks.new()
+    track.name = "Idle"
+    strip = track.strips.new("Idle", 1, act)
+    strip.name = "Idle"
+    print(f"  Synthesized natural Idle: frames 1..{n_frames + 1}")
+    return act
+
+
+def _synthesize_marshal_clip(dst_rig, n_frames, dst_mw_rot, dst_mw_rot_inv, dst_mw_inv):
+    """Synthesize authentic Indonesian Juru Parkir (Tukang Parkir) marshaling animation:
+    - Left hand holds 3D whistle cleanly at the lips (2-bone IK + natural lowered elbow pole).
+    - Right hand performs chest-height Indonesian parking gestures:
+      0.00..0.64: two crisp inward beckon sweeps ('terus... terus...')
+      0.64..0.88: crisp open-palm forward halt ('op! stop!')
+      0.88..1.00: smooth return to beckon start.
+    NEVER raises arms high overhead!"""
+    rest_w, arm_base, leg_base = _compute_anatomical_bases(dst_rig, dst_mw_rot)
+
+    # Measure exact mouth center in rest world space (from Teeth_Main if present, else head bone)
+    teeth = bpy.data.objects.get("Teeth_Main")
+    head_b = dst_rig.data.bones["head"]
+    head_rest_w = dst_rig.matrix_world @ head_b.head_local
+    if teeth is not None and teeth.data and len(teeth.data.vertices) > 0:
+        tpts = [teeth.matrix_world @ v.co for v in teeth.data.vertices]
+        mouth_rest = sum(tpts, Vector((0.0, 0.0, 0.0))) / len(tpts)
+    else:
+        mouth_rest = head_rest_w + Vector((0.0, -0.072, -0.025))
+
+    # Measure upperarm_l and lowerarm_l bone lengths
+    ua_l = dst_rig.data.bones["upperarm_l"]
+    la_l = dst_rig.data.bones["lowerarm_l"]
+    ha_l = dst_rig.data.bones["hand_l"]
+    a_len = ((dst_rig.matrix_world @ ua_l.tail_local) - (dst_rig.matrix_world @ ua_l.head_local)).length
+    b_len = ((dst_rig.matrix_world @ la_l.tail_local) - (dst_rig.matrix_world @ la_l.head_local)).length
+    u_rest_dir = (dst_mw_rot @ (ua_l.tail_local - ua_l.head_local)).normalized()
+    l_rest_dir = (dst_mw_rot @ (la_l.tail_local - la_l.head_local)).normalized()
+
+    # Right arm smooth periodic curves: chest-height beckons ('terus... terus...') then forward 'op!'
+    # Upper arm stays relaxed below shoulder (-26°..-36° during beckon, -56° for forward chest-height 'op!')
+    r_ua_pitch_k = [(0.00, -26.0), (0.15, -34.0), (0.30, -26.0), (0.45, -34.0), (0.60, -56.0), (0.84, -56.0), (0.94, -30.0)]
+    r_ua_abduct_k = [(0.00, 14.0), (0.15, 16.0), (0.30, 14.0), (0.45, 16.0), (0.60, 8.0), (0.84, 8.0), (0.94, 13.0)]
+    r_elbow_k = [(0.00, 56.0), (0.15, 102.0), (0.30, 54.0), (0.45, 102.0), (0.60, 26.0), (0.84, 24.0), (0.94, 52.0)]
+    r_stop_k = [(0.00, 0.0), (0.48, 0.0), (0.59, 1.0), (0.85, 1.0), (0.95, 0.0)]
+
+    # Exact world-space right-hand target for unmistakable Indonesian 'OP! STOP!' open palm facing forward (-Y),
+    # fingers pointing UP (+Z), thumb inward (+X)
+    e_x_stop = Vector((0.0, -0.97, -0.24)).normalized()
+    e_z_stop = Vector((0.0, 0.24, -0.97)).normalized()
+    e_y_stop = e_z_stop.cross(e_x_stop).normalized()
+    e_z_stop = e_x_stop.cross(e_y_stop).normalized()
+    r_hand_stop_w = Matrix((e_x_stop, e_y_stop, e_z_stop)).transposed() @ arm_base["hand_r"]
+    # Exact world-space right-hand target for inward chest beckon ('terus... terus...'):
+    # palm faces chest/back (+Y) & inward (+X), fingers angled up-inward
+    e_x_beck = Vector((0.55, 0.80, -0.22)).normalized()
+    e_z_beck = Vector((-0.38, -0.02, -0.92)).normalized()
+    e_y_beck = e_z_beck.cross(e_x_beck).normalized()
+    e_z_beck = e_x_beck.cross(e_y_beck).normalized()
+    r_hand_beck_w = Matrix((e_x_beck, e_y_beck, e_z_beck)).transposed() @ arm_base["hand_r"]
+
+    act = bpy.data.actions.new(name="Marshal")
+    act.use_fake_user = True
+    dst_rig.animation_data.action = act
+    if hasattr(act, "slots") and len(act.slots) > 0:
+        dst_rig.animation_data.action_slot = act.slots[0]
+
+    d_pelvis = dst_rig.pose.bones["pelvis"]
+    d_rest_w = dst_rig.matrix_world @ d_pelvis.bone.head_local
+
+    for fi in range(n_frames + 1):
+        frame = fi + 1
+        p = fi / float(n_frames)
+        ang = p * 2.0 * math.pi
+
+        # 1. Grounded attentive stance with subtle weight shift synced to beckon/stop
+        dz = -0.012 + 0.004 * math.sin(2.0 * ang)
+        dx = -0.010 * math.sin(ang)
+        target_arm = dst_mw_inv @ (d_rest_w + Vector((dx, 0.0, dz)))
+        d_pelvis.location = d_pelvis.bone.matrix_local.inverted() @ target_arm
+        d_pelvis.keyframe_insert(data_path="location", frame=frame)
+
+        # Torso angled ~8° left so right marshaling arm has clear sightline to the driver
+        q_pelv = Matrix.Rotation(math.radians(5.0), 3, "Z") @ Matrix.Rotation(math.radians(-2.0), 3, "X")
+        _set_world_bone_rot(dst_rig, "pelvis", q_pelv @ rest_w["pelvis"], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # Whistle puff micro-nod on beat 1 (0.15), beat 2 (0.47), and long stop blow (0.68..0.82)
+        nod = -2.2 * math.exp(-((p - 0.16) / 0.07) ** 2) - 2.2 * math.exp(-((p - 0.48) / 0.07) ** 2) - 3.0 * math.exp(-((p - 0.74) / 0.09) ** 2)
+        for bname, y_deg, p_deg in [
+            ("spine_01", 6.5, -1.5),
+            ("spine_02", 8.0, -2.0),
+            ("spine_03", 9.0, -2.2),
+            ("neck_01", 3.5, -1.5 + nod * 0.4),
+            ("head", 0.0, -1.0 + nod),
+        ]:
+            if bname not in rest_w:
+                continue
+            q_s = Matrix.Rotation(math.radians(y_deg), 3, "Z") @ Matrix.Rotation(math.radians(p_deg), 3, "X")
+            _set_world_bone_rot(dst_rig, bname, q_s @ rest_w[bname], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # 2. Legs: stable slightly wider street-marshal stance (~24 cm apart)
+        for side, sgn in (("l", 1.0), ("r", -1.0)):
+            splay = sgn * -3.2
+            q_th = Matrix.Rotation(math.radians(splay), 3, "Y") @ Matrix.Rotation(math.radians(-4.5), 3, "X")
+            q_ca = Matrix.Rotation(math.radians(splay), 3, "Y") @ Matrix.Rotation(math.radians(6.5), 3, "X")
+            q_ft = Matrix.Rotation(math.radians(sgn * 7.0), 3, "Z") @ Matrix.Rotation(math.radians(-1.5), 3, "X")
+            _set_world_bone_rot(dst_rig, f"thigh_{side}", q_th @ leg_base[f"thigh_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            _set_world_bone_rot(dst_rig, f"calf_{side}", q_ca @ leg_base[f"calf_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            _set_world_bone_rot(dst_rig, f"foot_{side}", q_ft @ leg_base[f"foot_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            if f"ball_{side}" in leg_base:
+                _set_world_bone_rot(dst_rig, f"ball_{side}", q_ft @ leg_base[f"ball_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # 3. LEFT ARM: exact 2-bone world IK bringing left hand & whistle right to lips!
+        if "clavicle_l" in rest_w:
+            q_cl_l = Matrix.Rotation(math.radians(8.0), 3, "Z") @ Matrix.Rotation(math.radians(-6.0), 3, "Y")
+            _set_world_bone_rot(dst_rig, "clavicle_l", q_cl_l @ rest_w["clavicle_l"], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # Measure live head & left shoulder world positions after torso + clavicle update
+        head_cur_w = dst_rig.matrix_world @ dst_rig.pose.bones["head"].head
+        mouth_cur = mouth_rest + (head_cur_w - head_rest_w)
+        shoulder_l = dst_rig.matrix_world @ dst_rig.pose.bones["upperarm_l"].head
+        # Place wrist cleanly left-front-below lips so fingertips support the whistle from below-side
+        # without ever blocking the face or nose (male taller rig gets slightly lower Z offset).
+        is_tall_rig = mouth_rest.z > 1.45
+        wrist_goal = mouth_cur + (
+            Vector((0.096, -0.092, -0.112)) if is_tall_rig else Vector((0.086, -0.090, -0.076))
+        )
+        # Natural lowered forward-left elbow pole (relaxed near ribs, zero chicken-wing!)
+        elbow_l = _solve_2bone_ik_world(shoulder_l, a_len, b_len, wrist_goal, Vector((0.52, -0.28, -0.80)))
+
+        u_goal = (elbow_l - shoulder_l).normalized()
+        l_goal = (wrist_goal - elbow_l).normalized()
+        q_ua_l = u_rest_dir.rotation_difference(u_goal).to_matrix() @ rest_w["upperarm_l"]
+        _set_world_bone_rot(dst_rig, "upperarm_l", q_ua_l, dst_mw_rot, dst_mw_rot_inv, frame)
+        q_la_l = l_rest_dir.rotation_difference(l_goal).to_matrix() @ rest_w["lowerarm_l"]
+        _set_world_bone_rot(dst_rig, "lowerarm_l", q_la_l, dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # Keep left wrist straight & graceful: blend forearm axis toward whistle side grip
+        whistle_grip = mouth_cur + Vector((0.012, -0.036, -0.006))
+        f_dir = ((whistle_grip - wrist_goal).normalized() * 0.58 + l_goal * 0.42).normalized()
+        e_z = -f_dir
+        up_h = Vector((0.0, 0.0, -1.0))
+        e_y = (up_h - e_z * up_h.dot(e_z)).normalized()
+        e_x = e_y.cross(e_z).normalized()
+        e_y = e_z.cross(e_x).normalized()
+        r_hand_l = Matrix((e_x, e_y, e_z)).transposed() @ arm_base["hand_l"]
+        _set_world_bone_rot(dst_rig, "hand_l", r_hand_l, dst_mw_rot, dst_mw_rot_inv, frame)
+
+        # Left hand fingers gently pinch the whistle barrel (index/thumb pinched, others naturally curled)
+        _relax_fingers(dst_rig, frame, curl_scale=0.95, sides=("l",), thumb_curl=18.0)
+
+        # 4. RIGHT ARM: chest-height Indonesian jukir beckon ('terus... terus...') & open-palm halt ('op!')
+        ua_p = _eval_periodic(r_ua_pitch_k, p)
+        ua_ab = _eval_periodic(r_ua_abduct_k, p)
+        el_b = _eval_periodic(r_elbow_k, p)
+        stop_w = max(0.0, min(1.0, _eval_periodic(r_stop_k, p)))
+
+        if "clavicle_r" in rest_w:
+            q_cl_r = Matrix.Rotation(math.radians(-5.0), 3, "Z") @ Matrix.Rotation(math.radians(2.0), 3, "Y")
+            _set_world_bone_rot(dst_rig, "clavicle_r", q_cl_r @ rest_w["clavicle_r"], dst_mw_rot, dst_mw_rot_inv, frame)
+
+        q_ua_r = (
+            Matrix.Rotation(math.radians(ua_p), 3, "X")
+            @ Matrix.Rotation(math.radians(ua_ab), 3, "Y")
+        )
+        _set_world_bone_rot(dst_rig, "upperarm_r", q_ua_r @ arm_base["upperarm_r"], dst_mw_rot, dst_mw_rot_inv, frame)
+        # Rotate forearm smoothly: neutral during beckon, slight supination/pronation alignment for open-palm 'op!'
+        q_la_r = q_ua_r @ Matrix.Rotation(math.radians(-el_b), 3, "X")
+        _set_world_bone_rot(dst_rig, "lowerarm_r", q_la_r @ arm_base["lowerarm_r"], dst_mw_rot, dst_mw_rot_inv, frame)
+        # Smooth world-space hand orientation: beckon palm toward chest -> crisp vertical open palm forward ('op!')
+        q_beck_local = r_hand_beck_w.to_quaternion()
+        q_stop_local = r_hand_stop_w.to_quaternion()
+        r_ha_r = q_beck_local.slerp(q_stop_local, stop_w).to_matrix()
+        _set_world_bone_rot(dst_rig, "hand_r", r_ha_r, dst_mw_rot, dst_mw_rot_inv, frame)
+        # Open flat fingers during 'op!' halt, slightly softer during beckon
+        r_curl = 0.14 if stop_w > 0.5 else 0.30
+        _relax_fingers(dst_rig, frame, curl_scale=r_curl, sides=("r",), thumb_curl=8.0)
+
+    track = dst_rig.animation_data.nla_tracks.new()
+    track.name = "Marshal"
+    strip = track.strips.new("Marshal", 1, act)
+    strip.name = "Marshal"
+    print(f"  Synthesized Indonesian Jukir Marshal (whistle+signal): frames 1..{n_frames + 1}")
+    return act
+
+
+def _synthesize_locomotion_clip(dst_rig, name, n_frames, dst_mw_rot, dst_mw_rot_inv, dst_mw_inv):
+    """Synthesize biomechanically grounded human Walk / Jog / Sprint on MPFB2 game_engine rig
+    (Physiopedia / UMich gait norms: narrow ~8cm step width, 31° calm walk hip ROM,
+    zero-twist hanging arms with palms inward beside hips). Phase 0.00 = L heel strike, 0.50 = R."""
+    rest_w, arm_base, leg_base = _compute_anatomical_bases(dst_rig, dst_mw_rot)
 
     # Biomechanical gait parameters per locomotion mode (Left heel strike = 0.00, Right = 0.50)
     if name == "Walk":
-        # Clinical casual human gait: subtle hip bounce, weight-absorption knee cushion, soft arm follow-through
-        thigh_k = [(0.00, -21.0), (0.12, -13.0), (0.28, 2.0), (0.46, 16.0), (0.60, 7.0), (0.76, -15.0), (0.91, -23.0)]
-        knee_k = [(0.00, 5.0), (0.13, 15.0), (0.34, 6.0), (0.50, 28.0), (0.68, 52.0), (0.85, 22.0), (0.95, 6.0)]
-        ankle_k = [(0.00, -8.0), (0.09, 1.0), (0.32, -4.0), (0.48, 17.0), (0.62, 10.0), (0.76, -4.0), (0.92, -7.0)]
-        ball_k = [(0.00, 0.0), (0.36, 0.0), (0.48, -24.0), (0.58, -12.0), (0.70, 0.0)]
-        arm_k = [(0.00, 14.0), (0.25, 0.0), (0.50, -16.0), (0.75, -1.0)]
-        elbow_k = [(0.00, 12.0), (0.25, 18.0), (0.52, 28.0), (0.78, 17.0)]
-        bob_amp, bob_base, lat_amp = 0.020, -0.014, 0.022
-        pelv_yaw, pelv_roll, lean = 5.5, 3.6, -2.5
-        arm_abduct = 0.0
+        # Real-world street walk (Physiopedia / NIH norms):
+        # Hip +18.5° flex at heel strike -> -12.5° ext at toe-off (~31° ROM, natural unhurried step!)
+        # Knee 3° -> 14° loading cushion -> 3° mid-stance -> 26° pre-swing -> 52° mid-swing
+        # Arms swing calmly beside hips (+9.5° back NEVER behind butt, -14.5° forward)
+        thigh_k = [(0.00, -20.5), (0.12, -13.0), (0.28, 1.0), (0.48, 14.0), (0.62, 6.0), (0.78, -15.5), (0.92, -21.5)]
+        knee_k = [(0.00, 3.0), (0.13, 14.5), (0.34, 3.5), (0.50, 27.5), (0.68, 53.0), (0.85, 21.0), (0.95, 4.0)]
+        ankle_k = [(0.00, -8.0), (0.10, 1.5), (0.33, -4.5), (0.50, 16.5), (0.64, 9.0), (0.79, -4.5), (0.93, -7.5)]
+        ball_k = [(0.00, 0.0), (0.35, 0.0), (0.49, -24.0), (0.60, -10.5), (0.72, 0.0)]
+        arm_k = [(0.00, 11.5), (0.24, 0.5), (0.50, -17.0), (0.76, -1.0)]
+        elbow_k = [(0.00, 10.5), (0.25, 16.5), (0.54, 25.5), (0.80, 15.5)]
+        bob_amp, bob_base, lat_amp = 0.017, -0.012, 0.012
+        pelv_yaw, pelv_roll, lean = 4.2, 2.2, -1.8
+        arm_abduct = 2.6
     elif name == "Jog":
-        thigh_k = [(0.00, -31.0), (0.14, -15.0), (0.30, 10.0), (0.46, 28.0), (0.62, 8.0), (0.78, -24.0), (0.92, -33.0)]
-        knee_k = [(0.00, 16.0), (0.15, 34.0), (0.34, 18.0), (0.52, 50.0), (0.69, 82.0), (0.86, 36.0), (0.95, 16.0)]
-        ankle_k = [(0.00, -9.0), (0.12, 4.0), (0.35, 10.0), (0.49, 24.0), (0.68, 10.0), (0.85, -5.0)]
-        ball_k = [(0.00, 0.0), (0.35, 0.0), (0.48, -32.0), (0.60, -10.0), (0.74, 0.0)]
-        arm_k = [(0.00, 28.0), (0.25, 2.0), (0.50, -28.0), (0.75, 2.0)]
-        elbow_k = [(0.00, 68.0), (0.25, 76.0), (0.50, 88.0), (0.75, 74.0)]
-        bob_amp, bob_base, lat_amp = 0.036, -0.032, 0.016
-        pelv_yaw, pelv_roll, lean = 7.5, 4.4, -7.0
+        thigh_k = [(0.00, -29.0), (0.14, -14.0), (0.30, 9.5), (0.46, 25.0), (0.62, 7.5), (0.78, -23.0), (0.92, -31.0)]
+        knee_k = [(0.00, 14.0), (0.15, 32.0), (0.34, 15.0), (0.52, 48.0), (0.69, 80.0), (0.86, 35.0), (0.95, 14.0)]
+        ankle_k = [(0.00, -8.0), (0.12, 3.5), (0.35, 8.5), (0.49, 22.0), (0.68, 9.0), (0.85, -4.5)]
+        ball_k = [(0.00, 0.0), (0.35, 0.0), (0.48, -30.0), (0.60, -9.0), (0.74, 0.0)]
+        arm_k = [(0.00, 24.0), (0.25, 1.5), (0.50, -26.0), (0.75, 1.5)]
+        elbow_k = [(0.00, 62.0), (0.25, 72.0), (0.50, 84.0), (0.75, 70.0)]
+        bob_amp, bob_base, lat_amp = 0.032, -0.028, 0.010
+        pelv_yaw, pelv_roll, lean = 6.5, 3.2, -6.0
         arm_abduct = 4.0
     else:  # Sprint
-        thigh_k = [(0.00, -44.0), (0.15, -18.0), (0.30, 16.0), (0.47, 38.0), (0.63, 12.0), (0.78, -34.0), (0.92, -46.0)]
-        knee_k = [(0.00, 18.0), (0.14, 38.0), (0.34, 16.0), (0.52, 62.0), (0.69, 104.0), (0.86, 44.0), (0.95, 18.0)]
-        ankle_k = [(0.00, -6.0), (0.12, 6.0), (0.34, 14.0), (0.49, 28.0), (0.68, 12.0), (0.86, -4.0)]
-        ball_k = [(0.00, 0.0), (0.34, 0.0), (0.48, -36.0), (0.60, -10.0), (0.75, 0.0)]
-        arm_k = [(0.00, 42.0), (0.25, 4.0), (0.50, -44.0), (0.75, 2.0)]
-        elbow_k = [(0.00, 78.0), (0.25, 86.0), (0.50, 98.0), (0.75, 82.0)]
-        bob_amp, bob_base, lat_amp = 0.044, -0.046, 0.012
-        pelv_yaw, pelv_roll, lean = 9.5, 5.0, -12.0
-        arm_abduct = 6.0
+        thigh_k = [(0.00, -40.0), (0.15, -16.0), (0.30, 15.0), (0.47, 34.0), (0.63, 10.0), (0.78, -31.0), (0.92, -42.0)]
+        knee_k = [(0.00, 16.0), (0.14, 34.0), (0.34, 15.0), (0.52, 58.0), (0.69, 98.0), (0.86, 40.0), (0.95, 16.0)]
+        ankle_k = [(0.00, -6.0), (0.12, 5.0), (0.34, 12.0), (0.49, 25.0), (0.68, 10.0), (0.86, -4.0)]
+        ball_k = [(0.00, 0.0), (0.34, 0.0), (0.48, -34.0), (0.60, -9.0), (0.75, 0.0)]
+        arm_k = [(0.00, 36.0), (0.25, 3.0), (0.50, -38.0), (0.75, 2.0)]
+        elbow_k = [(0.00, 72.0), (0.25, 82.0), (0.50, 92.0), (0.75, 78.0)]
+        bob_amp, bob_base, lat_amp = 0.038, -0.038, 0.008
+        pelv_yaw, pelv_roll, lean = 8.0, 3.8, -10.5
+        arm_abduct = 5.5
 
     act = bpy.data.actions.new(name=name)
     act.use_fake_user = True
@@ -394,17 +719,17 @@ def _synthesize_locomotion_clip(dst_rig, name, n_frames, dst_mw_rot, dst_mw_rot_
         p = fi / float(n_frames)
         ang = p * 2.0 * math.pi
 
-        # 1. Pelvis translation (vertical bob + natural lateral shift over stance foot!)
+        # 1. Pelvis translation (subtle natural bob + light weight shift over stance foot)
         dz = bob_base - bob_amp * math.cos(2.0 * ang - 0.30)
         dx = lat_amp * math.sin(ang)
         target_arm = dst_mw_inv @ (d_rest_w + Vector((dx, 0.0, dz)))
         d_pelvis.location = d_pelvis.bone.matrix_local.inverted() @ target_arm
         d_pelvis.keyframe_insert(data_path="location", frame=frame)
 
-        # 2. Pelvis -> Spine -> Neck -> Head chain (fluid counter-rotation & stabilization)
+        # 2. Pelvis -> Spine -> Neck -> Head chain (gentle counter-rotation, stable head)
         pyaw = -pelv_yaw * math.cos(ang)
         proll = pelv_roll * math.sin(ang)
-        ppitch = lean * 0.45 + 1.4 * math.cos(2.0 * ang)
+        ppitch = lean * 0.45 + 1.0 * math.cos(2.0 * ang)
         q_pelv = (
             Matrix.Rotation(math.radians(pyaw), 3, "Z")
             @ Matrix.Rotation(math.radians(proll), 3, "Y")
@@ -412,53 +737,48 @@ def _synthesize_locomotion_clip(dst_rig, name, n_frames, dst_mw_rot, dst_mw_rot_
         )
         _set_world_bone_rot(dst_rig, "pelvis", q_pelv @ rest_w["pelvis"], dst_mw_rot, dst_mw_rot_inv, frame)
 
-        # Spine counter-rotates smoothly back past zero so shoulders oppose hips naturally!
         for bname, yaw_frac, roll_frac, pitch_frac in [
             ("spine_01", -0.35, -0.35, 0.20),
             ("spine_02", -0.85, -0.65, 0.35),
-            ("spine_03", -1.35, -0.85, 0.55),
-            ("neck_01", -0.45, -0.30, 0.15),
-            ("head", -0.10, -0.08, 0.05),
+            ("spine_03", -1.25, -0.85, 0.55),
+            ("neck_01", -0.40, -0.30, 0.15),
+            ("head", -0.08, -0.06, 0.05),
         ]:
             if bname not in rest_w:
                 continue
             q_s = (
                 Matrix.Rotation(math.radians(pyaw * yaw_frac), 3, "Z")
                 @ Matrix.Rotation(math.radians(proll * roll_frac), 3, "Y")
-                @ Matrix.Rotation(math.radians(lean * pitch_frac + (0.8 * math.sin(2.0 * ang) if bname == "head" else 0.0)), 3, "X")
+                @ Matrix.Rotation(math.radians(lean * pitch_frac + (0.5 * math.sin(2.0 * ang) if bname == "head" else 0.0)), 3, "X")
             )
             _set_world_bone_rot(dst_rig, bname, q_s @ rest_w[bname], dst_mw_rot, dst_mw_rot_inv, frame)
 
-        # 3. Clavicles + Arms (opposite phase to legs, relaxed close hang + soft elbow follow-through)
+        # 3. Clavicles + Arms (zero-twist contralateral swing, palms stay facing inward beside hips!)
         for side, sgn, off in (("l", 1.0, 0.0), ("r", -1.0, 0.5)):
             u = (p + off) % 1.0
             a_pitch = _eval_periodic(arm_k, u)
             e_bend = _eval_periodic(elbow_k, u)
-            # Clavicle shoulder protraction/drop follows arm swing gently
             cname = f"clavicle_{side}"
             if cname in rest_w:
                 q_cl = (
-                    Matrix.Rotation(math.radians(sgn * a_pitch * 0.22 - pyaw * 1.1), 3, "Z")
-                    @ Matrix.Rotation(math.radians(sgn * (-1.5 - 0.08 * a_pitch)), 3, "Y")
+                    Matrix.Rotation(math.radians(sgn * a_pitch * 0.18 - pyaw * 0.9), 3, "Z")
+                    @ Matrix.Rotation(math.radians(sgn * (-1.2 - 0.05 * a_pitch)), 3, "Y")
                 )
                 _set_world_bone_rot(dst_rig, cname, q_cl @ rest_w[cname], dst_mw_rot, dst_mw_rot_inv, frame)
 
-            # Upper arm swings forward (-X) / back (+X) cleanly close to torso
             q_ua = (
-                Matrix.Rotation(math.radians(-pyaw * 0.9), 3, "Z")
+                Matrix.Rotation(math.radians(-pyaw * 0.7), 3, "Z")
                 @ Matrix.Rotation(math.radians(a_pitch), 3, "X")
                 @ Matrix.Rotation(math.radians(sgn * -arm_abduct), 3, "Y")
             )
             _set_world_bone_rot(dst_rig, f"upperarm_{side}", q_ua @ arm_base[f"upperarm_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
-            # Forearm adds smooth forward elbow bend (-X)
             q_la = q_ua @ Matrix.Rotation(math.radians(-e_bend), 3, "X")
             _set_world_bone_rot(dst_rig, f"lowerarm_{side}", q_la @ arm_base[f"lowerarm_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
-            # Wrist trails softly downward with relaxed human lag
-            w_lag = -4.0 * math.sin(u * 2.0 * math.pi) + 4.0
+            w_lag = -2.5 * math.sin(u * 2.0 * math.pi) + 2.5
             q_ha = q_la @ Matrix.Rotation(math.radians(w_lag), 3, "X")
             _set_world_bone_rot(dst_rig, f"hand_{side}", q_ha @ arm_base[f"hand_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
 
-        # 4. Legs + Feet + Toe-Off Roll (phase 0.00 = Left heel strike, 0.50 = Right heel strike)
+        # 4. Legs + Feet + Toe-Off Roll using anatomically adducted narrow `leg_base`!
         for side, off in (("l", 0.0), ("r", 0.5)):
             u = (p + off) % 1.0
             th = _eval_periodic(thigh_k, u)
@@ -469,14 +789,14 @@ def _synthesize_locomotion_clip(dst_rig, name, n_frames, dst_mw_rot, dst_mw_rot_
             q_ca = Matrix.Rotation(math.radians(th + kn), 3, "X")
             q_ft = Matrix.Rotation(math.radians(th + kn + ak), 3, "X")
             q_bl = Matrix.Rotation(math.radians(th + kn + ak + bl), 3, "X")
-            _set_world_bone_rot(dst_rig, f"thigh_{side}", q_th @ rest_w[f"thigh_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
-            _set_world_bone_rot(dst_rig, f"calf_{side}", q_ca @ rest_w[f"calf_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
-            _set_world_bone_rot(dst_rig, f"foot_{side}", q_ft @ rest_w[f"foot_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
-            if f"ball_{side}" in rest_w:
-                _set_world_bone_rot(dst_rig, f"ball_{side}", q_bl @ rest_w[f"ball_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            _set_world_bone_rot(dst_rig, f"thigh_{side}", q_th @ leg_base[f"thigh_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            _set_world_bone_rot(dst_rig, f"calf_{side}", q_ca @ leg_base[f"calf_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            _set_world_bone_rot(dst_rig, f"foot_{side}", q_ft @ leg_base[f"foot_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
+            if f"ball_{side}" in leg_base:
+                _set_world_bone_rot(dst_rig, f"ball_{side}", q_bl @ leg_base[f"ball_{side}"], dst_mw_rot, dst_mw_rot_inv, frame)
 
-        # 5. Relaxed natural semi-curled fingers!
-        _relax_fingers(dst_rig, frame, curl_scale=1.0 if name == "Walk" else 1.45)
+        # 5. Natural relaxed finger curl (around true local +X phalanx hinge!)
+        _relax_fingers(dst_rig, frame, curl_scale=0.72 if name == "Walk" else 1.25)
 
     track = dst_rig.animation_data.nla_tracks.new()
     track.name = name
@@ -575,6 +895,14 @@ def retarget_animations(dst_rig, src_glb):
     dst_mw_rot_inv = dst_mw_rot.transposed()
 
     for name in ANIM_NAMES:
+        if name == "Idle":
+            _synthesize_idle_clip(dst_rig, 48, dst_mw_rot, dst_mw_rot_inv, dst_mw_inv)
+            retargeted.append(name)
+            continue
+        if name == "Marshal":
+            _synthesize_marshal_clip(dst_rig, 36, dst_mw_rot, dst_mw_rot_inv, dst_mw_inv)
+            retargeted.append(name)
+            continue
         if name in ("Walk", "Jog", "Sprint"):
             n_frames = {"Walk": 32, "Jog": 22, "Sprint": 16}[name]
             _synthesize_locomotion_clip(dst_rig, name, n_frames, dst_mw_rot, dst_mw_rot_inv, dst_mw_inv)

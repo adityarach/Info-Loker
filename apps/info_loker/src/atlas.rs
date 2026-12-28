@@ -55,11 +55,11 @@ pub fn basemap(id: crate::state::DistrictId) -> Image {
         (ROAD_HALF_W + 0.34, [215, 216, 188]),
         (ROAD_HALF_W, [35, 49, 63]),
     ] {
-        map.rect(Vec2::ZERO, 130., 2. * half, ink);
-        map.rect(Vec2::ZERO, 2. * half, 130., ink);
+        map.rect(Vec2::ZERO, GATEWAY_EDGE * 2.0, 2. * half, ink);
+        map.rect(Vec2::ZERO, 2. * half, GATEWAY_EDGE * 2.0, ink);
     }
     for axis in [Vec2::X, Vec2::Y] {
-        for i in -10i32..=10 {
+        for i in -19i32..=19 {
             if i.abs() < 2 {
                 continue;
             }
@@ -112,6 +112,16 @@ pub fn basemap(id: crate::state::DistrictId) -> Image {
             [168, 78, 101]
         } else if p.distance(TAMBANG_POS) < 1. {
             [218, 153, 67]
+        } else if p.distance(SPBU_POS) < 6.5 {
+            [228, 72, 68]
+        } else if p.distance(MASJID_POS) < 7.5 {
+            [46, 178, 122]
+        } else if p.distance(SMK_POS) < 9.5 {
+            [68, 148, 224]
+        } else if p.distance(TERMINAL_POS) < 6.5 {
+            [228, 180, 52]
+        } else if p.distance(KELURAHAN_POS) < 7.0 {
+            [208, 132, 76]
         } else if b.max_y > 7. {
             [133, 149, 146]
         } else {

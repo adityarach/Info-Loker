@@ -110,20 +110,20 @@ pub fn setup_weather_fx(
         ));
     }
 
-    // 3. 32 partikel debu & daun tropis terbawa angin
-    let leaf_mesh = meshes.add(Cuboid::new(0.14, 0.015, 0.07));
+    // 3. 24 partikel daun tropis halus tertiup angin (tersembunyi saat langit cerah tanpa angin kencang)
+    let leaf_mesh = meshes.add(Cuboid::new(0.075, 0.008, 0.042));
     let leaf_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.46, 0.56, 0.26),
-        perceptual_roughness: 0.9,
+        base_color: Color::srgb(0.32, 0.44, 0.18),
+        perceptual_roughness: 0.92,
         ..default()
     });
-    for i in 0..32 {
+    for i in 0..24 {
         let mut next = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             (seed >> 16) as f32 / 65535.0
         };
         let ox = (next() * 2.0 - 1.0) * 24.0;
-        let oy = 0.4 + next() * 4.2;
+        let oy = 0.4 + next() * 3.8;
         let oz = (next() * 2.0 - 1.0) * 20.0;
         commands.spawn((
             WindLeaf {
@@ -134,7 +134,7 @@ pub fn setup_weather_fx(
             Mesh3d(leaf_mesh.clone()),
             MeshMaterial3d(leaf_mat.clone()),
             Transform::from_xyz(ox, oy, oz),
-            Visibility::Visible,
+            Visibility::Hidden,
         ));
     }
 }
@@ -290,8 +290,13 @@ pub fn update_weather_fx(
         tf.scale = Vec3::splat(sc.max(0.05));
     }
 
-    // 3. Daun/debu melayang terbawa angin
+    // 3. Daun melayang terbawa angin (muncul hanya saat berangin/mendung/hujan/badai, tidak melayang aneh di langit cerah!)
+    let show_leaves = !matches!(session.weather, Weather::Clear) || session.wind_strength > 0.35;
     for (mut l, mut tf, mut vis) in &mut leaf_q {
+        if !show_leaves {
+            *vis = Visibility::Hidden;
+            continue;
+        }
         *vis = Visibility::Visible;
         let w = session.wind_strength.max(0.12);
         l.offset.x += l.speed * w * dt;

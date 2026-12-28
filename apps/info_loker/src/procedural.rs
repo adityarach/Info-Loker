@@ -73,24 +73,25 @@ pub fn fbm2(x: f32, z: f32, seed: u32) -> f32 {
     sum
 }
 
-/// Ketinggian terrain prosedural: datar di area bermain/jalan/OSM, berbukit halus di luar kota.
+/// Ketinggian terrain prosedural: datar di seluruh lembah kota (±225 m),
+/// baru naik lembut menjadi kaki pegunungan jauh di luar wilayah permukiman.
 pub fn terrain_height(x: f32, z: f32) -> f32 {
     let edge = x.abs().max(z.abs());
-    let flat_city = ((edge - 118.0) / 72.0).clamp(0.0, 1.0);
-    let road_mask = ((x.abs().min(z.abs()) - 14.0) / 22.0).clamp(0.0, 1.0);
+    let flat_city = ((edge - 225.0) / 76.0).clamp(0.0, 1.0);
+    let road_mask = ((x.abs().min(z.abs()) - 24.0) / 34.0).clamp(0.0, 1.0);
     let mask = flat_city * flat_city * (3.0 - 2.0 * flat_city) * road_mask;
     if mask <= 0.0001 {
         return GROUND_Y;
     }
-    let ridge = fbm2(x * 0.012, z * 0.012, 7331);
-    let detail = fbm2(x * 0.045, z * 0.045, 919);
-    GROUND_Y + mask * (ridge * 22.0 + detail * 4.5)
+    let ridge = fbm2(x * 0.010, z * 0.010, 7331);
+    let detail = fbm2(x * 0.036, z * 0.036, 919);
+    GROUND_Y + mask * (ridge * 16.0 + detail * 3.5)
 }
 
-/// Mesh tanah 560×560 m dengan subdivisi 72×72 + vertex noise displacement + normal halus.
+/// Mesh tanah 680×680 m dengan subdivisi 84×84 + vertex noise displacement + normal halus.
 pub fn build_displaced_terrain() -> Mesh {
-    let n = 72usize;
-    let size = 560.0_f32;
+    let n = 84usize;
+    let size = 680.0_f32;
     let half = size * 0.5;
     let step = size / n as f32;
     let mut pos = Vec::with_capacity((n + 1) * (n + 1));
@@ -134,11 +135,11 @@ pub fn build_displaced_terrain() -> Mesh {
     mesh
 }
 
-/// Rangkaian bukit siluet prosedural (berlapis noise) di cakrawala jauh.
+/// Rangkaian pegunungan vulkanik siluet Priangan berkabut di cakrawala jauh (255..365 m).
 pub fn build_distant_ridge() -> Mesh {
-    let segs = 96usize;
-    let r_in = 225.0_f32;
-    let r_out = 310.0_f32;
+    let segs = 112usize;
+    let r_in = 255.0_f32;
+    let r_out = 365.0_f32;
     let mut pos = Vec::with_capacity((segs + 1) * 2);
     let mut norms = Vec::with_capacity((segs + 1) * 2);
     let mut cols = Vec::with_capacity((segs + 1) * 2);
@@ -147,14 +148,16 @@ pub fn build_distant_ridge() -> Mesh {
     for i in 0..=segs {
         let a = (i as f32 / segs as f32) * TAU;
         let (sa, ca) = a.sin_cos();
-        let n = fbm2(ca * 2.4 + 4.0, sa * 2.4 + 9.0, 2027);
-        let h = 14.0 + n * 44.0;
-        pos.push([ca * r_in, -2.0, sa * r_in]);
+        let n = fbm2(ca * 2.6 + 4.0, sa * 2.6 + 9.0, 2027);
+        let peak = fbm2(ca * 5.2 - 3.0, sa * 5.2 + 1.5, 4099).powf(1.6);
+        let h = 16.0 + n * 48.0 + peak * 28.0;
+        pos.push([ca * r_in, -2.5, sa * r_in]);
         pos.push([ca * r_out, h, sa * r_out]);
         norms.push([0.0, 1.0, 0.0]);
-        norms.push([-ca * 0.4, 0.9, -sa * 0.4]);
-        cols.push([0.16, 0.24, 0.18, 1.0]);
-        cols.push([0.28, 0.36, 0.30, 1.0]);
+        norms.push([-ca * 0.35, 0.92, -sa * 0.35]);
+        // Warna atmosfer biru-hijau berkabut khas pegunungan Bandung/Bogor di kejauhan
+        cols.push([0.22, 0.31, 0.29, 1.0]);
+        cols.push([0.40, 0.50, 0.54, 1.0]);
     }
     for i in 0..segs as u32 {
         let b = i * 2;
@@ -233,9 +236,9 @@ pub fn build_grass_tuft_mesh() -> Mesh {
     for k in 0..3 {
         let ang = k as f32 * (TAU / 3.0);
         let (sa, ca) = ang.sin_cos();
-        let hw = 0.20_f32;
-        let h = 0.56_f32 + (k as f32 * 0.06);
-        let lean = 0.14_f32;
+        let hw = 0.14_f32;
+        let h = 0.28_f32 + (k as f32 * 0.04);
+        let lean = 0.09_f32;
         let base = pos.len() as u32;
         pos.push([-ca * hw, 0.0, -sa * hw]);
         pos.push([ca * hw, 0.0, sa * hw]);
@@ -252,14 +255,14 @@ pub fn build_grass_tuft_mesh() -> Mesh {
         pos.push([sa * lean, h, -ca * lean]);
         for _ in 0..2 {
             norms.push([0.0, 0.92, 0.38]);
-            cols.push([0.18, 0.36, 0.14, 1.0]);
+            cols.push([0.11, 0.24, 0.09, 1.0]);
         }
         for _ in 2..4 {
             norms.push([0.0, 0.95, 0.30]);
-            cols.push([0.32, 0.56, 0.20, 1.0]);
+            cols.push([0.17, 0.34, 0.12, 1.0]);
         }
         norms.push([0.0, 1.0, 0.0]);
-        cols.push([0.48, 0.72, 0.26, 1.0]);
+        cols.push([0.23, 0.42, 0.15, 1.0]);
         indices.extend_from_slice(&[
             base,
             base + 1,
@@ -366,6 +369,15 @@ pub fn spawn_instanced_foliage(
         }) {
             continue;
         }
+        if crate::district::VIADUCT_PIER_XS
+            .iter()
+            .any(|&px| (x - px).abs() < 2.2 && (z - crate::district::VIADUCT_Z).abs() < 2.2)
+        {
+            continue;
+        }
+        if !crate::district::lane_clearance(x, z, 0.8) {
+            continue;
+        }
         let p = Vec2::new(x, z);
         if crate::district::ground_height(x, z) > 0.
             || crate::state::ALL_DISTRICTS.iter().any(|&id| {
@@ -403,11 +415,9 @@ pub fn spawn_water_puddles(
 ) {
     let mat = materials.add(StandardMaterial {
         base_color: Color::srgba(0.08, 0.13, 0.19, 0.42),
-        metallic: 0.18,
-        perceptual_roughness: 0.025,
+        metallic: 0.28,
+        perceptual_roughness: 0.02,
         reflectance: 1.0,
-        clearcoat: 1.0,
-        clearcoat_perceptual_roughness: 0.02,
         alpha_mode: AlphaMode::Blend,
         ..default()
     });
@@ -494,8 +504,8 @@ pub fn update_foliage_and_puddles(
         && let Some(mut mat) = materials.get_mut(&wm.0)
     {
         mat.base_color = Color::srgba(0.06, 0.10, 0.16, 0.14 + wet * 0.44);
-        mat.perceptual_roughness = (0.09 - wet * 0.07).clamp(0.015, 0.10);
-        mat.clearcoat = 0.55 + wet * 0.45;
+        mat.perceptual_roughness = (0.08 - wet * 0.06).clamp(0.015, 0.09);
+        mat.metallic = 0.22 + wet * 0.18;
     }
 
     let h = session.clock_h.rem_euclid(24.0);

@@ -1,5 +1,6 @@
 """Finishing pass for Blender MPFB2 exports. Works on bind-space data in glTF meters."""
 import argparse
+import gc
 import json
 import struct
 from pathlib import Path
@@ -38,6 +39,7 @@ class Model:
         return self.arr(self.parts[name]['attributes'][key])
 
     def replace(self, i, values):
+        gc.collect()
         a = self.doc['accessors'][i]
         raw = values.astype(TYPES[a['componentType']]).tobytes()
         views = self.doc['bufferViews']
@@ -98,34 +100,42 @@ class Model:
 
 
 def hood(m):
-    # Horizontal cuts through the measured MPFB skull. Open the front along
-    # a continuous oval instead of dropping triangles from a closed cylinder.
+    # Horizontal cuts dynamically scaled to THIS model's measured Eyes_Main height & skull center!
+    # Preserves each NPC's authored hijab color (maroon, mustard-cream, sage, etc.)!
     from scipy.interpolate import PchipInterpolator
+    eye = m.part('Eyes_Main').mean(0)
+    # Reference eye height of baseline female profile was 1.456m, eye z was ~0.120m
+    dy = float(eye[1] - 1.456)
+    dz = float(eye[2] - 0.120)
     profile = np.array([
-        # height, half width, front/back radius, center, opening (radians)
-        [1.133,.197,.180,.037,0], [1.195,.182,.170,.037,0],
-        [1.253,.164,.144,.038,0], [1.292,.134,.123,.040,0],
-        [1.330,.098,.102,.047,0], [1.348,.091,.100,.050,0],
-        [1.355,.089,.099,.051,.31], [1.380,.089,.102,.052,.56],
-        [1.425,.092,.105,.053,.69], [1.469,.091,.107,.053,.70],
-        [1.492,.086,.105,.054,.58], [1.505,.083,.104,.054,.38],
-        [1.510,.082,.103,.054,0], [1.524,.078,.095,.054,0],
-        [1.550,.063,.077,.055,0], [1.566,.043,.054,.055,0],
-        [1.575,.022,.029,.055,0], [1.578,.0,.0,.055,0]])
+        # height, half width, front/back radius, center_z, opening (radians)
+        [1.125,.208,.188,.037,0], [1.190,.190,.176,.037,0],
+        [1.250,.170,.150,.038,0], [1.292,.138,.128,.040,0],
+        [1.330,.102,.106,.047,0], [1.348,.094,.103,.050,0],
+        [1.356,.092,.102,.051,.31], [1.380,.092,.105,.052,.56],
+        [1.425,.095,.108,.053,.69], [1.469,.094,.110,.053,.70],
+        [1.492,.089,.108,.054,.58], [1.505,.086,.107,.054,.38],
+        [1.511,.085,.106,.054,0], [1.525,.080,.098,.054,0],
+        [1.552,.065,.080,.055,0], [1.568,.045,.057,.055,0],
+        [1.577,.023,.030,.055,0], [1.582,.0,.0,.055,0]])
+    profile[:, 0] += dy
+    profile[:, 3] += dz * 0.5
+    y_min, y_max = float(profile[0, 0]), float(profile[-1, 0])
     curve = PchipInterpolator(profile[:,0],profile[:,1:])
     pts, bones, weights, tris = [], [], [], []
     seg = 64
-    levels = np.unique(np.r_[profile[:,0],np.linspace(1.133,1.578,60)])
+    levels = np.unique(np.r_[profile[:,0],np.linspace(y_min,y_max,60)])
     for row,y in enumerate(levels):
         w, r, z, opening = curve(y)
-        head = np.clip((y-1.301)/.052,0,1)
-        neck = (1-head)*np.clip((y-1.232)/.08,0,1)*.68
+        yr = y - dy
+        head = np.clip((yr-1.301)/.052,0,1)
+        neck = (1-head)*np.clip((yr-1.232)/.08,0,1)*.68
         for i in range(seg+1):
             a = opening + (np.pi-opening)*2*i/seg
-            drape = np.clip((1.345-y)/.18,0,1)
-            # Shoulder hem lifts at the sides. Front pleats run diagonally.
+            drape = np.clip((1.345-yr)/.18,0,1)
+            # Shoulder hem lifts smoothly at the sides; gentle natural cloth folds
             lift = drape*(.108*np.sin(a)**2 + .017*np.sin(a))
-            fold = drape*(.034*np.cos(9*a+9*y)+.021*np.sin(14*a-11*y))
+            fold = drape*(.026*np.cos(9*a+9*yr)+.016*np.sin(14*a-11*yr))
             edge = .0025 if opening>0 and i in (1,seg-1) else 0
             pts.append([(w*(1+fold)+edge)*np.sin(a), y+lift,
                         z+(r*(1+fold)+edge)*np.cos(a)])
@@ -150,7 +160,8 @@ def hood(m):
     m.replace(part['indices'],t.reshape(-1,1))
     mat = m.doc['materials'][part['material']]
     mat['doubleSided'] = True
-    mat['pbrMetallicRoughness']['baseColorFactor'] = [.135,.017,.036,1]
+    # Preserve authored hijab color instead of forcing maroon on every hijab NPC!
+    mat['pbrMetallicRoughness']['roughnessFactor'] = 0.88
 
 
 def tailor(m, female):
@@ -287,11 +298,10 @@ def hands(m):
             channel('Ride',name,np.tile(q,(n,1)))
             parent = rot
 
-    # Narrower frames share the same MPFB rest skeleton. Clear hips and
-    # sweater cuffs by opening the shoulders in world space at rest.
+    # Narrower frames share the same MPFB rest skeleton. Add gentle shoulder clearance only where needed.
     eye_height = m.part('Eyes_Main')[:,1].mean()
     if eye_height < 1.51:
-        for clip, degrees in [('Idle',8.8),('Walk',6.6),('IdleTalk',4.),('Sit',5.)]:
+        for clip, degrees in [('Idle',3.8),('Walk',2.8),('IdleTalk',3.6),('Sit',5.)]:
             pose = m.pose(clip) @ bind
             for side,sign in [('l',1),('r',-1)]:
                 name = 'upperarm_'+side
@@ -305,8 +315,9 @@ def hands(m):
                 count = len(m.channels(clip)[name,'rotation'])
                 channel(clip,name,q if len(q)==count else q[[0,-1]])
 
-    for clip, amount in [('Idle',.42),('IdleTalk',.25),('Walk',.48),('Jog',.9),
-                         ('Sprint',1.),('Ride',1.42),('Drive',1.05),('Sit',.47)]:
+    # Synthesized Idle/Walk/Jog/Sprint/Marshal already author exact local-X finger curl in Blender;
+    # apply extra finger grip curl only to UAL1-retargeted clips here to avoid double-curling.
+    for clip, amount in [('IdleTalk',.28),('Ride',1.42),('Drive',1.05),('Sit',.47)]:
         rotations = {joint:v.copy() for (joint,key),v in m.channels(clip).items() if key=='rotation'}
         for name, rot in rotations.items():
             digit = name.split('_')[0]
@@ -325,9 +336,9 @@ def polish(m):
         t = m.arr(i)
         t -= float(t[0,0])
     shoes = 'Shoes_0' if 'HeroBody' in m.parts else 'Shoes_Main'
-    for clip in ('Idle','IdleTalk','Walk','Jog','Sprint','Wave','Give','Interact'):
+    for clip in ('Idle','IdleTalk','Walk','Jog','Sprint','Wave','Give','Interact','Marshal'):
         ch = m.channels(clip)
-        if clip in ('Walk','Jog','Sprint','Idle','IdleTalk'):
+        if clip in ('Walk','Jog','Sprint','Idle','IdleTalk','Marshal'):
             for (_,key),v in ch.items():
                 if len(v)<=2 or key=='scale':
                     continue
@@ -345,7 +356,7 @@ def polish(m):
         root = next(n for n in m.nodes if n['name']=='Root')
         up = Rotation.from_quat(root['rotation']).inv().apply([0,1,0])
         shift = np.full(len(pelvis),.003-low.min())
-        if clip in ('Idle','IdleTalk','Walk','Wave','Give','Interact') and len(pelvis)==len(low):
+        if clip in ('Idle','IdleTalk','Walk','Wave','Give','Interact','Marshal') and len(pelvis)==len(low):
             shift = .003-low
         pelvis += shift[:,None]*up
     # Fit a socket in joint-local space from eye height and skull center.
@@ -399,7 +410,7 @@ def polish(m):
 
 
 def verify(m):
-    assert len(m.clips)==11
+    assert len(m.clips)==12, len(m.clips)
     for name,part in m.parts.items():
         assert m.arr(part['indices']).max()<len(m.part(name))
         for attr in part['attributes']:
@@ -412,11 +423,11 @@ def verify(m):
         i = m.joints.index('hand_'+side)
         wrist = (ride[:,i] @ bind[i])[:,:3,3]
         assert np.linalg.norm(wrist-[.30*sign,.756,.45],axis=1).max()<.025
-    for clip in ('Idle','Walk','Jog','Sprint'):
+    for clip in ('Idle','Walk','Jog','Sprint','Marshal'):
         feet = m.skin('Shoes_0' if 'HeroBody' in m.parts else 'Shoes_Main',m.pose(clip))
         low = feet[:,:,1].min(1)
         assert abs(low.min()-.003)<.002,(clip,low.min())
-        if clip in ('Idle','Walk'):
+        if clip in ('Idle','Walk','Marshal'):
             assert low.max()<.01,(clip,low.max())
 
 
@@ -424,8 +435,12 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--source',type=Path,default=OUT)
     parser.add_argument('--verify',action='store_true')
+    parser.add_argument('--only',default='',help='Optional comma-separated filename stems')
     args = parser.parse_args()
-    for file in sorted([*args.source.glob('npc_*.glb'),*args.source.glob('hero_creator_*.glb')]):
+    only = {s.strip() for s in args.only.split(',') if s.strip()}
+    for file in sorted(args.source.glob('npc_*.glb')):
+        if only and file.stem not in only:
+            continue
         model = Model(file)
         if not args.verify and not model.doc['asset'].get('extras',{}).get('fitted'):
             polish(model)

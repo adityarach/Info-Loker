@@ -36,24 +36,26 @@ pub struct EnvCubemapSet {
 }
 
 pub fn build_textures(images: &mut Assets<Image>) -> ProceduralTextures {
-    let (asph_col, asph_nrm, asph_rough) = gen_asphalt(512);
-    let (ground_col, ground_nrm, ground_rough) = gen_tropical_ground_pbr(512);
-    let (conblock_col, conblock_nrm, conblock_rough) = gen_conblock(512);
-    let (wall_col, wall_nrm, wall_rough) = gen_concrete_wall(512);
+    let s: usize = 256;
+    let su = s as u32;
+    let (asph_col, asph_nrm, asph_rough) = gen_asphalt(s);
+    let (ground_col, ground_nrm, ground_rough) = gen_tropical_ground_pbr(s);
+    let (conblock_col, conblock_nrm, conblock_rough) = gen_conblock(s);
+    let (wall_col, wall_nrm, wall_rough) = gen_concrete_wall(s);
 
     ProceduralTextures {
-        asphalt_albedo: images.add(make_image(512, asph_col, Layer::Albedo)),
-        asphalt_normal: images.add(make_image(512, asph_nrm, Layer::Normal)),
-        asphalt_roughness: images.add(make_image(512, asph_rough, Layer::Roughness)),
-        ground_albedo: images.add(make_image(512, ground_col, Layer::Albedo)),
-        ground_normal: images.add(make_image(512, ground_nrm, Layer::Normal)),
-        ground_roughness: images.add(make_image(512, ground_rough, Layer::Roughness)),
-        conblock_albedo: images.add(make_image(512, conblock_col, Layer::Albedo)),
-        conblock_normal: images.add(make_image(512, conblock_nrm, Layer::Normal)),
-        conblock_roughness: images.add(make_image(512, conblock_rough, Layer::Roughness)),
-        wall_albedo: images.add(make_image(512, wall_col, Layer::Albedo)),
-        wall_normal: images.add(make_image(512, wall_nrm, Layer::Normal)),
-        wall_roughness: images.add(make_image(512, wall_rough, Layer::Roughness)),
+        asphalt_albedo: images.add(make_image(su, asph_col, Layer::Albedo)),
+        asphalt_normal: images.add(make_image(su, asph_nrm, Layer::Normal)),
+        asphalt_roughness: images.add(make_image(su, asph_rough, Layer::Roughness)),
+        ground_albedo: images.add(make_image(su, ground_col, Layer::Albedo)),
+        ground_normal: images.add(make_image(su, ground_nrm, Layer::Normal)),
+        ground_roughness: images.add(make_image(su, ground_rough, Layer::Roughness)),
+        conblock_albedo: images.add(make_image(su, conblock_col, Layer::Albedo)),
+        conblock_normal: images.add(make_image(su, conblock_nrm, Layer::Normal)),
+        conblock_roughness: images.add(make_image(su, conblock_rough, Layer::Roughness)),
+        wall_albedo: images.add(make_image(su, wall_col, Layer::Albedo)),
+        wall_normal: images.add(make_image(su, wall_nrm, Layer::Normal)),
+        wall_roughness: images.add(make_image(su, wall_rough, Layer::Roughness)),
     }
 }
 
@@ -480,6 +482,90 @@ fn gen_concrete_wall(size: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         }
     }
     (rgba, height_to_normal(&height, size, 1.05), rough)
+}
+
+/// 10 tekstur angka 7-segmen LED APILL (0..9) beresolusi 32x48 untuk hitung mundur tiang lampu merah Indonesia.
+/// Segmen menyala berwarna putih bersih (diwarnai hijau/kuning/merah via material `base_color` + `emissive`),
+/// dengan latar hitam legam dan bekas segmen mati redup layaknya panel LED Dishub asli.
+pub fn build_led_digit_textures(images: &mut Assets<Image>) -> [Handle<Image>; 10] {
+    // Bitmask segmen 7-segmen: bit0=a(atas), 1=b(kanan atas), 2=c(kanan bawah),
+    // 3=d(bawah), 4=e(kiri bawah), 5=f(kiri atas), 6=g(tengah).
+    const MASKS: [u8; 10] = [
+        0b011_1111, // 0
+        0b000_0110, // 1
+        0b101_1011, // 2
+        0b100_1111, // 3
+        0b110_0110, // 4
+        0b110_1101, // 5
+        0b111_1101, // 6
+        0b000_0111, // 7
+        0b111_1111, // 8
+        0b110_1111, // 9
+    ];
+    let w: usize = 32;
+    let h: usize = 48;
+    std::array::from_fn(|digit| {
+        let mask = MASKS[digit];
+        let mut data = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let u = x as f32 / (w - 1) as f32;
+                let v = y as f32 / (h - 1) as f32;
+                let segs: [(u8, bool); 7] = [
+                    (0, (0.09..=0.19).contains(&v) && (0.20..=0.80).contains(&u)),
+                    (1, (0.17..=0.47).contains(&v) && (0.74..=0.88).contains(&u)),
+                    (2, (0.53..=0.83).contains(&v) && (0.74..=0.88).contains(&u)),
+                    (3, (0.81..=0.91).contains(&v) && (0.20..=0.80).contains(&u)),
+                    (4, (0.53..=0.83).contains(&v) && (0.12..=0.26).contains(&u)),
+                    (5, (0.17..=0.47).contains(&v) && (0.12..=0.26).contains(&u)),
+                    (6, (0.45..=0.55).contains(&v) && (0.20..=0.80).contains(&u)),
+                ];
+                let mut lit = false;
+                let mut any_seg = false;
+                for (bit, inside) in segs {
+                    if inside {
+                        any_seg = true;
+                        if (mask & (1 << bit)) != 0 {
+                            lit = true;
+                        }
+                    }
+                }
+                // Efek dot-matrix LED halus pada piksel menyala
+                let dot = if (x % 2 == 0) || (y % 2 == 0) { 1.0 } else { 0.86 };
+                let lum = if lit {
+                    (255.0 * dot) as u8
+                } else if any_seg {
+                    24u8
+                } else {
+                    10u8
+                };
+                let idx = (y * w + x) * 4;
+                data[idx] = lum;
+                data[idx + 1] = lum;
+                data[idx + 2] = lum;
+                data[idx + 3] = 255;
+            }
+        }
+        let mut img = Image::new(
+            Extent3d {
+                width: w as u32,
+                height: h as u32,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::ClampToEdge,
+            address_mode_v: ImageAddressMode::ClampToEdge,
+            mag_filter: ImageFilterMode::Linear,
+            min_filter: ImageFilterMode::Linear,
+            ..default()
+        });
+        images.add(img)
+    })
 }
 
 #[cfg(test)]

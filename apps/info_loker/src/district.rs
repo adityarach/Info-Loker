@@ -28,8 +28,37 @@ pub fn speed_bump_lift(x: f32, z: f32) -> f32 {
     SPEED_BUMP_HEIGHT * c * c
 }
 
-pub const WORLD_MIN: f32 = -114.0;
-pub const WORLD_MAX: f32 = 114.0;
+pub const WORLD_MIN: f32 = -136.0;
+pub const WORLD_MAX: f32 = 136.0;
+/// Jarak 4 Gerbang Batas Kota Gemah Ripah (Timur/Barat/Utara/Selatan).
+pub const GATEWAY_EDGE: f32 = 126.5;
+
+/// Koridor Jalan Layang Kemakmuran (z = 46 m, lebar gelagar 11,6 m).
+/// Pilar diletakkan di luar aspal & trotoar NS (±9,8 m sebagai bentang jembatan utama 19,6 m)
+/// serta diverifikasi bebas seluruh gang (`lanes`) dan bangunan (`plots`).
+pub const VIADUCT_Z: f32 = 46.0;
+pub const VIADUCT_PIER_XS: &[f32] = &[
+    -116.0, -86.0, -64.0, -47.0, -28.0, -9.8, 9.8, 28.0, 56.0, 82.0, 110.0,
+];
+
+/// Mengembalikan `true` bila titik `(x, z)` aman (berjarak minimal `r + pad`) dari semua gang/jalur lokal.
+pub fn lane_clearance(x: f32, z: f32, pad: f32) -> bool {
+    let p = Vec2::new(x, z);
+    for &[ax, az, bx, bz, r] in lanes() {
+        let a = Vec2::new(ax, az);
+        let d = Vec2::new(bx - ax, bz - az);
+        let l2 = d.length_squared();
+        let t = if l2 > 1e-6 {
+            ((p - a).dot(d) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if p.distance(a + d * t) < r + pad {
+            return false;
+        }
+    }
+    true
+}
 
 /// Area Lahan Parkir Pasar (Southeast block)
 pub const PARKING_MIN: Vec2 = Vec2::new(10.0, 7.6);
@@ -53,6 +82,12 @@ pub const KLINIK_POS: Vec2 = Vec2::new(38.0, -14.0);
 pub const AMB_BAY_POS: Vec2 = Vec2::new(38.0, -3.55);
 pub const AMB_BAY_YAW: f32 = -std::f32::consts::FRAC_PI_2;
 pub const TAMBANG_POS: Vec2 = Vec2::new(-38.0, 14.0);
+/// 5 Landmark fungsional khas kota koridor Indonesia di sepanjang jalur utama Kota Gemah Ripah.
+pub const SPBU_POS: Vec2 = Vec2::new(59.0, -14.2);
+pub const MASJID_POS: Vec2 = Vec2::new(82.0, -16.2);
+pub const SMK_POS: Vec2 = Vec2::new(72.0, 16.5);
+pub const TERMINAL_POS: Vec2 = Vec2::new(-48.5, 14.0);
+pub const KELURAHAN_POS: Vec2 = Vec2::new(-81.5, 15.2);
 
 /// Titik jemput pasien ambulans (berotasi tiap pengantaran, 100% di bahu jalur LHT).
 pub const AMB_CALLS: [(Vec2, &str); 4] = [
@@ -73,7 +108,9 @@ pub const PARKING_BAYS: [(Vec2, f32, bool); 6] = [
     (Vec2::new(30.2, 14.5), std::f32::consts::PI, true),
 ];
 
-pub const POLES: [f32; 6] = [-42., -24., -8.2, 11.5, 29.5, 47.5];
+pub const POLES: [f32; 12] = [
+    -110., -90., -68., -42., -24., -8.2, 11.5, 29.5, 47.5, 71.0, 93.0, 112.0,
+];
 pub const CARTS: &[(f32, f32, &str)] = &[
     (32.16, 22.05, "bakso"),
     (11.48, 21.6, "gorengan"),
@@ -132,27 +169,47 @@ pub fn lanes() -> impl Iterator<Item = &'static [f32; 5]> {
     ])
 }
 
-pub fn plots() -> impl Iterator<Item = &'static [f32; 5]> {
-    crate::neighbourhood::PLOTS.iter().chain(&[
-        [-30.85, -14.4, 2.98, 3.95, 7.67],
-        [55.9, -14.1, 3.68, 3.85, 5.66],
-        [64.4, -14.1, 3.88, 3.92, 5.15],
-        [72.7, -14.1, 3.62, 3.89, 5.30],
-        [81., -14.1, 3.71, 4.31, 7.56],
-        [56., 14.1, 3.50, 3.67, 5.12],
-        [64., 14.1, 3.88, 3.94, 5.45],
-        [72.6, 14.1, 3.8, 4.42, 7.84],
-        [81., 14.1, 3.85, 4.27, 7.65],
-        [-54.6, 13.4, 3.58, 3.62, 5.67],
-    ])
+/// Tapak cadangan untuk 5 landmark fungsional baru (cx, cz, half_w, half_d) agar rumah/ruko & skyline tidak menumpukinya.
+pub const LANDMARK_FOOTPRINTS: &[(f32, f32, f32, f32)] = &[
+    (SPBU_POS.x, SPBU_POS.y, 9.0, 5.4),
+    (MASJID_POS.x, MASJID_POS.y, 9.5, 7.2),
+    (SMK_POS.x, SMK_POS.y, 11.5, 6.8),
+    (TERMINAL_POS.x, TERMINAL_POS.y, 7.2, 4.6),
+    (KELURAHAN_POS.x, KELURAHAN_POS.y, 7.6, 5.2),
+];
+
+pub fn overlaps_landmark(x: f32, z: f32, hw: f32, hd: f32) -> bool {
+    LANDMARK_FOOTPRINTS
+        .iter()
+        .any(|&(lx, lz, lhw, lhd)| (x - lx).abs() < hw + lhw && (z - lz).abs() < hd + lhd)
 }
 
-/// Halte searah jarum jam (LHT Indonesia: Utara ke Timur +X, Selatan ke Barat -X) dan bebas tiang listrik.
-pub const ANGKOT_STOPS: [(Vec2, &str); 4] = [
-    (Vec2::new(16.0, -6.3), "Pangkalan Angkot Timur"),
-    (Vec2::new(32.5, -6.3), "Klinik Harapan"),
-    (Vec2::new(38.0, 6.3), "Seberang Klinik Harapan"),
-    (Vec2::new(-28.5, 6.3), "Seberang Kos Putra"),
+pub fn plots() -> impl Iterator<Item = &'static [f32; 5]> {
+    crate::neighbourhood::PLOTS
+        .iter()
+        .chain(&[
+            [-30.85, -14.4, 2.98, 3.95, 7.67],
+            [97.0, 14.1, 3.80, 4.10, 7.40],
+            [106.5, -14.1, 3.70, 3.95, 6.80],
+            [106.5, 14.1, 3.85, 4.15, 7.20],
+            [-64.0, 14.2, 3.65, 3.85, 6.90],
+            [-104.5, 14.5, 3.80, 4.00, 6.40],
+        ])
+        // Bebaskan ruang milik jalan layang (Rumija z = 46 ± 7,2 m) serta tapak 5 landmark fungsional kota!
+        .filter(|&&[x, z, w, d, _h]| {
+            !(x.abs() < 142.0 && (z - VIADUCT_Z).abs() < d + 7.2)
+                && !overlaps_landmark(x, z, w, d)
+        })
+}
+
+/// 6 Halte Angkot trayek keliling Kota Gemah Ripah (~406 m searah jarum jam, LHT Indonesia).
+pub const ANGKOT_STOPS: [(Vec2, &str); 6] = [
+    (Vec2::new(16.0, -6.3), "Pangkalan Pasar Mangga"),
+    (Vec2::new(82.0, -6.3), "Halte SPBU & Masjid Agung"),
+    (Vec2::new(72.0, 6.3), "Halte SMK Negeri 1 Gemah"),
+    (Vec2::new(-48.5, 6.3), "Halte Terminal Barat"),
+    (Vec2::new(-81.5, 6.3), "Halte Kantor Kelurahan"),
+    (Vec2::new(-46.0, -6.3), "Halte Gapura Harapan Barat"),
 ];
 
 /// Ketinggian permukaan tepat di `(x, z)` dalam meter.
@@ -220,9 +277,38 @@ pub fn build_district_colliders() -> Vec<ColliderBox> {
         ColliderBox::from_center(9.8, -6.9, 0.925, 0.25, 0.48),
         ColliderBox::from_center(9.2, 6.2, 0.15, 0.15, 2.5),
         ColliderBox::from_center(-11.0, -8.98, 1.20, 0.4, 0.81),
+        // === 5 LANDMARK FUNGSIONAL KOTA GEMAH RIPAH ===
+        // 1. SPBU Gemah Ripah 34.101 (kantor mini, 2 pulau dispenser, totem harga & 4 pilar kanopi)
+        ColliderBox::from_center(SPBU_POS.x, SPBU_POS.y - 3.6, 5.8, 1.8, 3.8),
+        ColliderBox::from_center(SPBU_POS.x - 3.2, SPBU_POS.y + 1.4, 1.5, 0.55, 1.8),
+        ColliderBox::from_center(SPBU_POS.x + 3.2, SPBU_POS.y + 1.4, 1.5, 0.55, 1.8),
+        ColliderBox::from_center(SPBU_POS.x - 7.8, SPBU_POS.y + 4.4, 0.55, 0.35, 6.8),
+        // 2. Masjid Agung Al-Ikhlas (aula utama + menara adzan timur)
+        ColliderBox::from_center(MASJID_POS.x, MASJID_POS.y - 0.6, 5.8, 4.8, 11.4),
+        ColliderBox::from_center(MASJID_POS.x + 6.4, MASJID_POS.y + 4.2, 1.15, 1.15, 15.6),
+        // 3. SMK Negeri 1 Gemah Ripah (gedung sekolah 2 lantai + tiang bendera upacara)
+        ColliderBox::from_center(SMK_POS.x, SMK_POS.y + 2.0, 8.6, 3.4, 7.6),
+        ColliderBox::from_center(SMK_POS.x, SMK_POS.y - 4.8, 0.18, 0.18, 7.5),
+        // 4. Terminal Bayangan Barat (kanopi & peron tunggu Dishub)
+        ColliderBox::from_center(TERMINAL_POS.x, TERMINAL_POS.y + 0.5, 5.5, 2.6, 4.4),
+        // 5. Kantor Kelurahan Gemah Ripah (pendopo & gedung pelayanan warga)
+        ColliderBox::from_center(KELURAHAN_POS.x, KELURAHAN_POS.y + 0.8, 5.8, 3.5, 6.4),
+        ColliderBox::from_center(KELURAHAN_POS.x - 4.8, KELURAHAN_POS.y - 4.4, 0.18, 0.18, 7.0),
     ];
-    for x in [-48., -24., 0., 24., 48.] {
-        boxes.push(ColliderBox::from_center(x, 46., 1.1, 1.1, 8.8));
+    // 4 Gerbang Batas Kota Gemah Ripah (pilar kokoh di trotoar kanan-kiri, jalan utama tetap terbuka!)
+    for edge in [-GATEWAY_EDGE, GATEWAY_EDGE] {
+        for side in [-7.1_f32, 7.1] {
+            boxes.push(ColliderBox::from_center(edge, side, 0.95, 0.95, 7.2));
+            boxes.push(ColliderBox::from_center(side, edge, 0.95, 0.95, 7.2));
+        }
+    }
+    // 5 Halte Angkot Dishub 3D di belakang titik tunggu trotoar (z = ±8.55, bebas jalur pejalan kaki)
+    for &(stop, _) in ANGKOT_STOPS.iter().skip(1) {
+        let hz = stop.y.signum() * 8.65;
+        boxes.push(ColliderBox::from_center(stop.x, hz, 1.75, 0.48, 2.8));
+    }
+    for &x in VIADUCT_PIER_XS {
+        boxes.push(ColliderBox::from_center(x, VIADUCT_Z, 1.15, 1.15, 8.8));
     }
     for z in [-6.8, 6.8] {
         boxes.push(ColliderBox::from_center(39., z, 0.18, 0.18, 7.6));

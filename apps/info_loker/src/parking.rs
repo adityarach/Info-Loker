@@ -119,8 +119,19 @@ pub fn next_arrival_delay(game: &mut GameSession, is_car: bool) -> f32 {
 }
 
 pub const LANE: f32 = 2.25;
-pub const CAR_SEAT: Vec3 = Vec3::new(0.41, 0.18, -0.22);
+/// Kursi pengemudi RHD untuk mobil kompak/hatchback (tinggi kepala <= 1.51m di bawah plafon 1.58m, sepatu di atas lantai 0.19m).
+pub const CAR_SEAT: Vec3 = Vec3::new(0.40, 0.10, -0.24);
+/// Kursi pengemudi RHD untuk SUV / MPV tinggi (Jeep Wrangler, Alphard, Denza D9).
+pub const SUV_SEAT: Vec3 = Vec3::new(0.42, 0.20, -0.22);
 pub const VAN_SEAT: Vec3 = Vec3::new(0.43, 0.31, -1.06);
+
+pub fn car_seat_for_variant(variant_idx: usize) -> Vec3 {
+    if variant_idx % 6 >= 3 {
+        SUV_SEAT
+    } else {
+        CAR_SEAT
+    }
+}
 pub const BIKE_SEAT: Vec3 = Vec3::new(0.0, 0.388, 0.195);
 const R: f32 = 4.65;
 const STOP: f32 = 11.4;
@@ -338,6 +349,7 @@ fn drive(
     contacts: &mut Contacts,
     world: &WorldColliders,
     yield_lane: bool,
+    ew_sig: crate::world_view::SignalAspect,
 ) {
     let body = if m.is_car { Body::Van } else { Body::Bike };
     let bay = m.target_pos;
@@ -387,6 +399,17 @@ fn drive(
         contacts.clear(id, body, p, yaw, &world.boxes)
     };
     let mut safe = limit.min((3.8 * (goal - s)).max(0.).sqrt());
+    // Kendaraan keluar KOPDUS menuju Barat (-X) patuh lampu merah APILL di garis berhenti x = +9.8 m!
+    if leaving && s > shift && ew_sig != crate::world_view::SignalAspect::Green {
+        let cur_x = route(s).0.x;
+        let dist_to_stop = cur_x - 9.8;
+        let dilemma_clear = ew_sig == crate::world_view::SignalAspect::Yellow
+            && dist_to_stop < 4.0
+            && trip.speed > 3.6;
+        if (0.0..=16.0).contains(&dist_to_stop) && !dilemma_clear {
+            safe = safe.min(((dist_to_stop - 0.35).max(0.0) * 1.4).min(limit));
+        }
+    }
     for look in [0.22, 0.65, 1.35, 2.35, 3.6, 5., 7.] {
         if !clear((s + look).min(goal)) {
             safe = safe.min(((look - 0.22) * 1.26).max(0.));
@@ -619,12 +642,13 @@ fn visit(
     anim.pace = 1.;
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update(
     time: Res<Time>,
     mut game: ResMut<GameSession>,
     mut contacts: ResMut<Contacts>,
     world: Res<WorldColliders>,
+    signal: Option<Res<crate::world_view::TrafficSignal>>,
     traffic: Query<
         (
             &Transform,
@@ -677,6 +701,9 @@ pub fn update(
                 &mut contacts,
                 &world,
                 merging.is_some(),
+                signal
+                    .as_deref()
+                    .map_or(crate::world_view::SignalAspect::Green, |s| s.ew_aspect()),
             ),
         }
         if let Ok((mut c, mut driver, mut vis, mut anim)) = customers.get_mut(m.trip.customer) {

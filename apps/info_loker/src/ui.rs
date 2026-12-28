@@ -184,6 +184,11 @@ pub struct ParkBubble {
     pub speech_text: Entity,
 }
 #[derive(Component)]
+pub struct WorldSpeechBubble {
+    pub slot: usize,
+    pub text_ent: Entity,
+}
+#[derive(Component)]
 pub struct BoardFlyerCard {
     pub idx: usize,
     pub base_deg: f32,
@@ -424,6 +429,43 @@ pub fn setup_ui(
                     speech_box,
                     speech_text,
                 });
+            }
+            // 4 slot gelembung dialog 3D untuk penumpang angkot (naik/turun makasih) & aktivitas warga jalanan
+            for slot in 0..4usize {
+                let mut text_ent = Entity::PLACEHOLDER;
+                let root_ent = layer
+                    .spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(0.0),
+                            bottom: Val::Px(0.0),
+                            max_width: Val::Px(260.0),
+                            padding: UiRect::axes(Val::Px(11.0), Val::Px(6.0)),
+                            border: UiRect::all(Val::Px(2.0)),
+                            border_radius: BorderRadius::all(Val::Px(11.0)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.98, 0.99, 0.96, 0.96)),
+                        BorderColor::all(C_GREEN),
+                        Visibility::Hidden,
+                    ))
+                    .with_children(|sb| {
+                        text_ent = sb
+                            .spawn((
+                                Text::new(""),
+                                tf(&fonts.bold, 11.5),
+                                TextColor(C_INK),
+                                TextLayout::justify(Justify::Center),
+                            ))
+                            .id();
+                    })
+                    .id();
+                layer
+                    .commands()
+                    .entity(root_ent)
+                    .insert(WorldSpeechBubble { slot, text_ent });
             }
         });
 
@@ -1157,7 +1199,7 @@ pub fn handle_game_input(
     mut actions: ResMut<PendingUiActions>,
     mut sfx: ResMut<SfxQueue>,
     mut player_q: Query<(&NearbyInteract, &mut CharAnimState), With<Player>>,
-    mut motors_q: Query<&mut ParkableMotor>,
+    mut motors_q: Query<(&Transform, &mut ParkableMotor)>,
 ) {
     // Satu aktivasi per frame agar klik + Enter tidak melewati konfirmasi timpa.
     if let Some(act) = actions.0.drain(..).next() {
@@ -1291,24 +1333,26 @@ pub fn handle_game_input(
                             sfx.0.push(SfxKind::Notif);
                         }
                         Some((Interact::ParkVehicle, _, Some(ent))) => {
-                            if let Ok(mut m) = motors_q.get_mut(ent)
+                            if let Ok((mtf, mut m)) = motors_q.get_mut(ent)
                                 && m.state == ParkState::WaitingToPark
                             {
                                 m.state = ParkState::MovingIn;
-                                anim.play_one_shot(AnimClip::Wave, 1.4);
+                                session.player_yaw =
+                                    crate::motion::angle(mtf.translation.xz() - session.player_pos);
+                                anim.play_one_shot(AnimClip::Marshal, 1.65);
                                 let (paid, quote) = session.record_parking_scenario(
                                     Interact::ParkVehicle,
                                     m.is_car,
                                     m.scenario,
                                     m.prepaid,
                                 );
+                                sfx.0.push(SfxKind::Whistle);
                                 if paid > 0 {
                                     m.prepaid = true;
                                     m.speech = format!("{quote} (+Rp {})", fmt_rp(paid));
                                     sfx.0.push(SfxKind::Cash);
                                 } else {
                                     m.speech = quote.to_string();
-                                    sfx.0.push(SfxKind::Whistle);
                                 }
                                 m.speech_timer = 5.5;
                                 m.angry = false;
@@ -1316,7 +1360,7 @@ pub fn handle_game_input(
                             }
                         }
                         Some((Interact::HelpExitVehicle, _, Some(ent))) => {
-                            if let Ok(mut m) = motors_q.get_mut(ent)
+                            if let Ok((mtf, mut m)) = motors_q.get_mut(ent)
                                 && m.state == ParkState::WaitingToExit
                             {
                                 m.state = ParkState::Leaving;
@@ -1330,19 +1374,22 @@ pub fn handle_game_input(
                                     session.toast = format!("\"{q}\" (Rp 0, tadi dicuekin!)");
                                     sfx.0.push(SfxKind::Click);
                                 } else {
-                                    anim.play_one_shot(AnimClip::Wave, 1.3);
+                                    session.player_yaw = crate::motion::angle(
+                                        mtf.translation.xz() - session.player_pos,
+                                    );
+                                    anim.play_one_shot(AnimClip::Marshal, 1.65);
                                     let (paid, quote) = session.record_parking_scenario(
                                         Interact::HelpExitVehicle,
                                         m.is_car,
                                         m.scenario,
                                         m.prepaid,
                                     );
+                                    sfx.0.push(SfxKind::Whistle);
                                     if paid > 0 {
                                         m.speech = format!("{quote} (+Rp {})", fmt_rp(paid));
                                         sfx.0.push(SfxKind::Cash);
                                     } else {
                                         m.speech = quote.to_string();
-                                        sfx.0.push(SfxKind::Whistle);
                                     }
                                     m.speech_timer = 5.5;
                                     m.angry = false;
@@ -2090,6 +2137,82 @@ pub fn update_minimap_dots(
         let (px, py) = world_to_map(session.player_pos.x, session.player_pos.y, BIGMAP_PX);
         dot.left = Val::Px(px - 7.5);
         dot.top = Val::Px(py - 7.5);
+    }
+}
+
+pub fn update_world_speech_bubbles(
+    session: Res<GameSession>,
+    bubbles_res: Option<Res<crate::ambulance::LiveSpeechBubbles>>,
+    cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    window_q: Query<&Window>,
+    mut nodes_q: Query<(
+        &WorldSpeechBubble,
+        &mut Node,
+        &mut BackgroundColor,
+        &mut BorderColor,
+        &mut Visibility,
+    )>,
+    mut text_q: Query<(&mut Text, &mut TextColor)>,
+) {
+    let playing = session.phase == GamePhase::Playing;
+    let Some(res) = bubbles_res.as_deref() else {
+        for (_, _, _, _, mut vis) in &mut nodes_q {
+            *vis = Visibility::Hidden;
+        }
+        return;
+    };
+    let (Ok((cam, cam_gtf)), Ok(win)) = (cam_q.single(), window_q.single()) else {
+        return;
+    };
+    let win_w = win.width();
+    let win_h = win.height();
+    for (wb, mut node, mut bg, mut bd, mut vis) in &mut nodes_q {
+        let Some(slot) = res.slots.get(wb.slot) else {
+            *vis = Visibility::Hidden;
+            continue;
+        };
+        if !playing || !slot.active || slot.text.is_empty() {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        if slot.world_pos.distance(cam_gtf.translation()) > 26.0 {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        let Ok(vp) = cam.world_to_viewport(cam_gtf, slot.world_pos) else {
+            *vis = Visibility::Hidden;
+            continue;
+        };
+        if vp.x < -80.0 || vp.x > win_w + 80.0 || vp.y < -80.0 || vp.y > win_h + 80.0 {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        *vis = Visibility::Visible;
+        node.left = Val::Px((vp.x - 120.0).clamp(6.0, (win_w - 266.0).max(6.0)));
+        node.bottom = Val::Px((win_h - vp.y).clamp(12.0, (win_h - 60.0).max(12.0)));
+        let (fill, border, ink) = match slot.tone {
+            crate::ambulance::SpeechTone::Green => (
+                Color::srgba(0.92, 1.0, 0.94, 0.97),
+                C_GREEN,
+                Color::srgb(0.06, 0.28, 0.14),
+            ),
+            crate::ambulance::SpeechTone::Blue => (
+                Color::srgba(0.93, 0.97, 1.0, 0.97),
+                C_BLUE,
+                Color::srgb(0.08, 0.18, 0.34),
+            ),
+            crate::ambulance::SpeechTone::Warm => (
+                Color::srgba(1.0, 0.98, 0.92, 0.96),
+                C_GOLD,
+                C_INK,
+            ),
+        };
+        *bg = BackgroundColor(fill);
+        *bd = BorderColor::all(border);
+        if let Ok((mut txt, mut col)) = text_q.get_mut(wb.text_ent) {
+            **txt = format!("“{}”", slot.text);
+            *col = TextColor(ink);
+        }
     }
 }
 
@@ -6107,39 +6230,70 @@ fn map_labels(map: &mut ChildSpawnerCommands, game: &GameSession, fonts: &UiFont
             row.spawn((Text::new(name), tf(&fonts.bold, 10.), TextColor(color)));
         });
     };
-    label("U", Vec2::new(55., -55.), 20., Color::WHITE);
-    label("KOS", KOS_POS + Vec2::new(-6., -6.), 34., C_HOME);
+    label("U", Vec2::new(112., -112.), 22., Color::WHITE);
+    label("KOS", KOS_POS + Vec2::new(-6., -8.), 34., C_HOME);
     label(
         "WARUNG",
-        WARUNG_POS + Vec2::new(0., -16.),
+        WARUNG_POS + Vec2::new(0., -18.),
         58.,
         Color::srgb(0.35, 0.86, 0.84),
     );
     label("LOKER", BOARD_POS + Vec2::new(2., -6.), 43., C_GOLD);
     label(
         "KLINIK",
-        KLINIK_POS - Vec2::Y * 7.,
+        KLINIK_POS + Vec2::new(-4., -16.),
         46.,
         Color::srgb(1., 0.49, 0.46),
     );
     label(
+        "SPBU",
+        SPBU_POS + Vec2::new(2., -6.),
+        42.,
+        Color::srgb(1.0, 0.36, 0.34),
+    );
+    label(
+        "MASJID",
+        MASJID_POS + Vec2::new(8., -16.),
+        52.,
+        Color::srgb(0.32, 0.94, 0.64),
+    );
+    label(
+        "SMK 1",
+        SMK_POS + Vec2::new(4., 14.),
+        46.,
+        Color::srgb(0.42, 0.78, 1.0),
+    );
+    label(
+        "TERMINAL",
+        TERMINAL_POS + Vec2::new(-6., 24.),
+        64.,
+        Color::srgb(1.0, 0.82, 0.28),
+    );
+    label(
+        "KELURAHAN",
+        KELURAHAN_POS + Vec2::new(-8., 11.),
+        74.,
+        Color::srgb(0.98, 0.66, 0.40),
+    );
+    label(
         "TAMBANG",
-        TAMBANG_POS + Vec2::Y * 8.,
+        TAMBANG_POS + Vec2::new(6., 8.),
         62.,
         Color::srgb(1., 0.7, 0.33),
     );
     label(
         "KOPDUS",
-        KOPDUS_POS + Vec2::Y * 6.,
+        KOPDUS_POS + Vec2::Y * 8.,
         54.,
         Color::srgb(1., 0.55, 0.68),
     );
     label(
         "PARKIR",
-        PARKING_DUTY_POS + Vec2::new(4., 9.),
+        PARKING_DUTY_POS + Vec2::new(4., 11.),
         46.,
         Color::WHITE,
     );
+    label("CBD", Vec2::new(56., -106.), 36., Color::srgb(0.68, 0.84, 1.0));
     let local = crate::local::stop(game.active_district);
     label(
         local.label,
@@ -6175,7 +6329,7 @@ fn map_labels(map: &mut ChildSpawnerCommands, game: &GameSession, fonts: &UiFont
     }
     label(
         "© OpenStreetMap contributors",
-        Vec2::new(-31., 55.),
+        Vec2::new(-62., 118.),
         177.,
         C_MUTED,
     );
