@@ -47,8 +47,9 @@ impl Batch {
 fn edges(p: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
     p.iter().copied().zip(p.iter().copied().cycle().skip(1))
 }
-fn area(p: &[Vec2]) -> f32 {
-    edges(p).map(|(a, b)| a.perp_dot(b)).sum::<f32>() * 0.5
+pub(super) fn area(p: &[Vec2]) -> f32 {
+    let Some(&o) = p.first() else { return 0. };
+    edges(p).map(|(a, b)| (a - o).perp_dot(b - o)).sum::<f32>() * 0.5
 }
 fn contains(r: &[Vec2], p: Vec2) -> bool {
     edges(r).fold(false, |odd, (a, b)| {
@@ -108,15 +109,19 @@ fn building(
         }
     }
     let base = floor + f.base.clamp(0., 700.);
-    let height = f.height.clamp(3.6, 800.).max(f.base + 1.);
-    let top = floor + height;
+    let height = if f.height > 0. {
+        f.height.min(800.).max(f.base + 0.2)
+    } else {
+        f.base + 3.6
+    };
+    let peak = floor + height;
     let salt = (center.x * 39. + center.y * 997.) as usize;
     let style = pois
         .iter()
         .find(|(_, p)| contains(ring, *p) && !rings[1..].iter().any(|r| contains(r, *p)))
         .map_or("", |e| e.0);
-    let shop = style == "shop";
-    let mosque = style == "mosque";
+    let shop = f.class == "shop" || style == "shop";
+    let mosque = f.class == "mosque" || style == "mosque";
     let walls = if monument.is_some() {
         color(0xf5eee2)
     } else {
@@ -131,14 +136,46 @@ fn building(
     } else {
         color([0xb35839, 0x904935, 0xb07148, 0x706761, 0x8a5550][salt % 5])
     };
-    let pitched = monument.is_none()
+    let pitched = f.kind != "flat"
+        && !mosque
+        && monument.is_none()
         && f.base == 0.
         && rings.len() == 1
         && ring.len() >= 4
         && ring.len() <= 10
-        && !shop
-        && height < 11.
+        && (!shop || matches!(f.kind.as_str(), "gabled" | "hipped"))
+        && (height < 11. || f.roof_height.is_some())
         && edges(ring).all(|(a, b)| (b - a).perp_dot(center - a) >= 0.);
+    let rise = if pitched {
+        f.roof_height
+            .unwrap_or_else(|| (area(ring).sqrt() * 0.2).clamp(0.85, 3.8))
+            .min((height - 2.8).max(0.))
+    } else {
+        0.
+    };
+    let top = peak - rise;
+    // A ridge between the short ends of a four-sided house avoids a
+    // pyramid roof on every long, narrow Indonesian lot.
+    let ridge = pitched && ring.len() == 4 && f.kind != "pyramidal" && rise > 0.;
+    if ridge {
+        let i = usize::from(ring[0].distance_squared(ring[1]) > ring[1].distance_squared(ring[2]));
+        let [a, b, c, d] = [0, 1, 2, 3].map(|j| ring[(i + j) % 4]);
+        let end_a = (a + b) * 0.5;
+        let end_b = (c + d) * 0.5;
+        let gable = f.kind == "gabled" || (f.kind.is_empty() && salt.is_multiple_of(3));
+        let inset = if gable {
+            0.
+        } else {
+            (a.distance(b) * 0.46 / end_a.distance(end_b).max(0.1)).min(0.48)
+        };
+        let u = xyz(end_a.lerp(end_b, inset), peak);
+        let v = xyz(end_b.lerp(end_a, inset), peak);
+        let end = if gable { walls } else { roof_color };
+        buf.tri(xyz(a, top), xyz(b, top), u, end);
+        buf.tri(xyz(c, top), xyz(d, top), v, end);
+        buf.quad([xyz(b, top), xyz(c, top), v, u], roof_color);
+        buf.quad([xyz(d, top), xyz(a, top), u, v], roof_color);
+    }
     for r in rings {
         for (a, b) in edges(r) {
             let len = a.distance(b);
@@ -148,13 +185,8 @@ fn building(
             let dir = (b - a) / len;
             let out = -dir.perp();
             buf.panel(a, b, if f.base > 0. { base } else { z - 0.35 }, top, walls);
-            if pitched {
-                buf.tri(
-                    xyz(a, top),
-                    xyz(b, top),
-                    xyz(center, top + (area(ring).sqrt() * 0.23).clamp(0.9, 4.)),
-                    roof_color,
-                );
+            if pitched && !ridge {
+                buf.tri(xyz(a, top), xyz(b, top), xyz(center, peak), roof_color);
             }
             if monument.is_some() || len < 2.8 || top - base < 3. || len > 180. {
                 continue;
@@ -239,9 +271,33 @@ fn strip(t: &Tile, buf: &mut Batch, a: Vec2, b: Vec2, w: f32, h: f32, rgb: u32) 
     );
 }
 
-fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2) {
+#[derive(Default)]
+pub struct Crossings {
+    rivers: Vec<(Vec2, Vec2, f32)>,
+    bridges: Vec<(Vec2, Vec2, f32)>,
+}
+fn distance2(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let v = b - a;
+    let u = ((p - a).dot(v) / v.length_squared().max(0.001)).clamp(0., 1.);
+    p.distance_squared(a + v * u)
+}
+impl Crossings {
+    pub fn bridge(&self, p: Vec2) -> bool {
+        self.bridges
+            .iter()
+            .any(|&(a, b, w)| distance2(p, a, b) < w * w)
+    }
+    pub fn wet(&self, p: Vec2) -> bool {
+        self.rivers
+            .iter()
+            .any(|&(a, b, w)| distance2(p, a, b) < w * w)
+    }
+}
+fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossings) {
     let river = f.layer == "waterway";
-    let w = if river {
+    let w = if let Some(width) = f.width {
+        width * 0.5
+    } else if river {
         if f.class == "river" { 5. } else { 1.5 }
     } else {
         match f.class.as_str() {
@@ -267,10 +323,45 @@ fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2) {
         0.35
     };
     for path in &f.paths {
+        // Round the outside of bends where two independent strips would
+        // otherwise leave triangular gaps. Only the cell owning the joint emits it.
+        for bend in path.windows(3) {
+            let p = bend[1];
+            if !owns(p, lo) {
+                continue;
+            }
+            let incoming = (p - bend[0]).normalize_or_zero();
+            let outgoing = (bend[2] - p).normalize_or_zero();
+            let turn = incoming.perp_dot(outgoing).atan2(incoming.dot(outgoing));
+            if turn.abs() < 0.04 {
+                continue;
+            }
+            let side = -turn.signum() * incoming.perp() * w;
+            let n = (turn.abs() * 4.).ceil() as i32;
+            let tint = color(if river {
+                0x388799
+            } else if w < 1.5 {
+                0x928d82
+            } else {
+                0x50545b
+            });
+            let arc = |i: i32| {
+                let v = p + Vec2::from_angle(turn * i as f32 / n as f32).rotate(side);
+                xyz(v, t.height(v) + h)
+            };
+            for i in 0..n {
+                buf.tri(xyz(p, t.height(p) + h), arc(i), arc(i + 1), tint)
+            }
+        }
         for pair in path.windows(2) {
             let (a, b) = (pair[0], pair[1]);
-            if a.max(b).cmplt(lo - 8.).any() || a.min(b).cmpgt(lo + CELL + 8.).any() {
+            if a.max(b).cmplt(lo - w - 2.).any() || a.min(b).cmpgt(lo + CELL + w + 2.).any() {
                 continue;
+            }
+            if river {
+                crossing.rivers.push((a, b, w))
+            } else if f.bridge {
+                crossing.bridges.push((a, b, w))
             }
             let count = (a.distance(b) / 5.).ceil() as usize;
             for j in 0..count {
@@ -324,7 +415,7 @@ fn cut(poly: &[Vec2], normal: Vec2, edge: f32) -> Vec<Vec2> {
     }
     result
 }
-fn clip(poly: &[Vec2], lo: Vec2, size: f32) -> Vec<Vec2> {
+pub(super) fn clip(poly: &[Vec2], lo: Vec2, size: f32) -> Vec<Vec2> {
     let mut r = poly.to_vec();
     for dir in [Vec2::X, Vec2::Y] {
         let min = dir.dot(lo);
@@ -376,16 +467,19 @@ fn surface(buf: &mut Batch, t: &Tile, rings: &[Vec<Vec2>], lo: Vec2, rgb: u32) {
     }
 }
 
+pub type Footprint = Vec<Vec<Vec2>>;
 pub struct Chunk {
+    pub crossings: Crossings,
     pub water: Vec<Vec<Vec2>>,
     pub trunks: Vec<Vec2>,
     pub mesh: Mesh,
-    pub blocks: Vec<Vec<Vec2>>,
+    pub blocks: Vec<Footprint>,
     pub streets: usize,
 }
 const N: usize = 48;
 const STEP: f32 = CELL / N as f32;
-pub fn make(tile: &Tile, key: IVec2) -> Chunk {
+pub fn make(tile: &Tile, key: IVec2, local_features: Option<&[Feature]>) -> Chunk {
+    let mut crossings = Crossings::default();
     let t = tile;
     let lo = (key % 8).as_vec2() * CELL;
     let mut buf = Batch::default();
@@ -398,6 +492,7 @@ pub fn make(tile: &Tile, key: IVec2) -> Chunk {
     let features = || {
         t.features
             .iter()
+            .chain(local_features.unwrap_or_default())
             .filter(|f| f.max.cmpge(lo - 100.).all() && f.min.cmple(lo + CELL + 100.).all())
     };
     let pois = features()
@@ -417,7 +512,7 @@ pub fn make(tile: &Tile, key: IVec2) -> Chunk {
                 if f.max.cmpge(lo).all() && f.min.cmple(lo + CELL).all() {
                     streets += 1
                 }
-                road(t, &mut buf, f, lo)
+                road(t, &mut buf, f, lo, &mut crossings)
             }
             continue;
         }
@@ -452,7 +547,7 @@ pub fn make(tile: &Tile, key: IVec2) -> Chunk {
                 if owns(center, lo) {
                     building(&mut buf, t, f, rings, center, Some(monas), &pois);
                     if f.base < 2. {
-                        blocks.push(r.clone())
+                        blocks.push(rings.to_vec())
                     }
                 }
                 continue;
@@ -509,7 +604,11 @@ pub fn make(tile: &Tile, key: IVec2) -> Chunk {
                 ^ (i + j * N) as u32;
             if (rgb == 0x447851 && noise(seed) < 0.37) || (rgb == 0x68a25c && noise(seed) < 0.018) {
                 let p = tree_location(a, seed);
-                if !blocked(&blocks, p) && !submerged(&water, p) {
+                if !blocked(&blocks, p)
+                    && !submerged(&water, p)
+                    && !crossings.wet(p)
+                    && !crossings.bridge(p)
+                {
                     trunks.push(tree(&mut buf, t, p, seed))
                 }
             }
@@ -517,6 +616,7 @@ pub fn make(tile: &Tile, key: IVec2) -> Chunk {
     }
     Chunk {
         mesh: buf.finish(),
+        crossings,
         blocks,
         water,
         trunks,
@@ -636,13 +736,76 @@ fn flame(buf: &mut Batch, p: Vec2, floor: f32) {
         }
     }
 }
-pub fn blocked(blocks: &[Vec<Vec2>], p: Vec2) -> bool {
-    blocks.iter().any(|r| {
-        contains(r, p)
-            || edges(r).any(|(a, b)| {
-                let v = b - a;
-                let u = ((p - a).dot(v) / v.length_squared().max(0.001)).clamp(0., 1.);
-                p.distance_squared(a + u * v) < 0.16
-            })
+pub fn blocked(blocks: &[Footprint], p: Vec2) -> bool {
+    blocks.iter().any(|rings| {
+        submerged(rings, p)
+            || rings
+                .iter()
+                .any(|r| edges(r).any(|(a, b)| distance2(p, a, b) < 0.16))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn plain() -> Tile {
+        Tile {
+            features: vec![],
+            relief: vec![10.; 65 * 65],
+            precise: true,
+            indexed: true,
+            detailed: true,
+        }
+    }
+
+    #[test]
+    fn ridge_height_includes_roof() {
+        let mut batch = Batch::default();
+        let ring = vec![Vec2::ZERO, Vec2::X * 6., Vec2::new(6., 14.), Vec2::Y * 14.];
+        let f = Feature {
+            height: 7.,
+            roof_height: Some(2.),
+            kind: "gabled".into(),
+            ..default()
+        };
+        building(
+            &mut batch,
+            &plain(),
+            &f,
+            &[ring],
+            Vec2::new(3., 7.),
+            None,
+            &[],
+        );
+        assert!(batch.pos.iter().all(|p| p[1] <= 17.01));
+        assert!(batch.pos.contains(&[3., 17., 0.]));
+        assert!(batch.pos.contains(&[3., 17., 14.]));
+        assert!(batch.pos.contains(&[0., 15., 0.]));
+    }
+
+    #[test]
+    fn bridge_and_river_are_separate_surfaces() {
+        let tile = plain();
+        let mut batch = Batch::default();
+        let mut lines = Crossings::default();
+        let road_feature = Feature {
+            layer: "transportation".into(),
+            width: Some(6.),
+            bridge: true,
+            paths: vec![vec![Vec2::new(10., 25.), Vec2::new(40., 25.)]],
+            ..default()
+        };
+        let river = Feature {
+            layer: "waterway".into(),
+            width: Some(10.),
+            paths: vec![vec![Vec2::new(25., 10.), Vec2::new(25., 40.)]],
+            ..default()
+        };
+        road(&tile, &mut batch, &road_feature, Vec2::ZERO, &mut lines);
+        road(&tile, &mut batch, &river, Vec2::ZERO, &mut lines);
+        assert!(lines.wet(Vec2::splat(25.)) && lines.bridge(Vec2::splat(25.)));
+        assert!(lines.wet(Vec2::new(25., 29.)) && !lines.bridge(Vec2::new(25., 29.)));
+        assert!(batch.pos.iter().any(|p| p[1] > 11.));
+        assert!(batch.pos.iter().any(|p| (p[1] - 10.17).abs() < 0.01));
+    }
 }

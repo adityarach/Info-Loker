@@ -1,6 +1,7 @@
 //! National, player-centred desktop overworld. Coordinates are f64 in units
 //! of eight cells per z14 Web Mercator tile until the final camera transform.
 mod data;
+mod geofabrik;
 mod local_index;
 use osm_baker::partition::{self, Cell, RADIUS};
 mod mesh;
@@ -64,12 +65,14 @@ struct Visible {
     water: Vec<Vec<Vec2>>,
     trunks: Vec<Vec2>,
     entity: Entity,
-    blocks: Vec<Vec<Vec2>>,
+    blocks: Vec<mesh::Footprint>,
+    crossings: mesh::Crossings,
     streets: usize,
 }
 #[derive(Resource)]
 pub struct Atlas {
     local: local_index::LocalIndex,
+    index_mode: bool,
     active: bool,
     map: bool,
     places: Vec<(&'static str, &'static str, DVec2)>,
@@ -99,6 +102,7 @@ impl Default for Atlas {
         let index = places.iter().position(|p| p.1 == "Jakarta").unwrap();
         Self {
             local: default(),
+            index_mode: false,
             active: false,
             map: true,
             pos: places[index].2,
@@ -342,7 +346,8 @@ impl Atlas {
         }
         let cell = &self.visible[&k];
         let pt = local(p, k / 8);
-        if mesh::submerged(&cell.water, pt)
+        if (!cell.crossings.bridge(pt)
+            && (mesh::submerged(&cell.water, pt) || cell.crossings.wet(pt)))
             || cell.trunks.iter().any(|v| v.distance_squared(pt) < 0.4)
         {
             return false;
@@ -540,6 +545,17 @@ fn stream(
         y: here.y as u32,
     };
     a.local.update(center, keys.just_pressed(KeyCode::KeyI));
+    let ready = a.local.ready();
+    let indexed = a.local.active();
+    if ready && (a.tiles.values().any(|t| t.indexed != indexed) || a.index_mode != indexed) {
+        a.index_mode = indexed;
+        a.tiles.clear();
+        a.jobs.clear();
+        a.loading.clear();
+        for (_, v) in a.visible.drain() {
+            commands.entity(v.entity).despawn();
+        }
+    }
     let Ok(cells) = center.window(RADIUS) else {
         return;
     };
@@ -588,6 +604,7 @@ fn stream(
             Visible {
                 entity,
                 blocks: chunk.blocks,
+                crossings: chunk.crossings,
                 water: chunk.water,
                 trunks: chunk.trunks,
                 streets: chunk.streets,
@@ -595,12 +612,16 @@ fn stream(
         );
         false
     });
+    if !ready {
+        return;
+    }
     for c in wanted {
         let key = c / 8;
         if !a.tiles.contains_key(&key) && !a.loading.contains_key(&key) && a.loading.len() < 4 {
             a.loading.insert(
                 key,
-                IoTaskPool::get().spawn(async move { Arc::new(data::Tile::load(key)) }),
+                IoTaskPool::get()
+                    .spawn(async move { Arc::new(data::Tile::load_for(key, indexed)) }),
             );
         }
         if a.jobs.len() < 3
@@ -609,9 +630,12 @@ fn stream(
             && let Some(tile) = a.tiles.get(&key)
         {
             let t = tile.clone();
+            let geometry = a.local.features(key);
             a.jobs.insert(
                 c,
-                AsyncComputeTaskPool::get().spawn(async move { mesh::make(&t, c) }),
+                AsyncComputeTaskPool::get().spawn(async move {
+                    mesh::make(&t, c, geometry.as_deref().map(Vec::as_slice))
+                }),
             );
         }
     }
@@ -729,13 +753,24 @@ fn draw(
         };
         let (h, status) = if let Some(t) = a.tiles.get(&k) {
             let tag = match (t.detailed, t.precise) {
-                (true, true) => "OSM + DEM",
+                (_, true) if t.indexed => "Geofabrik + DEM",
+                (_, false) if t.indexed => "Geofabrik + relief kasar",
+                (true, true) => "OSM + DEM   [I] lokal",
                 (true, false) => "OSM + relief kasar",
                 (false, _) => "OSM tidak tersedia  •  R coba lagi",
             };
             (t.height(local(pos, k)), tag)
         } else {
             (0., "Memuat data ...")
+        };
+        let h = if a.walking
+            && a.visible
+                .get(&pos.as_ivec2())
+                .is_some_and(|c| c.crossings.bridge(local(pos, k)))
+        {
+            h + 1.2
+        } else {
+            h
         };
         let y = a
             .ground

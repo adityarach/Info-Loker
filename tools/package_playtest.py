@@ -16,7 +16,10 @@ U membuka Ruang Gaya dari menu, saat jeda atau di dekat kos.
 F8 beralih antara detail penuh dan grafis ringan.
 F10 membuka Jelajah Indonesia. Pilih titik lalu Enter untuk turun ke 3D.
 G memasukkan lintang, bujur. M ke atlas, F10 kembali ke permainan.
-Jelajah memuat data publik dari OpenFreeMap dan Mapzen per wilayah.
+I berganti antara Geofabrik 3D dan peta standar bila indeks lokal tersedia.
+Letakkan data/indonesia-z17 di samping info_loker.exe untuk membaca indeks.
+ZIP tidak menyertakan indeks 9,69 GB. Peta standar tetap bisa dipakai.
+Peta standar dan elevasi rinci tambahan memakai OpenFreeMap dan Mapzen.
 Set INFO_LOKER_OFFLINE=1 untuk memakai hanya data lokal.
 Baca PETA-INDONESIA.md untuk sumber data dan lisensi.
 

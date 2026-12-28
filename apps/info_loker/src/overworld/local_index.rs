@@ -1,7 +1,13 @@
 //! Optional local layer. Open and query on an I/O worker, including cache eviction.
-//! Geometry still comes from MVT until the local mesh conversion stage.
+//! Only release a converted geometry snapshot for the current player cell.
+use super::{
+    geofabrik::{self, Scene},
+    mvt::Feature,
+};
+use bevy::prelude::IVec2;
 use bevy::tasks::{IoTaskPool, Task, block_on, poll_once};
 use osm_baker::partition::{Cell, Index, RADIUS, Summary, Window};
+use std::sync::Arc;
 use std::{io, path::PathBuf};
 
 fn locate() -> Option<PathBuf> {
@@ -18,6 +24,7 @@ struct Loaded {
     center: Cell,
     window: Window,
     stats: Summary,
+    scene: Scene,
 }
 #[derive(Default)]
 pub(super) struct LocalIndex {
@@ -29,6 +36,15 @@ pub(super) struct LocalIndex {
 }
 
 impl LocalIndex {
+    pub fn ready(&self) -> bool {
+        self.loaded.is_some() || self.disabled || self.unavailable
+    }
+    pub fn active(&self) -> bool {
+        self.loaded.is_some()
+    }
+    pub fn features(&self, key: IVec2) -> Option<Arc<Vec<Feature>>> {
+        self.loaded.as_ref()?.scene.get(&key).cloned()
+    }
     pub fn update(&mut self, center: Cell, toggle: bool) {
         if toggle {
             let disabled = !self.disabled;
@@ -47,7 +63,7 @@ impl LocalIndex {
                     Ok(Some(loaded)) => {
                         let s = &loaded.stats;
                         self.line = format!(
-                            "Indeks lokal   /   {} objek   •   {} bangunan   •   {} ruas jalan   •   {} titik bertag     [I] sembunyikan\n",
+                            "Geofabrik 3D   /   {} objek   •   {} bangunan   •   {} ruas jalan   •   {} titik bertag     [I] peta standar\n",
                             s.features, s.buildings, s.roads, s.points
                         );
                         self.loaded = Some(loaded);
@@ -86,10 +102,12 @@ impl LocalIndex {
                 }
             };
             let stats = window.update(center, RADIUS)?;
+            let scene = geofabrik::scene(&mut window, center)?;
             Ok(Some(Loaded {
                 center,
                 window,
                 stats,
+                scene,
             }))
         }));
     }

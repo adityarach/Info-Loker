@@ -430,6 +430,7 @@ pub struct Window {
     postings: HashMap<u64, Vec<u64>>,
     records: BTreeMap<u64, Record>,
     visible: Vec<u64>,
+    way_parents: Option<Vec<(u64, u64)>>,
 }
 #[derive(Debug, Serialize, Default)]
 pub struct Summary {
@@ -450,6 +451,7 @@ impl Window {
             postings: HashMap::new(),
             records: BTreeMap::new(),
             visible: vec![],
+            way_parents: None,
         }
     }
     pub fn records(&self) -> impl Iterator<Item = &Record> {
@@ -457,6 +459,53 @@ impl Window {
     }
     pub fn index(&mut self) -> &mut Index {
         &mut self.index
+    }
+    /// Read the compact way-to-relation tail once, instead of doing a random
+    /// disk search per way in a dense city. Only decode unique visible parents.
+    pub fn surface_relations(&mut self) -> io::Result<Vec<Record>> {
+        if self.way_parents.is_none() {
+            let start = PARENT | (Kind::Way as u64) << ID_BITS;
+            let end = PARENT | (Kind::Relation as u64) << ID_BITS;
+            let i = self
+                .index
+                .pages
+                .partition_point(|&(k, _)| k < start)
+                .saturating_sub(1);
+            let at = self.index.pages[i].1;
+            self.index.cells.seek(SeekFrom::Start(at * 16))?;
+            let mut reader = io::BufReader::new(&mut self.index.cells);
+            let mut entries = vec![];
+            for _ in at..self.index.manifest.entries {
+                let (k, pos) = next_pair(&mut reader)?;
+                if k >= end {
+                    break;
+                }
+                if k >= start {
+                    entries.push((k - start, pos))
+                }
+            }
+            self.way_parents = Some(entries);
+        }
+        let parents = self.way_parents.as_ref().unwrap();
+        let mut offsets = BTreeSet::new();
+        for record in self.records().filter(|r| r.object.kind == Kind::Way) {
+            let id = record.object.id as u64;
+            let start = parents.partition_point(|&(k, _)| k < id);
+            for &(k, off) in &parents[start..] {
+                if k != id {
+                    break;
+                }
+                offsets.insert(off);
+            }
+        }
+        let mut result = vec![];
+        for off in offsets {
+            let r = self.index.read(off)?;
+            if matches!(r.tag("type"), Some("multipolygon" | "building")) {
+                result.push(r)
+            }
+        }
+        Ok(result)
     }
     pub fn update(&mut self, center: Cell, radius: i32) -> io::Result<Summary> {
         let cells = center.window(radius)?;

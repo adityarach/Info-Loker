@@ -36,7 +36,7 @@ fn atlas_covers_all_admin_centres() {
         assert!(t.detailed && t.precise, "{city}");
         let h = t.height(local(p, key));
         assert!(h.is_finite() && h < 5050., "{city} elevation {h}");
-        let c = mesh::make(&t, p.as_ivec2());
+        let c = mesh::make(&t, p.as_ivec2(), None);
         assert!(c.mesh.count_vertices() > 10000);
         total += c.blocks.len();
         println!(
@@ -68,12 +68,12 @@ fn invalid_coordinates_and_truncated_data_do_not_spawn() {
 }
 #[test]
 fn walking_respects_polygon_footprints() {
-    let footprints = [vec![
+    let footprints = [vec![vec![
         Vec2::ZERO,
         Vec2::X * 3.,
         Vec2::splat(3.),
         Vec2::Y * 3.,
-    ]];
+    ]]];
     assert!(mesh::blocked(&footprints, Vec2::ONE));
     assert!(mesh::blocked(&footprints, Vec2::new(1., -0.2)));
     assert!(!mesh::blocked(&footprints, Vec2::splat(5.)));
@@ -165,4 +165,67 @@ fn f10_round_trip_preserves_the_city() {
             assert_eq!(w.query::<&National>().iter(w).count(), 0)
         }
     }
+}
+
+#[test]
+#[ignore = "requires data/indonesia-z17 and INFO_LOKER_OFFLINE=1"]
+fn local_mesh_national() {
+    use osm_baker::partition::{Index, Window};
+    assert!(std::env::var_os("INFO_LOKER_OFFLINE").is_some());
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/indonesia-z17");
+    let mut w = Window::new(Index::open(&root).unwrap());
+    let mut places = data::places();
+    places.extend([
+        ("Jakarta", "TB Simatupang", project(106.7953, -6.29194)),
+        ("Kepri", "Natuna", project(108.38, 3.94)),
+    ]);
+    let mut counts = [0; 4];
+    for (_, name, p) in places {
+        let c = p.as_ivec2();
+        let cell = Cell {
+            x: c.x as u32,
+            y: c.y as u32,
+        };
+        w.update(cell, RADIUS).unwrap();
+        let scene = geofabrik::scene(&mut w, cell).unwrap();
+        let key = c / 8;
+        let t = data::Tile::load_for(key, true);
+        assert!(t.features.iter().all(|f| f.class == "ocean"));
+        assert!(t.precise, "missing DEM in {name}");
+        let local = &scene[&key];
+        let chunk = mesh::make(&t, c, Some(local));
+        assert!(chunk.mesh.count_vertices() >= 48 * 48 * 6);
+        assert!(chunk.streets > 0, "{name} missing roads");
+        if matches!(name, "TB Simatupang" | "Natuna") {
+            assert!(!chunk.blocks.is_empty());
+            assert!(t.features.is_empty());
+        }
+        let wet = local
+            .iter()
+            .filter(|f| matches!(f.layer.as_str(), "water" | "waterway"))
+            .count();
+        counts[0] += chunk.blocks.len();
+        counts[1] += chunk.streets;
+        counts[2] += wet;
+        counts[3] += 1;
+        println!(
+            "{name}: {} footprints, {} paths, {wet} water features, {} vertices",
+            chunk.blocks.len(),
+            chunk.streets,
+            chunk.mesh.count_vertices()
+        );
+        if matches!(name, "Jakarta" | "TB Simatupang" | "Natuna" | "Ambon") {
+            let mut tiles = HashMap::new();
+            for c in cell.window(RADIUS).unwrap() {
+                let c = IVec2::new(c.x as i32, c.y as i32);
+                let tile = tiles
+                    .entry(c / 8)
+                    .or_insert_with(|| data::Tile::load_for(c / 8, true));
+                let built = mesh::make(tile, c, Some(&scene[&(c / 8)]));
+                assert!(built.mesh.count_vertices() >= 48 * 48 * 6);
+            }
+        }
+    }
+    println!("total {counts:?}");
+    assert!(counts[0] > 200 && counts[1] > 100 && counts[2] > 10 && counts[3] == 40);
 }

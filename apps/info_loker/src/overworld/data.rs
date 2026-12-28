@@ -176,15 +176,46 @@ pub struct Tile {
     pub features: Vec<Feature>,
     pub relief: Vec<f32>,
     pub detailed: bool,
+    pub indexed: bool,
     pub precise: bool,
 }
+fn decode_dem(bytes: &[u8]) -> Option<image::RgbImage> {
+    let img = image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+    if img.into_dimensions().ok()? != (256, 256) {
+        return None;
+    }
+    Some(image::load_from_memory(bytes).ok()?.into_rgb8())
+}
+
+fn coarse_height(low: &image::ImageBuffer<image::Luma<u16>, Vec<u16>>, px: f32, py: f32) -> f32 {
+    let at = |x: u32, y: u32| {
+        low.get_pixel_checked(x, y)
+            .map_or(0., |p| (p[0] as f32 - 12000.).max(0.))
+    };
+    let (x, y) = (px as u32, py as u32);
+    let row = |j| at(x, j) * (1. - px.fract()) + at(x + 1, j) * px.fract();
+    row(y) * (1. - py.fract()) + row(y + 1) * py.fract()
+}
+
 impl Tile {
+    #[cfg(test)]
     pub fn load(key: IVec2) -> Self {
+        Self::load_for(key, false)
+    }
+    pub fn load_for(key: IVec2, indexed: bool) -> Self {
         let (x, y) = (key.x, key.y);
         let features = read(
             format!("14-{x}-{y}.mvt"),
-            || vector_url(x, y),
-            |bytes| mvt::decode(bytes).ok(),
+            || if indexed { None } else { vector_url(x, y) },
+            |bytes| {
+                let mut list = mvt::decode(bytes).ok()?;
+                // A coastline way alone cannot tell which side of a whole tile
+                // is ocean. Keep only the cached ocean mask, never duplicate ways.
+                if indexed {
+                    list.retain(|f| f.layer == "water" && f.class == "ocean");
+                }
+                Some(list)
+            },
         );
         let (a, b) = (x / 4, y / 4);
         let dem = read(
@@ -194,25 +225,35 @@ impl Tile {
                     "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/{a}/{b}.png"
                 ))
             },
-            |bytes| {
-                let img = image::ImageReader::with_format(
-                    std::io::Cursor::new(bytes),
-                    image::ImageFormat::Png,
-                );
-                if img.into_dimensions().ok()? != (256, 256) {
-                    return None;
-                }
-                Some(image::load_from_memory(bytes).ok()?.into_rgb8())
-            },
+            decode_dem,
         );
+        // The sample at u/v = 256 is the first pixel of the adjacent DEM.
+        // Consult packaged and cached neighbours without starting extra network requests.
+        let edge = |dx, dy| read(format!("12-{}-{}.png", a + dx, b + dy), || None, decode_dem);
+        let east = if x % 4 == 3 { edge(1, 0) } else { None };
+        let south = if y % 4 == 3 { edge(0, 1) } else { None };
+        let corner = if x % 4 == 3 && y % 4 == 3 {
+            edge(1, 1)
+        } else {
+            None
+        };
         let mut relief = vec![];
         for j in 0..=64 {
             for i in 0..=64 {
                 let (u, v) = ((x % 4 * 64 + i) as u32, (y % 4 * 64 + j) as u32);
-                // Use the last pixel at the positive edge of a 256px DEM.
                 // The terrain grid and overlays share the same interpolator.
                 let h = if let Some(ref d) = dem {
-                    let [r, g, b] = d.get_pixel(u.min(255), v.min(255)).0;
+                    let adjacent = match (u == 256, v == 256) {
+                        (true, true) => corner.as_ref(),
+                        (true, false) => east.as_ref(),
+                        (false, true) => south.as_ref(),
+                        _ => None,
+                    };
+                    let [r, g, b] = if let Some(n) = adjacent {
+                        n.get_pixel(u % 256, v % 256).0
+                    } else {
+                        d.get_pixel(u.min(255), v.min(255)).0
+                    };
                     (r as f32 * 256. + g as f32 - 32768. + b as f32 / 256.).max(0.)
                 } else {
                     static LOW: OnceLock<image::ImageBuffer<image::Luma<u16>, Vec<u16>>> =
@@ -222,16 +263,18 @@ impl Tile {
                             .map(|i| i.into_luma16())
                             .unwrap_or_default()
                     });
-                    let px = ((x - 97 * 128) * 2 + i / 32) as u32;
-                    let py = ((y - 61 * 128) * 2 + j / 32) as u32;
-                    low.get_pixel_checked(px, py)
-                        .map_or(0., |p| (p[0] as f32 - 12000.).max(0.))
+                    // Adjacent samples on the national raster are ~1.2 km apart.
+                    // Interpolate instead of rendering plateaus with a one-vertex cliff.
+                    let px = (x - 97 * 128) as f32 * 2. + i as f32 / 32.;
+                    let py = (y - 61 * 128) as f32 * 2. + j as f32 / 32.;
+                    coarse_height(low, px, py)
                 };
                 relief.push(h)
             }
         }
         Self {
-            detailed: features.is_some(),
+            indexed,
+            detailed: indexed || features.is_some(),
             features: features.unwrap_or_default(),
             relief,
             precise: dem.is_some(),

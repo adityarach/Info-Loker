@@ -75,6 +75,11 @@ def source():
         dx,dy = x >> (z-dz), y >> (z-dz)
         tasks.add((f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{dz}/{dx}/{dy}.png",
                    folder/f"{dz}-{dx}-{dy}.png"))
+    # Two offline checks outside the packaged z14 vector tiles.
+    for lon, lat in [(106.7953, -6.29194), (108.38, 3.94)]:
+        dx, dy = map(int, xy(lon, lat, 12))
+        tasks.add((f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/12/{dx}/{dy}.png",
+                   OUT/f"12-{dx}-{dy}.png"))
     for x in range(97,115):
         for y in range(61,69):
             include(7,x,y,RAW)

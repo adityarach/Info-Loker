@@ -4,13 +4,15 @@ use bevy::prelude::*;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct Feature {
     pub layer: String,
     pub class: String,
     pub kind: String,
     pub bridge: bool,
     pub height: f32,
+    pub roof_height: Option<f32>,
+    pub width: Option<f32>,
     pub base: f32,
     pub geom: u64,
     pub paths: Vec<Vec<Vec2>>,
