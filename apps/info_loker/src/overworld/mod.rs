@@ -1,6 +1,7 @@
 //! National, player-centred desktop overworld. Coordinates are f64 in units
 //! of eight cells per z14 Web Mercator tile until the final camera transform.
 mod data;
+mod effects;
 mod geofabrik;
 mod local_index;
 use osm_baker::partition::{self, Cell, RADIUS};
@@ -109,7 +110,9 @@ impl StreamPlan {
 struct Visible {
     lod: mesh::Lod,
     water: Vec<Vec<Vec2>>,
+    water_level: Option<f32>,
     trunks: Vec<Vec2>,
+    posts: Vec<Vec2>,
     entity: Entity,
     blocks: Vec<mesh::Footprint>,
     crossings: mesh::Crossings,
@@ -134,6 +137,7 @@ pub struct Atlas {
     jobs: HashMap<IVec2, MeshJob>,
     visible: HashMap<IVec2, Visible>,
     material: Handle<StandardMaterial>,
+    effects: effects::Effects,
     yaw: f32,
     pitch: f32,
     alt: f32,
@@ -165,6 +169,7 @@ impl Default for Atlas {
             jobs: default(),
             visible: default(),
             material: default(),
+            effects: default(),
             yaw: 0.34,
             pitch: 0.43,
             alt: 154.,
@@ -182,6 +187,7 @@ pub fn city(a: Res<Atlas>) -> bool {
     !a.active
 }
 pub fn plugin(app: &mut App) {
+    effects::plugin(app);
     app.init_resource::<Atlas>()
         .add_systems(PreUpdate, toggle.after(bevy::input::InputSystems))
         .add_systems(
@@ -330,6 +336,7 @@ fn toggle(
         .spawn((
             National,
             Camera3d::default(),
+            effects::MainView,
             layer(),
             Camera {
                 clear_color: ClearColorConfig::Custom(Color::srgb(0.045, 0.145, 0.205)),
@@ -405,6 +412,8 @@ impl Atlas {
         let pt = local(p, k / 8);
         if (!cell.crossings.bridge(pt)
             && (mesh::submerged(&cell.water, pt) || cell.crossings.wet(pt)))
+            || cell.crossings.obstructed(pt)
+            || cell.posts.iter().any(|v| v.distance_squared(pt) < 0.13)
             || cell.trunks.iter().any(|v| v.distance_squared(pt) < 0.4)
         {
             return false;
@@ -669,15 +678,25 @@ fn stream(
         if let Some(old) = a.visible.remove(&c) {
             commands.entity(old.entity).despawn();
         }
+        let handle = meshes.add(chunk.mesh);
         let entity = commands
-            .spawn((
-                National,
-                layer(),
-                Mesh3d(meshes.add(chunk.mesh)),
-                MeshMaterial3d(a.material.clone()),
-                position(c),
-            ))
+            .spawn((National, layer(), Mesh3d(handle.clone()), position(c)))
             .id();
+        let water_level = chunk.extras.water_level;
+        let posts = chunk
+            .extras
+            .bollards
+            .iter()
+            .map(|tr| tr.translation.xz())
+            .collect();
+        a.effects.attach(
+            &mut commands,
+            entity,
+            &a.material,
+            handle,
+            chunk.extras,
+            &mut meshes,
+        );
         a.visible.insert(
             c,
             Visible {
@@ -686,7 +705,9 @@ fn stream(
                 blocks: chunk.blocks,
                 crossings: chunk.crossings,
                 water: chunk.water,
+                water_level,
                 trunks: chunk.trunks,
+                posts,
                 streets: chunk.streets,
             },
         );
@@ -856,12 +877,11 @@ fn draw(
         } else {
             (0., "Memuat data ...")
         };
-        let h = if a.walking
-            && a.visible
+        let h = if a.walking {
+            h + a
+                .visible
                 .get(&pos.as_ivec2())
-                .is_some_and(|c| c.crossings.bridge(local(pos, k)))
-        {
-            h + 1.2
+                .map_or(0., |c| c.crossings.height(local(pos, k)))
         } else {
             h
         };

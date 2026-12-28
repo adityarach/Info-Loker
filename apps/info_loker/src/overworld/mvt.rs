@@ -10,6 +10,11 @@ pub struct Feature {
     pub class: String,
     pub kind: String,
     pub surface: String,
+    // Left and right relative to OSM way direction. None means unspecified.
+    pub sidewalk: [Option<bool>; 2],
+    pub median: Option<bool>,
+    pub one_way: bool,
+    pub drains: [Option<bool>; 2],
     pub wall: String,
     pub wall_color: Option<u32>,
     pub roof_color: Option<u32>,
@@ -147,6 +152,7 @@ fn layer(mut bytes: &[u8], out: &mut Vec<Feature>) -> Result<()> {
                         let v = vals.get(var(&mut b)? as usize).ok_or("tag MVT")?;
                         match key {
                             "class" => f.class = v.clone(),
+                            "oneway" => f.one_way = matches!(v.as_str(), "yes" | "1" | "-1"),
                             "subclass" => f.kind = v.clone(),
                             "surface" | "roof:material" => f.surface = v.clone(),
                             "building:material" => f.wall = v.clone(),

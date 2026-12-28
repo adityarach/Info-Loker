@@ -14,6 +14,91 @@ Peta dan minimap mengikuti geometri distrik. Rute angkot dan ambulans memakai la
 
 (Prototipe peta OSM v0.6 tersimpan aman di branch `archive/v0.6-osm-prototype`. Screenshot terbaru selalu menggantikan versi lama di folder **`screenshots/`**.)
 
+## Tahap 7 · Jalan dan pencahayaan di Jelajah Indonesia
+
+**Desktop Windows · 28 Desember 2026.** Tekan **F10**, pilih pusat provinsi dan tekan **Enter**. Untuk mencoba lokasi tertentu, tekan **G**, ketik `-7.79557, 110.36548` lalu tekan **Enter** dua kali. Lihat [trotoar di Malioboro](screenshots/overworld_Malioboro_stage7.png) dan [pantulan air di Yogyakarta](screenshots/overworld_Water_stage7.png). Tahap ini berfokus pada lingkungan 3D di F10. NPC, kendaraan dan alur karier tetap di sesi permainan asal.
+
+Gerakkan kamera dengan **WASD**, tahan klik kanan untuk melihat sekitar, **Q/E** untuk turun atau naik. Tekan **F** di tempat terbuka untuk berjalan. **M** membuka atlas, **I** beralih sumber peta jika indeks tersedia, dan **F10** kembali ke sesi semula.
+
+### Memilih kualitas
+
+Jalankan dari akar proyek di PowerShell. Ubah nilai sebelum membuka game. Di folder ZIP yang sudah diekstrak, ganti perintah terakhir dengan `.\info_loker.exe`.
+
+```powershell
+$env:INFO_LOKER_FX = 'standar'
+.\run-game.ps1
+```
+
+- **hemat** memakai material dasar PBR, kabut jarak, bayangan berjenjang dan geometri jalan. Coba profil ini jika gerakan kamera tersendat.
+- **standar** menjadi bawaan dan menambahkan detail permukaan, pantulan langit, riak, warna dan bloom. Nilai variabel yang tidak dikenali juga memilih profil ini.
+- **tinggi** menambahkan pantulan lingkungan dengan kamera kedua, kabut volumetrik, distorsi panas, relief dekat dan motion blur. Profil ini menonaktifkan MSAA dan membutuhkan lebih banyak pekerjaan GPU. Uji di perangkat tujuan sebelum memilihnya untuk bermain lama.
+
+### Aturan pembentukan jalan
+
+[Pengolah Geofabrik](apps/info_loker/src/overworld/geofabrik.rs) membaca tag OSM per sisi. Nilai khusus kiri atau kanan mengalahkan nilai umum. Jalur `footway=sidewalk` dapat berdiri sendiri, sementara `sidewalk=separate` mencegah pembuatan trotoar tambahan di sisi tersebut. Simpang diberi celah agar kanstin, median dan marka tidak menutup jalan masuk. Jalan satu arah tidak diberi garis putus-putus pembagi arah. Lebar jalan, saluran, median dan detail tepi yang tidak dipetakan dapat diperkirakan dari kelas dan lebar ruas. Peta standar membawa lebih sedikit tag.
+
+[Geometri jalan](apps/info_loker/src/overworld/infrastructure.rs) mengikuti elevasi DEM. Area sempit diperiksa terhadap tapak bangunan. Permukaan trotoar ikut menentukan tinggi langkah. Pemeriksaan gerak mencakup pagar, median, tiang dan bollard. Ukuran, bentuk fasad, posisi detail tambahan dan keausan adalah rekonstruksi prosedural. Kualitas setempat bergantung pada kelengkapan OSM dan resolusi DEM.
+
+### Teknik render yang dipakai
+
+Kolom profil menunjukkan tingkat minimum. Efek yang memerlukan objek tertentu atau arah cahaya tertentu hanya terlihat dalam kondisi yang sesuai.
+
+| No. | Teknik | Profil | Penerapan di F10 |
+|---|---|---|---|
+| 1 | Procedural geometry | hemat | Memecah ruas menjadi segmen hingga 5 m dan menyusun permukaan, saluran, kanstin serta marka mengikuti medan. |
+| 2 | Shadow mapping | hemat | Matahari terarah memakai peta kedalaman untuk bayangan bangunan dan objek. |
+| 3 | Procedural texture | hemat | Python membangkitkan pola aspal, dinding, atap, paving dan permukaan lain sebelum kompilasi. |
+| 4 | Normal mapping | standar | Shader membaca normal RGB dengan basis tangen dari turunan posisi dan UV. Detail memudar di kejauhan. |
+| 5 | Weathering | hemat | Retakan, tambalan, bekas ban dan noda dibakar ke tekstur. Polanya tetap sepanjang permainan. |
+| 6 | Procedural instancing | hemat | Bollard dan lensa lampu di petak dekat berbagi mesh serta material per jenis agar bisa dikelompokkan Bevy. |
+| 7 | Atmospheric fog | hemat | Kabut jarak linear menyesuaikan ketinggian kamera dan menyamarkan ujung wilayah yang dimuat. |
+| 8 | Color grading | standar | Kontras nada tengah 1,045, saturasi akhir 1,055 dan sedikit penyesuaian suhu warna. |
+| 9 | Planar reflection | tinggi | Kamera cermin 512 × 288 memakai bidang potong miring. Satu elevasi air dipilih dari petak dekat saat kamera berada di atas air. |
+| 10 | PBR texture | hemat | Albedo sRGB dan atlas linear ORM untuk oklusi ambien, kekasaran dan sifat logam. |
+| 11 | Emissive bloom | standar | Lensa lampu jalan emisif menghasilkan pijar halus dengan intensitas bloom 0,055. Tiap lensa tidak menambah lampu dinamis. |
+| 12 | Volumetric light | tinggi | Sinar matahari dihamburkan dalam volume kabut sekitar kamera dengan 24 langkah sampling. |
+| 13 | Procedural modelling | hemat | Merakit pagar, tembok, pembatas, trotoar dengan jalur pemandu, tiang dan kabel melengkung dari fitur peta. |
+| 14 | Clearcoat flake shader | standar | Lapisan mengilap dengan variasi serpihan pada seng dan pintu gulung logam. |
+| 15 | Dynamic reflection | standar | Pantulan langit berubah menurut pandangan dan normal air. Profil tinggi juga memperbarui pantulan lingkungan setiap frame di sekitar bidang aktif. |
+| 16 | Parallax occlusion mapping | tinggi | Maksimal 10 langkah pada genteng, aspal, paving, bata, batu dan kaki dinding. Efek memudar pada jarak 20–68 m. |
+| 17 | Leaf translucency | standar | Perkiraan cahaya tembus pada tajuk daun yang disinari dari belakang. |
+| 18 | Cascaded shadow map | hemat | Empat tingkat untuk bayangan di nomor 2. Tingkat pertama berakhir pada 48 m dan jangkauan maksimum 685 m. |
+| 19 | Ripple simulation | standar | Gelombang berjalan dan riak lingkaran teredam mengubah pantulan. Simulasi analitis ini belum merespons benturan objek. |
+| 20 | Heat haze distortion | tinggi | Shader transmisi menggeser sampel gambar hingga 2,6 piksel vertikal di atas segmen aspal tertentu pada jarak 6–105 m. |
+| 21 | God rays | tinggi | Berkas cahaya muncul saat penghalang memotong sinar di volume pada nomor 12. Visibilitas bergantung pada sudut kamera. |
+| 22 | Per-object motion blur | tinggi | Bevy memakai vektor gerak per objek dengan 4 sampel dan `shutter_angle = 0.32`. Geometri statis yang digabung per petak berbagi transformasi. |
+
+### Pengembangan dan pengujian
+
+- **Runtime** menggunakan Rust edisi 2024 dan Bevy 0.20.1. Blender digunakan untuk model buatan tangan di game. [Pembuat mesh](apps/info_loker/src/overworld/mesh.rs) mengubah koordinat OSM dan DEM langsung menjadi mesh Bevy. [Pengelola petak](apps/info_loker/src/overworld/mod.rs) menjaga 49 petak aktif saat data lengkap, dengan 9 petak dekat, 16 menengah dan 24 jauh. Objek tambahan ikut dilepas bersama petak induknya.
+- **Data** berasal dari [© OpenStreetMap contributors, ODbL 1.0](https://www.openstreetmap.org/copyright). Indeks lokal `data/indonesia-z17` sekitar 9,69 GB disimpan terpisah dari ZIP. Arahkan `INFO_LOKER_INDEX` ke folder indeks bila lokasi berbeda. Lihat [panduan pemasangan, sumber, lisensi, DEM dan cache](docs/Overworld-Indonesia.md). `INFO_LOKER_OFFLINE=1` membatasi pembacaan ke data lokal.
+- **Material** dihasilkan oleh [overworld_materials.py](tools/overworld_materials.py) dengan Python, NumPy dan Pillow. Jalankan `python tools/overworld_materials.py` bila mengubah generator, lalu kompilasi ulang. Tiga PNG ditanam di executable. Dua atlas dasar memakai sekitar 18,6 MiB, atau sekitar 28 MiB dengan atlas normal dan tinggi. Angka ini mencakup lima mipmap per atlas RGBA8 berukuran 1024 × 1792. Buffer render, mesh dan aset lain dihitung terpisah.
+- **Efek** diatur di [effects.rs](apps/info_loker/src/overworld/effects.rs). [nusantara.wesl](apps/info_loker/assets/shaders/nusantara.wesl) memperluas material PBR dan [haze.wesl](apps/info_loker/assets/shaders/haze.wesl) membaca hasil transmisi layar. Simpan folder `assets` bersama executable saat distribusi. Kamera cermin memakai salinan tampilan mesh dasar tanpa membaca target pantulannya sendiri. Air lebih dari 1,5 m dari elevasi acuan memakai perkiraan pantulan langit.
+
+Untuk mengulangi pemeriksaan di Windows, jalankan perintah berikut dari akar repositori dengan Rust, linker yang sesuai, dependensi dan indeks lokal tersedia. Baris pengujian kedua menjalankan uji indeks dan streaming lokal serta melewati uji jaringan.
+
+```powershell
+$env:INFO_LOKER_OFFLINE = '1'
+.\run-game.ps1 -BuildOnly
+cargo test --locked --manifest-path apps/info_loker/Cargo.toml
+cargo test --locked --manifest-path apps/info_loker/Cargo.toml -- --ignored --skip stream_outside_seed
+cargo clippy --locked --manifest-path apps/info_loker/Cargo.toml --all-targets -- -D warnings
+python tools/package_playtest.py
+```
+
+Pada pengujian tahap 7 dengan indeks lokal, atribut vertex mesh utama untuk 49 petak memakai 36,5 MiB di TB Simatupang, 65,7 MiB di Yogyakarta dan 41,3 MiB di Ambon. Ukuran ini tidak mencakup objek tambahan, tekstur dan buffer kamera. Pengujian render memakai Intel Arc terintegrasi lewat Vulkan. Performa FPS jangka panjang dan RX 6600 belum diukur. Lihat [cara mengulangi pengukuran](docs/Overworld-Indonesia.md#tingkat-detail-dan-pengujian-laptop).
+
+Untuk menyimpan satu gambar lalu keluar, jalankan contoh ini dalam sesi PowerShell baru. Format kamera adalah lintang,bujur lalu ketinggian dalam meter, arah dari utara dan kemiringan ke bawah dalam derajat. Untuk tampilan air gunakan `tinggi` dan `-7.80068,110.36551 4 4 9`. Tutup sesi ini setelah pengujian agar variabel debug tidak terbawa saat bermain.
+
+```powershell
+$env:INFO_LOKER_OFFLINE = '1'
+$env:INFO_LOKER_DEBUG = 'overworld_Yogyakarta'
+$env:INFO_LOKER_FX = 'standar'
+$env:INFO_LOKER_VIEW = '-7.79557,110.36548 4.5 -18 8'
+$env:INFO_LOKER_CAPTURE = Join-Path $PWD 'uji-jalan.png'
+.\run-game.ps1
+```
+
 ## Ruang Gaya
 
 Tekan `U` di menu utama, saat jeda, atau di dekat kos. Nomor slot ada di atas panel kiri. Saat memulai karier, pilih profil dan barang gratis dulu. Setelah karier dimulai, uang belanja diambil dari saldo slot aktif.

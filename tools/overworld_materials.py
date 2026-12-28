@@ -106,7 +106,12 @@ glazing(5, 3, True)
 put(6, (238 + grain*5 - (x%28 < 2)*54)[..., None] * np.where((x//28%2)[..., None], [1, .96, .79], [.83, .27, .16]), 195)
 # Road surfaces, with continuous wear along the travel axis.
 tracks = 8*np.cos(8*np.pi*x/N) + 6*noise(11)
-put(7, 225+tracks+grain*21+cloud*6-42*(grain < -1.8), 214 + 8*grain)
+# Worn tyre paths, repairs and hairline cracks, shared by colour and relief.
+seam = abs(x - (86 + 22*np.sin(y*.056) + 5*noise(22) + noise(81)))
+cracks = (seam < 1.6) & (y>19) & (y<204)
+repairs = (noise(6) + noise(39)*.1 > 1.36)
+wear = 17*repairs + 72*cracks
+put(7, 225+tracks+grain*21+cloud*6-42*(grain < -1.8)-wear, 214 + 8*grain-26*repairs)
 joint = (y%14 < 1) | ((x+(y//14%2)*14)%28 < 1)
 put(8, 236+grain*10+cloud*6-joint*55, 215, ao=np.where(joint, 188, 255))
 put(9, 218+grain*22+noise(92)*24+cloud*11, 236)
@@ -232,5 +237,23 @@ courses = 220 + rng.normal(0, 14, (29, 9))[y//8, (x+14*(y//8%2))//28]
 put(26, courses + grain*8 - 39*(y%8==0), 225)
 base = 240 + grain*6 + cloud*6 - stain*.35 - 25*np.exp(-y/18)
 put(27, base - 56*(y>184) - 34*(abs(y-184)<2) + 18*(y==181), 218)
-for name, pixels in (("albedo", atlas), ("orm", orm)):
+# A tangent-space normal and linear relief are packed into one RGBA map.
+# Work per swatch so filtering cannot create a ridge along atlas boundaries.
+relief = np.empty((*atlas.shape[:2], 4), dtype=np.uint8)
+for k in range(28):
+    a, b = k % 4 * 256, k // 4 * 256
+    field = atlas[b+16:b+240, a+16:a+240].mean(axis=2) / 255.
+    if k == 7:
+        field = .55 + grain*.05 + cloud*.03 - .33*cracks - .07*repairs
+    elif k == 8:
+        field = .8 - joint*.52 + grain*.02
+    elif k in (0, 3, 5, 11, 13, 15, 22, 23, 24, 25):
+        field = x*0. + .5
+    dy, dx = np.gradient(field)
+    normal = np.stack((-dx*1.65, -dy*1.65, np.ones_like(dx)), axis=2)
+    normal /= np.linalg.norm(normal, axis=2)[..., None]
+    packed = np.dstack((normal*.5+.5, field))
+    relief[b:b+256, a:a+256] = np.pad((packed.clip(0,1)*255).round().astype(np.uint8),
+                                     ((16,16),(16,16),(0,0)), mode='edge')
+for name, pixels in (("albedo", atlas), ("orm", orm), ("detail", relief)):
     Image.fromarray(pixels).save(OUT / f"{name}.png")

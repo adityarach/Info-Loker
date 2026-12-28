@@ -42,7 +42,11 @@ fn classify(r: &Record) -> Option<Feature> {
     };
     let (layer, class) = if r.object.kind == Kind::Node {
         f.geom = 1;
-        if tag("natural") == "tree" {
+        if tag("highway") == "crossing" && !matches!(tag("crossing"), "unmarked" | "no") {
+            ("street_object", "crossing")
+        } else if tag("barrier") == "bollard" {
+            ("street_object", "bollard")
+        } else if tag("natural") == "tree" {
             f.height = number("height").unwrap_or_default();
             let palm = matches!(tag("genus"), "Cocos" | "Areca" | "Elaeis" | "Phoenix")
                 || tag("species") == "Cocos nucifera";
@@ -117,6 +121,18 @@ fn classify(r: &Record) -> Option<Feature> {
                 tag("building")
             },
         )
+    } else if matches!(
+        tag("barrier"),
+        "fence" | "wall" | "city_wall" | "guard_rail" | "jersey_barrier"
+    ) {
+        f.geom = 2;
+        f.height = number("height").unwrap_or(0.);
+        ("barrier", tag("barrier"))
+    } else if matches!(tag("power"), "line" | "minor_line")
+        && !matches!(tag("location"), "underground" | "underwater")
+    {
+        f.geom = 2;
+        ("power", tag("power"))
     } else if tag("natural") == "water"
         || tag("waterway") == "riverbank"
         || matches!(tag("landuse"), "reservoir" | "basin")
@@ -142,6 +158,44 @@ fn classify(r: &Record) -> Option<Feature> {
         if yes("waterway") {
             ("waterway", tag("waterway"))
         } else if yes("highway") {
+            let sides = |general: &str, both: &str, left: &str, right: &str| {
+                [("left", left), ("right", right)].map(|(side, key)| {
+                    let val = if !key.is_empty() {
+                        key
+                    } else if !both.is_empty() {
+                        both
+                    } else {
+                        general
+                    };
+                    match val {
+                        "yes" | "both" | "raised" | "kerb" => Some(true),
+                        "left" | "right" => Some(val == side),
+                        "no" | "none" | "separate" => Some(false),
+                        _ => None,
+                    }
+                })
+            };
+            f.sidewalk = sides(
+                tag("sidewalk"),
+                tag("sidewalk:both"),
+                tag("sidewalk:left"),
+                tag("sidewalk:right"),
+            );
+            f.drains = sides(
+                tag("drain"),
+                tag("drain:both"),
+                tag("drain:left"),
+                tag("drain:right"),
+            );
+            f.median = match (tag("median"), tag("divider")) {
+                ("no" | "false" | "0" | "painted" | "none", _) => Some(false),
+                ("", "") => None,
+                (v, d) => {
+                    Some(!v.is_empty() || matches!(d, "island" | "kerb" | "barrier" | "median"))
+                }
+            };
+            f.one_way = matches!(tag("oneway"), "yes" | "1" | "-1");
+            f.kind = tag("footway").to_owned();
             if f.width.is_none() {
                 f.width = number("lanes")
                     .filter(|&n| (1.0..=12.).contains(&n))
@@ -448,6 +502,31 @@ mod tests {
         assert!(f.roof_color.is_some());
     }
 
+    #[test]
+    fn road_sides_and_infrastructure_tags() {
+        let road = classify(&way(&[
+            ("highway", "secondary"),
+            ("sidewalk:both", "separate"),
+            ("sidewalk:right", "yes"),
+            ("drain", "left"),
+            ("oneway", "yes"),
+            ("divider", "kerb"),
+        ]))
+        .unwrap();
+        assert_eq!(road.sidewalk, [Some(false), Some(true)]);
+        assert_eq!(road.drains, [Some(true), Some(false)]);
+        assert!(road.one_way && road.median == Some(true));
+        for value in ["no", "painted"] {
+            let road = classify(&way(&[("highway", "primary"), ("median", value)])).unwrap();
+            assert_eq!(road.median, Some(false));
+        }
+        assert_eq!(
+            classify(&way(&[("power", "minor_line")])).unwrap().layer,
+            "power"
+        );
+        assert!(classify(&way(&[("power", "line"), ("location", "underground")])).is_none());
+        assert_eq!(classify(&way(&[("barrier", "fence")])).unwrap().geom, 2);
+    }
     #[test]
     fn dimensions_and_layers() {
         let b = classify(&way(&[

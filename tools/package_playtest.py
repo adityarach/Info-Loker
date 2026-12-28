@@ -17,6 +17,10 @@ F8 beralih antara detail penuh dan grafis ringan.
 F10 membuka Jelajah Indonesia. Pilih titik lalu Enter untuk turun ke 3D.
 G memasukkan lintang, bujur. M ke atlas, F10 kembali ke permainan.
 I berganti antara Geofabrik 3D dan peta standar bila indeks lokal tersedia.
+INFO_LOKER_FX mengatur efek F10. Pilih hemat, standar (bawaan), atau tinggi.
+Untuk efek lengkap, buka PowerShell di folder ini dan jalankan
+$env:INFO_LOKER_FX='tinggi'
+.\\info_loker.exe
 Letakkan data/indonesia-z17 di samping info_loker.exe untuk membaca indeks.
 ZIP tidak menyertakan indeks 9,69 GB. Peta standar tetap bisa dipakai.
 Peta standar dan elevasi rinci tambahan memakai OpenFreeMap dan Mapzen.
@@ -52,6 +56,7 @@ def package(profile):
             raise ValueError(f"CRC gagal untuk {bad}")
         for file in ["info_loker.exe","assets/indonesia/atlas.png","assets/indonesia/relief.png",
                      "assets/indonesia/14-13053-8473.mvt","assets/fonts/Poppins-Regular.ttf",
+                     "assets/shaders/nusantara.wesl", "assets/shaders/haze.wesl",
                      "assets/models/kota/hero_studio_male.glb",
                      "assets/models/kota/hero_studio_female.glb"]:
             archive.getinfo(file)

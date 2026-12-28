@@ -88,7 +88,7 @@ pub(super) fn osm_color(value: &str) -> Option<u32> {
     })
 }
 
-fn atlas(source: &[u8], format: TextureFormat) -> Image {
+pub(super) fn atlas(source: &[u8], format: TextureFormat) -> Image {
     let mut pixels = image::load_from_memory(source)
         .expect("embedded overworld atlas")
         .into_rgba8();

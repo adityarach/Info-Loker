@@ -33,11 +33,17 @@ Untuk memeriksa tampilan yang sama di desktop, tetapkan `INFO_LOKER_DEBUG=overwo
 
 ### Material dan lingkungan
 
-Mode F10 memakai dua atlas 1024 × 1792 yang tertanam di executable. Satu atlas memuat warna sRGB. Atlas linear memuat oklusi ambien, kekasaran dan sifat logam di kanal merah, hijau dan biru. Keduanya dipakai bersama oleh semua petak, termasuk saat offline. Ada 28 bidang tekstur dan lima tingkat resolusi (mipmap). Total data kedua atlas dalam format RGBA8 sekitar 18,6 MiB. Untuk membuat ulang tekstur prosedural dari sumber proyek, jalankan `python tools/overworld_materials.py` dengan NumPy dan Pillow sebelum kompilasi Rust.
+Mode F10 memakai dua atlas dasar 1024 × 1792 yang tertanam di executable. Satu atlas memuat warna sRGB. Atlas linear memuat oklusi ambien, kekasaran dan sifat logam di kanal merah, hijau dan biru. Keduanya dipakai bersama oleh semua petak, termasuk saat offline. Ada 28 bidang tekstur dan lima tingkat resolusi (mipmap). Total data kedua atlas dalam format RGBA8 sekitar 18,6 MiB. Profil `standar` dan `tinggi` juga memuat atlas ketiga dengan normal RGB dan ketinggian linear dalam alfa, sehingga totalnya sekitar 28 MiB. Angka ini hanya mencakup data tekstur atlas. Untuk membuat ulang tekstur prosedural dari sumber proyek, jalankan `python tools/overworld_materials.py` dengan NumPy dan Pillow sebelum kompilasi Rust.
 
 * Mode Geofabrik membaca `roof:material` dan `surface` jika tersedia. Contohnya seng, genteng, aspal, paving dan kerikil. Material yang kosong diperkirakan dari jenis bangunan atau jalan. Tekstur ini bukan foto tiap lokasi.
 * Sisi depan rumah dan ruko diperkirakan dari arah jalan terdekat dalam radius 65 m. Jika tidak ada jalan di dekatnya, sisi terpanjang yang memenuhi syarat dipakai sebagai perkiraan. Pintu, kaca, kanopi dan etalase adalah detail visual. Pintu tidak membuka interior.
-* Mode lokal memakai titik OSM `natural=tree`, `power=pole` dan `highway=street_lamp`. Pohon dan tiang mengikuti ketinggian medan dan masuk pemeriksaan tabrakan. Sebagian vegetasi di area hijau dibuat prosedural. Area jalan, bangunan dan air disaring sebelum penempatan. Lampu jalan berupa model fisik tanpa sumber cahaya dinamis.
+* Mode lokal memakai titik OSM `natural=tree`, `power=pole` dan `highway=street_lamp`. Pohon dan tiang mengikuti ketinggian medan dan masuk pemeriksaan tabrakan. Sebagian vegetasi di area hijau dibuat prosedural. Area jalan, bangunan dan air disaring sebelum penempatan. Lensa lampu jalan di petak dekat memakai material emisif. Pantulan cahaya di sekitar lensa memakai bloom pada profil standar dan tinggi. Tiap tiang tidak menambah sumber cahaya dinamis.
+
+### Jalan dan efek visual tahap 7
+
+Jalankan dari PowerShell dengan `$env:INFO_LOKER_FX='standar'` lalu `.\info_loker.exe` di folder hasil ekstraksi. Pilih `hemat` untuk material dasar, `standar` untuk normal permukaan, riak dan bloom, atau `tinggi` untuk kamera pantulan air, kabut volumetrik, relief dekat, distorsi panas dan motion blur. Mulai ulang game setelah mengganti profil. Pertahankan folder `assets/shaders` di samping aplikasi.
+
+Di Malioboro coba **G** lalu `-7.79557, 110.36548`. Di sekitar Benteng Vredeburg coba `-7.80068, 110.36551`. Tekan Enter dua kali. Kelengkapan detail bergantung pada indeks lokal dan DEM. Mesin membaca tag sisi trotoar, saluran tepi, median, penyeberangan, pagar dan jalur listrik udara. Saat data kurang lengkap, lebar, pola kanstin, bollard dan detail lain bisa berupa perkiraan. Model kabel mengikuti simpul garis dengan lengkung buatan. Penampang jalan mengikuti relief setempat.
 
 ### Tingkat detail dan pengujian laptop
 

@@ -153,9 +153,9 @@ fn roof(rings: &[Vec<Vec2>]) -> Vec<[Vec2; 3]> {
 }
 
 #[derive(Default)]
-struct StreetEdges(Vec<(Vec2, Vec2, f32)>);
+struct StreetEdges<'a>(Vec<(Vec2, Vec2, f32)>, Vec<&'a Feature>);
 
-impl StreetEdges {
+impl StreetEdges<'_> {
     fn nearest(&self, p: Vec2) -> Option<Vec2> {
         let mut best = 65_f32.powi(2);
         let mut result = None;
@@ -199,6 +199,8 @@ impl StreetEdges {
 
 #[path = "architecture.rs"]
 mod architecture;
+#[path = "infrastructure.rs"]
+mod infrastructure;
 use architecture::building;
 
 fn strip(t: &Tile, buf: &mut Batch, a: Vec2, b: Vec2, w: f32, h: f32, (rgb, s): (u32, Surface)) {
@@ -211,6 +213,9 @@ fn strip(t: &Tile, buf: &mut Batch, a: Vec2, b: Vec2, w: f32, h: f32, (rgb, s): 
 }
 
 fn paving(f: &Feature, w: f32) -> (u32, Surface) {
+    if f.layer == "waterway" && matches!(f.class.as_str(), "ditch" | "drain") {
+        return (0x475b57, Surface::Water);
+    }
     if f.layer == "waterway" {
         return (0x388799, Surface::Water);
     }
@@ -230,6 +235,8 @@ fn paving(f: &Feature, w: f32) -> (u32, Surface) {
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Crossings {
+    barriers: Vec<(Vec2, Vec2, f32)>,
+    paving: Vec<(Vec2, Vec2, f32, f32)>,
     rivers: Vec<(Vec2, Vec2, f32)>,
     bridges: Vec<(Vec2, Vec2, f32)>,
 }
@@ -239,6 +246,21 @@ fn distance2(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     p.distance_squared(a + v * u)
 }
 impl Crossings {
+    pub fn obstructed(&self, p: Vec2) -> bool {
+        self.barriers
+            .iter()
+            .any(|&(a, b, w)| distance2(p, a, b) < (w + 0.24).powi(2))
+    }
+    pub fn height(&self, p: Vec2) -> f32 {
+        if self.bridge(p) {
+            return 1.2;
+        }
+        self.paving
+            .iter()
+            .filter(|&&(a, b, w, _)| distance2(p, a, b) <= w * w)
+            .map(|r| r.3)
+            .fold(0., f32::max)
+    }
     pub fn bridge(&self, p: Vec2) -> bool {
         self.bridges
             .iter()
@@ -254,7 +276,11 @@ fn half_width(f: &Feature) -> f32 {
     if let Some(width) = f.width {
         width * 0.5
     } else if f.layer == "waterway" {
-        if f.class == "river" { 5. } else { 1.5 }
+        match f.class.as_str() {
+            "river" => 5.,
+            "ditch" | "drain" => 0.4,
+            _ => 1.5,
+        }
     } else {
         match f.class.as_str() {
             "motorway" | "trunk" => 6.5,
@@ -272,7 +298,15 @@ fn half_width(f: &Feature) -> f32 {
         }
     }
 }
-fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossings) {
+fn road(
+    t: &Tile,
+    buf: &mut Batch,
+    f: &Feature,
+    lo: Vec2,
+    crossing: &mut Crossings,
+    extras: &mut Extras,
+    roads: &StreetEdges,
+) {
     let river = f.layer == "waterway";
     let w = half_width(f);
     if w <= 0. {
@@ -323,6 +357,8 @@ fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossin
                 crossing.rivers.push((a, b, w))
             } else if f.bridge {
                 crossing.bridges.push((a, b, w))
+            } else {
+                crossing.paving.push((a, b, w, h));
             }
             let count = (a.distance(b) / 5.).ceil() as usize;
             for j in 0..count {
@@ -344,8 +380,25 @@ fn road(t: &Tile, buf: &mut Batch, f: &Feature, lo: Vec2, crossing: &mut Crossin
                     );
                 }
                 strip(t, buf, u - ext, v + ext, w, h, finish);
+                let omit = infrastructure::Segment {
+                    a: u,
+                    b: v,
+                    way: f,
+                    width: w,
+                    index: j,
+                }
+                .decorate(t, buf, roads, extras, crossing);
+                if omit {
+                    continue;
+                }
+                if buf.lod == Lod::Near && finish.1 == Surface::Asphalt && w >= 2.6 && !f.bridge {
+                    let d = (v - u).normalize_or_zero().perp() * w;
+                    extras
+                        .heat
+                        .push([u - d, u + d, v + d, v - d].map(|p| xyz(p, t.height(p) + h + 0.43)));
+                }
                 if buf.lod == Lod::Near && finish.1 == Surface::Asphalt && (3.5..8.).contains(&w) {
-                    if j % 2 == 0 {
+                    if j % 2 == 0 && !f.one_way {
                         strip(t, buf, u, v, 0.095, h + 0.04, (0xffda76, Surface::Plain))
                     }
                     for sign in [-1., 1.] {
@@ -443,7 +496,26 @@ fn surface(buf: &mut Batch, t: &Tile, rings: &[Vec<Vec2>], lo: Vec2, rgb: u32) {
 }
 
 pub type Footprint = Vec<Vec<Vec2>>;
+#[derive(Default)]
+pub(super) struct Extras {
+    pub heat: Vec<[Vec3; 4]>,
+    pub bollards: Vec<Transform>,
+    pub lamps: Vec<Transform>,
+    pub water_level: Option<f32>,
+}
+pub(super) fn heat_mesh(sheets: Vec<[Vec3; 4]>) -> Mesh {
+    let mut batch = Batch::default();
+    for sheet in sheets {
+        batch.mapped(
+            sheet,
+            Vec3::ONE,
+            [[0, 0], [65535, 0], [65535, 65535], [0, 65535]],
+        );
+    }
+    batch.finish()
+}
 pub struct Chunk {
+    pub(super) extras: Extras,
     pub crossings: Crossings,
     pub water: Vec<Vec<Vec2>>,
     pub trunks: Vec<Vec2>,
@@ -547,6 +619,7 @@ pub(super) fn make_lod(
     lod: Lod,
 ) -> Chunk {
     let mut crossings = Crossings::default();
+    let mut extras = Extras::default();
     let t = tile;
     let lo = (key % 8).as_vec2() * CELL;
     let mut buf = Batch { lod, ..default() };
@@ -568,6 +641,13 @@ pub(super) fn make_lod(
             .filter(|f| f.max.cmpge(lo - 100.).all() && f.min.cmple(lo + CELL + 100.).all())
     };
     let mut roads = StreetEdges::default();
+    roads.1.extend(features().filter(|f| {
+        f.layer == "building"
+            && f.geom == 3
+            && f.base < 2.
+            && f.max.cmpge(lo - 25.).all()
+            && f.min.cmple(lo + CELL + 25.).all()
+    }));
     for f in features().filter(|f| {
         f.geom == 2
             && f.layer == "transportation"
@@ -595,11 +675,15 @@ pub(super) fn make_lod(
         .collect::<Vec<_>>();
     for f in features() {
         if f.geom == 2 {
-            if matches!(f.layer.as_str(), "transportation" | "waterway" | "aeroway") {
+            if f.layer == "barrier" {
+                infrastructure::barrier(t, &mut buf, f, lo, &mut crossings);
+            } else if f.layer == "power" {
+                infrastructure::power(t, &mut buf, f, lo, &mut trunks);
+            } else if matches!(f.layer.as_str(), "transportation" | "waterway" | "aeroway") {
                 if f.max.cmpge(lo).all() && f.min.cmple(lo + CELL).all() {
                     streets += 1
                 }
-                road(t, &mut buf, f, lo, &mut crossings)
+                road(t, &mut buf, f, lo, &mut crossings, &mut extras, &roads)
             }
             continue;
         }
@@ -671,24 +755,45 @@ pub(super) fn make_lod(
     }
     // Named nodes win over scattered vegetation. A point belongs to one
     // half-open cell even where neighbouring z14 tiles share a boundary.
+    let generated_posts = extras.bollards.len();
     for f in features().filter(|f| f.layer == "street_object" && f.geom == 1) {
         let p = f.min;
+        if f.class == "crossing" && owns(p, lo) {
+            infrastructure::zebra(t, &mut buf, &roads, p);
+            continue;
+        }
         if !owns(p, lo)
             || blocked(&blocks, p)
             || submerged(&water, p)
             || crossings.wet(p)
             || crossings.bridge(p)
-            || roads.covers(p, -0.3)
+            || (f.class != "bollard" && roads.covers(p, -0.3))
             || trunks.iter().any(|q: &Vec2| q.distance_squared(p) < 0.64)
         {
             continue;
         }
         let seed = p.x.to_bits() ^ p.y.to_bits().rotate_left(11);
         match f.class.as_str() {
+            "bollard" => {
+                if lod == Lod::Near {
+                    extras.bollards.push(Transform::from_translation(xyz(
+                        p,
+                        t.height(p) + crossings.height(p) + 0.4,
+                    )));
+                }
+            }
             "tree" | "palm" => {
                 tree(&mut buf, t, p, seed, f.class == "palm", f.height);
             }
-            "lamp" | "pole" => street_post(&mut buf, t, p, f, &roads),
+            "lamp" | "pole" => {
+                let (at, dir) = street_post(&mut buf, t, p, f, &roads);
+                if f.class == "lamp" && lod == Lod::Near {
+                    extras.lamps.push(
+                        Transform::from_translation(at)
+                            .with_rotation(Quat::from_rotation_y(-dir.to_angle())),
+                    );
+                }
+            }
             _ => continue,
         }
         trunks.push(p);
@@ -729,7 +834,43 @@ pub(super) fn make_lod(
             }
         }
     }
+    // Give mapped objects and trees priority over decorative posts.
+    let mapped = extras.bollards.split_off(generated_posts);
+    let mut placed = Vec::with_capacity(generated_posts);
+    extras.bollards.retain(|tr| {
+        let p = tr.translation.xz();
+        let clear = !blocked(&blocks, p)
+            && !crossings.wet(p)
+            && !crossings.obstructed(p)
+            && !submerged(&water, p)
+            && !trunks
+                .iter()
+                .chain(&placed)
+                .any(|q| q.distance_squared(p) < 0.81);
+        if clear {
+            placed.push(p);
+        }
+        clear
+    });
+    extras.bollards.extend(mapped);
+    let center = lo + CELL * 0.5;
+    extras.water_level = water
+        .iter()
+        .flatten()
+        .map(|&v| v.clamp(lo, lo + CELL))
+        .min_by(|a, b| {
+            a.distance_squared(center)
+                .total_cmp(&b.distance_squared(center))
+        })
+        .map(|p| t.height(p) + 0.15)
+        .or_else(|| {
+            crossings
+                .rivers
+                .first()
+                .map(|(a, b, _)| t.height(((*a + *b) * 0.5).clamp(lo, lo + CELL)) + 0.17)
+        });
     Chunk {
+        extras,
         mesh: buf.finish(),
         crossings,
         blocks,
@@ -778,7 +919,13 @@ fn post(buf: &mut Batch, p: Vec2, h: f32, top: f32, r: f32, finish: Surface) {
     }
 }
 
-fn street_post(buf: &mut Batch, t: &Tile, p: Vec2, f: &Feature, roads: &StreetEdges) {
+fn street_post(
+    buf: &mut Batch,
+    t: &Tile,
+    p: Vec2,
+    f: &Feature,
+    roads: &StreetEdges,
+) -> (Vec3, Vec2) {
     let lamp = f.class == "lamp";
     let h = t.height(p);
     let top = h + if f.height > 0. {
@@ -852,6 +999,7 @@ fn street_post(buf: &mut Batch, t: &Tile, p: Vec2, f: &Feature, roads: &StreetEd
             );
         }
     }
+    (xyz(b, top - 0.24), dir)
 }
 
 fn tree(buf: &mut Batch, t: &Tile, p: Vec2, seed: u32, palm: bool, height: f32) {
@@ -1090,7 +1238,7 @@ mod tests {
     #[test]
     fn shop_front_tracks_street_and_uv_stays_in_its_swatch() {
         let lot = vec![Vec2::ZERO, Vec2::X * 8., Vec2::new(8., 12.), Vec2::Y * 12.];
-        let roads = StreetEdges(vec![(Vec2::new(13., 0.), Vec2::new(13., 12.), 2.)]);
+        let roads = StreetEdges(vec![(Vec2::new(13., 0.), Vec2::new(13., 12.), 2.)], vec![]);
         let center = Vec2::new(4., 6.);
         assert_eq!(roads.frontage(&lot, center), Some(1));
         let mut batch = Batch::default();
@@ -1196,6 +1344,74 @@ mod tests {
     }
 
     #[test]
+    fn road_infrastructure_respects_intersections_and_lod() {
+        let mut t = plain();
+        let line = |layer: &str, class: &str, a: Vec2, b: Vec2| Feature {
+            layer: layer.into(),
+            class: class.into(),
+            geom: 2,
+            min: a.min(b),
+            max: a.max(b),
+            paths: vec![vec![a, b]],
+            ..default()
+        };
+        let mut main = line(
+            "transportation",
+            "primary",
+            Vec2::new(10., 50.),
+            Vec2::new(150., 50.),
+        );
+        main.median = Some(true);
+        main.sidewalk = [Some(true), Some(false)];
+        t.features = vec![
+            main,
+            line(
+                "transportation",
+                "minor",
+                Vec2::new(80., 12.),
+                Vec2::new(80., 90.),
+            ),
+            line("barrier", "fence", Vec2::new(20., 70.), Vec2::new(50., 70.)),
+            line(
+                "power",
+                "minor_line",
+                Vec2::new(15., 78.),
+                Vec2::new(60., 78.),
+            ),
+        ];
+        let near = make(&t, IVec2::ZERO, None);
+        assert!(near.crossings.obstructed(Vec2::new(25., 50.)));
+        assert!(!near.crossings.obstructed(Vec2::new(80., 50.)));
+        assert!(near.crossings.obstructed(Vec2::new(27., 70.)));
+        assert!(near.crossings.height(Vec2::new(22., 43.7)) > 0.5);
+        assert_eq!(near.crossings.height(Vec2::new(22., 56.3)), 0.);
+        assert_eq!(near.trunks.len(), 2);
+        assert!(!near.extras.bollards.is_empty());
+        for lod in [Lod::Mid, Lod::Far] {
+            let other = make_lod(&t, IVec2::ZERO, None, lod);
+            assert_eq!(other.crossings, near.crossings);
+            assert_eq!(other.trunks, near.trunks);
+            assert!(other.extras.bollards.is_empty());
+        }
+        let (min, max) = (Vec2::new(15., 40.), Vec2::new(30., 44.));
+        t.features.push(Feature {
+            layer: "building".into(),
+            geom: 3,
+            min,
+            max,
+            paths: vec![vec![
+                min,
+                Vec2::new(max.x, min.y),
+                max,
+                Vec2::new(min.x, max.y),
+            ]],
+            ..default()
+        });
+        let tight = make(&t, IVec2::ZERO, None);
+        assert_eq!(tight.crossings.height(Vec2::new(22., 43.7)), 0.);
+        assert!(tight.crossings.height(Vec2::new(45., 43.7)) > 0.5);
+    }
+    #[test]
     fn bridge_and_river_are_separate_surfaces() {
         let tile = plain();
         let mut batch = Batch::default();
@@ -1213,8 +1429,24 @@ mod tests {
             paths: vec![vec![Vec2::new(25., 10.), Vec2::new(25., 40.)]],
             ..default()
         };
-        road(&tile, &mut batch, &road_feature, Vec2::ZERO, &mut lines);
-        road(&tile, &mut batch, &river, Vec2::ZERO, &mut lines);
+        road(
+            &tile,
+            &mut batch,
+            &road_feature,
+            Vec2::ZERO,
+            &mut lines,
+            &mut Extras::default(),
+            &StreetEdges::default(),
+        );
+        road(
+            &tile,
+            &mut batch,
+            &river,
+            Vec2::ZERO,
+            &mut lines,
+            &mut Extras::default(),
+            &StreetEdges::default(),
+        );
         assert!(lines.wet(Vec2::splat(25.)) && lines.bridge(Vec2::splat(25.)));
         assert!(lines.wet(Vec2::new(25., 29.)) && !lines.bridge(Vec2::new(25., 29.)));
         assert!(batch.pos.iter().any(|p| p[1] > 11.));
